@@ -7,9 +7,9 @@ Every trial of an [agent evaluation](/agent-evaluations/introduction) starts fro
 
 ## Declare the image
 
-Chain `Image`'s methods in the order the layers should be built. Each method returns a new `Image` and adds one layer:
+Chain `Image`'s methods in the order the layers should be built. Each method returns a new `Image` and adds one layer. For example, for a Python app that needs a system package:
 
-```python evals/support/agent/eval.py
+```python Example: evals/support/agent/eval.py
 from lmnr.evals import EvalRunner, Image
 
 class SupportEval(EvalRunner):
@@ -56,15 +56,15 @@ npx lmnr-cli@latest eval describe support
 
 ## Start from a Dockerfile
 
-When your app already has an image definition, or needs more than these steps, start from its Dockerfile:
+When your app already has an image definition, or needs more than these steps, start from its Dockerfile. For example:
 
-```python evals/support/agent/eval.py
+```python Example: evals/support/agent/eval.py
 image = Image.from_dockerfile("Dockerfile", context="../../..")
 ```
 
 The path is relative to the file that calls it, and `context` defaults to the Dockerfile's folder. Use the repo root, so the Dockerfile can copy your live source. Services, and any methods you chain after it, go on top of its last stage.
 
-```dockerfile evals/support/agent/Dockerfile
+```dockerfile Example: evals/support/agent/Dockerfile
 FROM python:3.12-slim-trixie
 COPY requirements.txt /srv/app/
 RUN pip install --no-cache-dir -r /srv/app/requirements.txt
@@ -78,16 +78,16 @@ WORKDIR /case
 
 ## Several images
 
-Most datasets need one image. When a case needs a different system, declare named images as a dict and pick one in that case's `task.toml`:
+Most datasets need one image. When a case needs a different system, declare named images as a dict and pick one in that case's `task.toml`. For example, for cases that need OCR:
 
-```python evals/support/agent/eval.py
+```python Example: evals/support/agent/eval.py
 base = Image.python("3.12").uv_sync("../../../pyproject.toml").add_dir("../../../app", "/srv/app/app")
 
 class SupportEval(EvalRunner):
     image = {"support-evals": base, "support-ocr": base.apt_install("tesseract-ocr")}
 ```
 
-```toml evals/support/tasks/scanned-invoice/task.toml
+```toml Example: evals/support/tasks/scanned-invoice/task.toml
 [environment]
 docker_image = "support-ocr"
 ```
@@ -102,7 +102,7 @@ On top of your steps, `lmnr-cli` adds:
 - **The services' migrations**, in one last small layer.
 - **The Laminar layer** under `/opt/lmnr`: its own Python with the `lmnr` package, for the runner's helpers and the mock server. Nothing is put on `PATH`, so your app's Python and Node are untouched.
 
-These need a base with glibc 2.36 or newer: Debian bookworm or trixie, or Ubuntu 24.04. Alpine images aren't supported. For `--remote` runs, the image also needs `tar`, `gzip`, and `bash`, and it's built for `linux/amd64`, which is emulated on Apple silicon.
+These need a Debian or Ubuntu base: see [Base image compatibility](/agent-evaluations/services#base-image-compatibility). `--remote` runs have a few more [image requirements](/agent-evaluations/running-evals#remote-limits-and-image-requirements).
 
 ## Next steps
 

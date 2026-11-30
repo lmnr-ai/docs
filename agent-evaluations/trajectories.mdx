@@ -21,13 +21,13 @@ During a run, every command the runner sends to the container gets `LMNR_TRAJECT
 
 **If the app isn't instrumented, you can rebuild the trajectory from its own history.** Most products already store the conversation somewhere, for the UI, for audit, or as agent memory: message tables, run and step tables, LangGraph checkpointers, or JSONL transcripts. Export it in the runner's `collect()` method, which runs after `run()`, including when the run ends as `failed` or `timeout` (a partial trajectory is often the most useful one). Run an exporter with `ctx.container.run_file` that reads this case's history inside the container and writes `/logs/agent/trajectory.json` in Harbor's [ATIF](https://docs.harborframework.com/agents/atif) format:
 
-```python evals/support/agent/eval.py
+```python Example: evals/support/agent/eval.py
 async def collect(self, ctx):
     # export_trajectory.py sits next to eval.py and runs in the container.
     await ctx.container.run_file("export_trajectory.py", "/logs/agent/trajectory.json", check=False)
 ```
 
-The file looks like this:
+The file looks like this, for example:
 
 ```json /logs/agent/trajectory.json
 {

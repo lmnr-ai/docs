@@ -10,7 +10,9 @@ There are two kinds:
 - **HTTP mocks** answer an API your app reaches through a base-URL setting. The app's own HTTP code still runs.
 - **Function mocks** answer a function your app already observes with Laminar's SDK, without running it. Use one when the dependency has no base URL to point at a mock, such as an SDK client, a gRPC call, or a function that makes several calls.
 
-```python evals/support/agent/eval.py
+For example, for a hypothetical support app that looks customers up in an internal CRM and posts replies to a helpdesk API:
+
+```python Example: evals/support/agent/eval.py
 from lmnr.evals import EvalRunner, mock
 
 def get_customer(call, ctx):              # function mock: the app's observed crm.get_customer(email)
@@ -54,11 +56,11 @@ The handler gets `req` and `ctx`. `req` has `method`, `path` (everything after t
 
 When your app calls an observed function whose key has a mock, its Laminar SDK asks the mock server first, and returns or raises whatever the handler says. The function itself doesn't run. In the trace, the function's span is marked as mocked.
 
-The key is the observed function's mock key, its span name, or its function name, in that order:
+The key is the observed function's mock key, its span name, or its function name, in that order. For example:
 
 <Tabs>
   <Tab title="TypeScript">
-    ```typescript src/incidents.ts
+    ```typescript Example: src/incidents.ts
     import { observe } from "@lmnr-ai/lmnr";
 
     // The span name is the mock key: "incidents.list_recent".
@@ -72,7 +74,7 @@ The key is the observed function's mock key, its span name, or its function name
     `observe({ mockKey: "..." })` sets another key, and `mockable: false` makes a function always run.
   </Tab>
   <Tab title="Python">
-    ```python app/crm.py
+    ```python Example: app/crm.py
     from lmnr import observe
 
     @observe(name="crm.get_customer")  # the mock key

@@ -5,17 +5,17 @@ sidebarTitle: Concepts
 
 An [agent evaluation](/agent-evaluations/introduction) dataset is a folder with one Python file, `agent/eval.py`, that describes how to run every case, and a folder per case with that case's data. This page defines each piece, walks through one trial, and shows where each piece appears in Laminar once you [run the dataset](/agent-evaluations/running-evals).
 
-<Frame caption="Each trial gets a fresh container from your image. The case's fixtures seed the services, run() calls your app, and verify() grades the result from your machine with the reference answer, which never enters the container.">
+<Frame caption="Each trial gets a fresh container from your image. The case's fixtures seed the services, run() calls your app, and verify() grades the result from your machine: it reaches into the container through ctx.container, and reads the reference answer, which never enters the container.">
   <img
     src="/images/agent-evaluations/trial.svg"
-    alt="One agent evaluation trial. The case folder's tests/fixtures/ seed the services in the trial's container, which also runs the mock server and your app, called by run(). verify() runs on your machine: it queries the services in the container and reads the case's tests/expected.json, which goes around the container and never enters it, then returns the rewards that become the trial's scores in Laminar."
+    alt="One agent evaluation trial. The case folder's tests/fixtures/ seed the services in the trial's container, which also runs the mock server and your app, called by run(). verify() runs on your machine: through ctx.container it runs queries, commands, and file reads in the container, and it reads the case's tests/expected.json, which goes around the container and never enters it, then returns the rewards that become the trial's scores in Laminar."
   />
 </Frame>
 
 ## What a dataset is made of
 
 - **Dataset**: a folder in `evals/` with an `agent/eval.py` and a `tasks/` folder of cases. `tasks/dataset.toml` names it. Most projects have one dataset.
-- **Case**: one scenario, a folder in `tasks/`. It holds the case's data: the reference answer in `tests/expected.json`, data the agent must not see in `tests/fixtures/`, and files the app reads in `environment/`. Cases are variations of the same scenario: same code and services, different data. `lmnr-cli` writes the rest of the folder (`task.toml`, `instruction.md`, a stub `tests/test.sh`).
+- **Case**: one scenario, a folder in `tasks/` that holds the case's data. Cases are variations of the same scenario: same code and services, different data. You write the data, and `lmnr-cli` writes the rest of the folder. See [What you write and what lmnr-cli writes](#what-you-write-and-what-lmnr-cli-writes).
 - **Runner**: the `EvalRunner` subclass in `eval.py`. Its attributes declare the image, the services, the mocks, the model, and the secrets. Its methods run the agent and grade the result.
 - **Image**: what every trial's container starts from: your app and its dependencies, built from your live source tree. `lmnr-cli` builds it before the run and adds the services to it.
 - **Services**: the databases, caches, and simulated SaaS APIs your app talks to, such as Postgres, ClickHouse, Valkey, or a Slack workspace. They run inside the trial's container, and each case seeds them with its own data.
@@ -26,13 +26,36 @@ An [agent evaluation](/agent-evaluations/introduction) dataset is a folder with 
 
 `lmnr-cli` runs each dataset with [Harbor](https://www.harborframework.com), an open-source framework for evaluating agents in containers. That's why a case folder uses Harbor's task layout and Laminar calls cases tasks in some places, such as `[task] name` in `task.toml` and the `--task` flag.
 
+## What you write and what lmnr-cli writes
+
+You write the harness once per dataset and the data once per case. `lmnr-cli` generates everything else, so you never write a Dockerfile, a Harbor config, or the boilerplate files of a case.
+
+| File | Who writes it |
+| --- | --- |
+| `evals/<dataset>/agent/eval.py` | You, or your coding agent with the Laminar skill. One per dataset. |
+| `evals/<dataset>/tasks/dataset.toml` | You write `[dataset] name`. `lmnr-cli eval dataset push` adds a pinned version for each case. |
+| A case's `tests/expected.json`, `tests/fixtures/`, `environment/` | You. This is the case's data: the reference answer, data the agent must not see, and files the app reads. Each one is optional, depending on what your `eval.py` reads. |
+| A case's `task.toml` | `lmnr-cli`, when the case has none: its name, its image, and the runner's `new_task_toml`. Edit it by hand afterwards. |
+| A case's `instruction.md` | `lmnr-cli` writes a one-line stub. Replace it with the input `run()` sends, or a short description of the case. |
+| A case's `tests/test.sh` | `lmnr-cli` writes a stub, since `verify()` grades the case. You write it only with `grade_with_test_sh = True`. |
+| The image's Dockerfile | `lmnr-cli` generates it from the runner's `image`, unless you start from your own with `Image.from_dockerfile`. |
+| `evals/pyproject.toml`, `evals/_shared/`, `harbor.yaml` | You, only if you need them: Python packages for `eval.py`, code shared by several datasets, and job settings. |
+| `.env` | `lmnr-cli setup` writes `LMNR_PROJECT_API_KEY`. You add the secrets your `eval.py` declares. |
+| `evals/.gitignore` | `lmnr-cli eval dataset push`, the first time. |
+| `evals/<dataset>/jobs/` | Each local run's output. Add it to `.gitignore`. |
+
+`lmnr-cli eval task new <dataset> <name>` creates the case files, and `eval run` and `eval dataset push` write them into any case folder that is missing them. They never overwrite a file that exists, so the runner's `new_task_toml` only reaches new cases: change settings of existing cases, such as timeouts or resources, in their `task.toml`. [The evals folder](/agent-evaluations/evals-folder) describes each file.
+
 ## Where the code runs
 
-`eval.py` runs on the host: your machine for a local run, or Laminar's orchestrator for a `--remote` run. Only the commands it sends through `ctx.container` run inside the trial's container. This split decides what goes where:
+`eval.py` runs on the host: your machine for a local run, or Laminar's orchestrator for a `--remote` run. The container stays reachable from there through `ctx.container`: `ctx.container.sh` runs a command in it, `ctx.container.read_text` and `read_json` read files the run wrote, and services' helpers, such as `self.service(Postgres).query(ctx, sql)`, query the databases inside it. So `verify()` sees everything the run left in the container, even though its own Python runs outside it.
+
+This split decides what goes where:
 
 - Python packages that `eval.py` imports, such as an LLM SDK for a judge, go in `evals/pyproject.toml`. `lmnr-cli` installs them on the host.
 - Everything the app needs at run time goes in the image.
 - `verify()` can read the case's reference answer and use API keys that never enter the container, where the agent could read them.
+- Host files that a trial reads, such as a script for `ctx.container.run_file`, must be inside the `evals/` folder. A `--remote` host is Laminar's orchestrator, which only has the `evals/` folder that `lmnr-cli` uploaded. Your app's files reach the container through the image, and services copy their migrations into it.
 
 ## The life of a trial
 

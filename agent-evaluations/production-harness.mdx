@@ -15,9 +15,9 @@ An [agent evaluation](/agent-evaluations/introduction) is only useful if a trial
 
 ## Start the app
 
-Declared services start before `setup()`. If your app is a server, start it in `setup()` with `ctx.container.spawn`, which waits until it's ready:
+Declared services start before `setup()`. If your app is a server, start it in `setup()` with `ctx.container.spawn`, which waits until it's ready. For example, for a Python app served by uvicorn:
 
-```python
+```python Example
 from lmnr.evals import http
 
 async def setup(self, ctx):
@@ -39,9 +39,9 @@ No ports are published to your machine. Every call to the app comes from inside 
 - **For a synchronous entry point**, such as an HTTP call or a command that returns the result, call it with a timeout and record the response.
 - **For an asynchronous one**, such as a job on a queue, poll the status the app writes until it's final, with `ctx.container.wait_for(...)` and a hard timeout.
 
-Map the result to an outcome `verify()` can grade, and record the details with `ctx.set_result(...)`. Use `failed` and `timeout` as their own outcomes, so a crash is never mistaken for a wrong answer from the model:
+Map the result to an outcome `verify()` can grade, and record the details with `ctx.set_result(...)`. Use `failed` and `timeout` as their own outcomes, so a crash is never mistaken for a wrong answer from the model. For example:
 
-```python
+```python Example
 from lmnr.evals import CommandTimeout
 
 async def run(self, ctx):
@@ -63,7 +63,7 @@ A failing or unreachable model endpoint often makes an app retry instead of fail
 
 ## Seed the data
 
-Most datasets have some data that's the same for every case and some that reproduces one scenario. Put each kind where it belongs:
+Most datasets have some data that's the same for every case and some that reproduces one scenario. Put each kind where it belongs (the [file reference](/agent-evaluations/evals-folder#case-folders) describes each case file):
 
 | Data | Where it goes |
 | --- | --- |

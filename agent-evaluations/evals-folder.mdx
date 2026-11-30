@@ -3,7 +3,7 @@ title: The Evals Folder Reference for eval.py, dataset.toml, and task.toml
 sidebarTitle: The evals folder
 ---
 
-This page is the reference for the files `lmnr-cli eval run` reads. For a guided first dataset, start with the [quickstart](/agent-evaluations/quickstart).
+This page is the reference for the files `lmnr-cli eval run` reads. For which of them you write and which `lmnr-cli` writes for you, see [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes). For a guided first dataset, start with the [quickstart](/agent-evaluations/quickstart).
 
 Every folder directly inside `evals/` that has an `agent/eval.py` is a dataset. A fuller layout:
 
@@ -44,7 +44,7 @@ One `EvalRunner` subclass per file. See [Write eval.py](/agent-evaluations/eval-
 
 `tasks/dataset.toml` is [Harbor's dataset manifest](https://www.harborframework.com/docs/datasets). `[dataset] name` is the dataset's name in Laminar, in the `org/name` form. `lmnr-cli eval dataset push` adds a `[[tasks]]` entry for each case, which pins the version of the case the dataset uses:
 
-```toml evals/billing/tasks/dataset.toml
+```toml Example: evals/billing/tasks/dataset.toml
 [dataset]
 name = "billing-support-agent/billing"
 
@@ -57,7 +57,7 @@ Write `[dataset] name` yourself when you create the dataset, and let `lmnr-cli` 
 
 ## Case folders
 
-`lmnr-cli eval task new <dataset> <name>` creates a case folder with the files below. `eval run` and `eval dataset push` write the same files into any case folder that lacks them, so a folder with its data is already a case. A `task.toml` that exists is only completed with a missing `[task] name` or `docker_image`, never rewritten.
+You write a case's data, and `lmnr-cli` writes `task.toml`, `instruction.md`, and `tests/test.sh` when they're missing: `lmnr-cli eval task new <dataset> <name>` creates them, and `eval run` and `eval dataset push` add them to any case folder that lacks them. A `task.toml` that exists is only completed with a missing `[task] name` or `docker_image`, never rewritten. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
 
 - **`task.toml`** holds the case's name, its image, resources, and timeouts.
 - **`instruction.md`** is the input `run()` sends to the entry point, read as `ctx.case.instruction`, or, when the input lives in `environment/`, a short description of the scenario for people reading the case in Laminar. `lmnr-cli` writes a one-line stub: replace it.
@@ -68,7 +68,9 @@ Write `[dataset] name` yourself when you create the dataset, and let `lmnr-cli` 
 
 ## task.toml
 
-```toml evals/billing/tasks/duplicate-events/task.toml
+This is the `task.toml` of a case in the [quickstart's example](/agent-evaluations/quickstart), with resources added:
+
+```toml Example: evals/billing/tasks/duplicate-events/task.toml
 [task]
 name = "billing-support-agent/duplicate-events"
 
@@ -83,11 +85,13 @@ timeout_sec = 300                # services, setup, run, and collect together
 
 Give each case its own `[task] name`, in the same `org/name` form as the dataset. Datasets know a case by this name, not by its folder, so when you copy a case folder, change the name in the copy.
 
-`lmnr-cli` writes `[task] name` from the dataset's org and the folder name, `docker_image` from the runner's default image, and then the runner's `new_task_toml`. Put the tables every case shares in `new_task_toml` instead of editing each file:
+`lmnr-cli` writes `[task] name` from the dataset's org and the folder name, `docker_image` from the runner's default image, and then the runner's `new_task_toml`. Put the tables every case shares in `new_task_toml`, so each new case gets them:
 
-```python
+```python Example
 new_task_toml = {"environment": {"cpus": 2, "memory_mb": 4096}, "agent": {"timeout_sec": 600}}
 ```
+
+`new_task_toml` only applies when `lmnr-cli` creates a case's `task.toml`. To change a setting in cases that already exist, edit their `task.toml` files.
 
 A full stack per case is heavy, so set `cpus` and `memory_mb`. Locally all trials share your machine, so keep concurrency low. Remotely, each trial gets its own sandbox, so you can raise concurrency for that run with `--n-concurrent`.
 
@@ -97,13 +101,15 @@ Other keys you may set:
 - `[metadata]` holds anything the runner reads per case, as `ctx.case.metadata`.
 - `[environment] build_timeout_sec` bounds image preparation plus sandbox start on `--remote` runs. The default is 600 seconds.
 
+Like any `task.toml` setting, set these in each case's `task.toml`, and add them to `new_task_toml` for cases created later.
+
 `docker_image` must name one of the runner's images. A case can't bring its own `environment/Dockerfile`: declare a [named image](/agent-evaluations/image#several-images) on the runner instead.
 
 ## harbor.yaml
 
 A dataset doesn't need a `harbor.yaml`. Add one for job settings, such as `n_concurrent_trials`, `n_attempts`, or `timeout_multiplier`, or for a model sweep, where every case runs once with each model:
 
-```yaml evals/billing/harbor.yaml
+```yaml Example: evals/billing/harbor.yaml
 n_concurrent_trials: 4                         # what your machine can run
 agents:                                        # optional: a model sweep
   - model_name: anthropic/claude-sonnet-5-5

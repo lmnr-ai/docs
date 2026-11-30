@@ -3,59 +3,21 @@ title: Agent Evaluations in Real Environments with Laminar
 sidebarTitle: Introduction
 ---
 
-Agent evaluations test your agent end to end, the way it runs in production. Every eval case gets its own isolated container with your real application, the services it talks to (Postgres, ClickHouse, Valkey, a simulated Slack workspace), and the data that reproduces one specific scenario. You describe a dataset in one Python file, `eval.py`: the image, the services, how to run the agent, and how to grade what it did. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), locally on Docker or in Laminar's cloud sandboxes, and every trial lands in Laminar with its scores next to the [full trace](/platform/viewing-traces) of the agent run.
+Agent evaluations test your agent end to end, the way it runs in production. Every eval case gets its own isolated container with your real application, the services it talks to (for example Postgres, ClickHouse, or a simulated Slack workspace), and the data that reproduces one specific scenario. You describe a dataset in one Python file, `eval.py`: the image, the services, how to run the agent, and how to grade what it did. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), locally on Docker or in Laminar's cloud sandboxes, and every trial lands in Laminar with its scores next to the [full trace](/platform/viewing-traces) of the agent run.
 
 <Note>
 Agent evaluations are in beta. The `lmnr-cli eval run` command, the `eval.py` API, and the folder layout may still change.
 </Note>
 
-## What a dataset looks like
+## What you write
 
-A dataset is a folder in `evals/` with one `agent/eval.py` and a folder of cases. This `eval.py` evaluates a billing support agent written in TypeScript. Each case gets its own Postgres database, seeded with the case's accounts, and the verifier checks the credits the agent issued:
+For each dataset, you write one Python file, `eval.py`, with a runner class from Laminar's Python SDK. Your app can be in any language. The runner declares:
 
-```python evals/billing/agent/eval.py
-from lmnr.evals import EvalRunner, Image, Postgres, case_fixture, secret
+- the **image**: your app and its dependencies, built from your source tree without a Dockerfile;
+- the **services** it talks to, such as Postgres or a simulated Slack workspace, which each case seeds with its own data;
+- **`run()`**, which calls your app the way production does, and **`verify()`**, which grades what it did and returns the scores.
 
-
-class BillingEval(EvalRunner):
-    # Built by lmnr-cli from your live source tree. Paths are relative to this file.
-    image = (
-        Image.node("24")
-        .pnpm_install("../../..", "/srv/app")
-        .add_dir("../../../src", "/srv/app/src")
-    )
-    # Started in every trial, migrated, seeded with this case's rows, and
-    # passed to the app as DATABASE_URL.
-    services = [
-        Postgres(
-            "17",
-            database="billing",
-            migrations="../../../db/migrations",
-            seed=case_fixture("accounts.sql"),
-        ),
-    ]
-    model = "anthropic/claude-sonnet-5-5"
-    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
-
-    async def run(self, ctx):
-        # The case's environment/ticket.json is uploaded to /case when the trial starts.
-        r = await ctx.container.sh(
-            "node src/agent.ts /case/ticket.json",
-            env={"AGENT_MODEL": ctx.model.split("/", 1)[-1]},
-            cwd="/srv/app",
-            check=False,
-        )
-        ctx.set_result(outcome="completed" if r.return_code == 0 else "failed")
-
-    async def verify(self, ctx):
-        expected = ctx.case.expected()  # the case's tests/expected.json
-        [credits] = await self.service(Postgres).query(
-            ctx, "SELECT coalesce(sum(amount_cents), 0)::int AS cents FROM credits"
-        )
-        return {"credit": credits["cents"] == expected["credit_cents"]}
-```
-
-A case is a folder with its data: the customer's ticket in `environment/`, the rows to seed in `tests/fixtures/`, and the reference answer in `tests/expected.json`. Adding a case doesn't need any change to `eval.py`. The [quickstart](/agent-evaluations/quickstart) runs the full version of this example, with ClickHouse, a simulated Slack workspace, a mock, and an LLM judge.
+Each case is a folder with its data, such as the rows to seed and the reference answer, so adding a case doesn't need any change to `eval.py`. `lmnr-cli` generates the rest. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes), and the [quickstart](/agent-evaluations/quickstart) for a complete example project to run and read.
 
 ## Agent evaluations and LLM evaluations
 

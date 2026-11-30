@@ -5,7 +5,9 @@ sidebarTitle: Services
 
 Services are the databases, caches, and third-party APIs your app talks to, running inside each trial's container next to the app. You declare them on the [runner](/agent-evaluations/eval-runner), and in every trial of an [agent evaluation](/agent-evaluations/introduction) `lmnr-cli` starts them, runs their migrations, and seeds them with that case's data before your code runs. Built-in services cover Postgres, ClickHouse, and Valkey. Simulated SaaS APIs, such as Slack, Linear, and GitHub, come from [Rystic](https://www.rystic.ai).
 
-```python evals/support/agent/eval.py
+For example, an app that uses Postgres, ClickHouse, Valkey, and Slack would declare (declare only the services your own app uses, at the versions it runs):
+
+```python Example: evals/support/agent/eval.py
 from lmnr.evals import ClickHouse, EvalRunner, Postgres, Rystic, Valkey, case_fixture
 
 class SupportEval(EvalRunner):
@@ -23,14 +25,14 @@ class SupportEval(EvalRunner):
 ## How services run
 
 - **When the image is built**, `lmnr-cli` copies each service's binaries from the vendor's official image at the version you pinned, and copies its migrations into the image. Your app's changes never reinstall them.
-- **In every trial, before `setup()`**, all services start in parallel, each on `127.0.0.1` as its own OS user, with its log in `/logs/agent/<name>.log`. Each one waits until it's ready, runs its migrations, and loads the case's seed. Its connection env, such as `DATABASE_URL`, is then added to every later command, including your app's.
+- **In every trial, before `setup()`**, all services start in parallel, each on `127.0.0.1` as its own OS user, with its log in `/logs/agent/<name>.log`. Each one waits until it's ready, runs its migrations, and loads the case's seed, as in [the life of a trial](/agent-evaluations/concepts#the-life-of-a-trial). Its connection env, such as `DATABASE_URL`, is then added to every later command, including your app's.
 - A service that fails to start or migrate fails the trial, and the error carries the end of its log.
 
 **Pin the version production runs.** The version is required, and `"latest"` works but warns on every run.
 
-**Point the app at the service through its own config.** Each service sets env vars from templates, by default `{"DATABASE_URL": "{url}"}` for Postgres, `CLICKHOUSE_URL` for ClickHouse, and `REDIS_URL` for Valkey. Rename them to match your app's config:
+**Point the app at the service through its own config.** Each service sets env vars from templates, by default `{"DATABASE_URL": "{url}"}` for Postgres, `CLICKHOUSE_URL` for ClickHouse, and `REDIS_URL` for Valkey. Rename them to match your app's config, for example:
 
-```python
+```python Example
 Postgres("16", env={"PGHOST": "{host}", "PGPORT": "{port}", "APP_DB": "{url}"})
 ```
 
@@ -47,13 +49,13 @@ If your app has no migrations, for example because its schema is managed by anot
 `seed=` loads data into a service after its migrations and before `setup()`:
 
 - `seed=case_fixture("accounts.sql")` loads each case's own `tests/fixtures/accounts.sql`. The agent never sees `tests/` as files, and the seed is deleted from the container once loaded. A case without the file starts with empty tables. Pass `required=True` to make a missing file an error.
-- A plain path, `seed="baseline.sql"`, loads the same file in every case. Keep it inside the `evals/` folder, since that's all a `--remote` run uploads.
+- A plain path, `seed="baseline.sql"`, loads the same file in every case. Keep it inside the `evals/` folder (see [Where the code runs](/agent-evaluations/concepts#where-the-code-runs)).
 
 For data that needs computing, or comes from several files, seed in `setup()` with the service's helpers instead, or with a script run by `ctx.container.run_file`.
 
 ## Postgres
 
-```python
+```python Example
 Postgres(
     "16",
     database="support",                       # default "app"
@@ -72,7 +74,7 @@ Postgres(
 
 ## ClickHouse
 
-```python
+```python Example
 ClickHouse(
     "25.8",
     database="analytics",
@@ -93,32 +95,45 @@ ClickHouse(
 
 ## Other services
 
-For anything else you can run in the container, declare a custom service. This one runs [Mailpit](https://mailpit.axllent.org) to catch the emails your app sends:
+For anything else you can run in the container, declare a custom service. For example, if production serves your app behind nginx, run nginx in front of it, installed from Debian's packages, with a config that proxies to the app:
 
-```python
+```python Example: evals/support/agent/eval.py
 from lmnr.evals import Service, port
 
+# Proxies port 8000 to your app on 8080, which setup() starts.
+NGINX_CONF = """\
+server {
+    listen 127.0.0.1:8000;
+    location / { proxy_pass http://127.0.0.1:8080; }
+}
+"""
+
 Service.custom(
-    "mailpit",
-    "1.21",
-    source="axllent/mailpit:v1.21",
-    bundle=["/mailpit"],
-    start="/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025",
-    ready=port(8025),
-    port=8025,
-    env={"MAILPIT_URL": "{url}", "SMTP_HOST": "127.0.0.1", "SMTP_PORT": "1025"},
+    "nginx",
+    "1.26",
+    install=[
+        "RUN apt-get update && apt-get install -y --no-install-recommends nginx"
+        " && rm -rf /var/lib/apt/lists/*",
+        f"COPY <<'EOF' /etc/nginx/sites-enabled/default\n{NGINX_CONF}EOF",
+    ],
+    start="nginx -g 'daemon off;'",
+    ready=port(8000),
+    port=8000,
+    env={"APP_PUBLIC_URL": "{url}"},
 )
 ```
 
-`bundle=` copies those paths, and the shared libraries they need, from the `source` image. `install=[...]` adds Dockerfile lines to the final image instead. `start` must stay in the foreground, since a process that exits counts as crashed.
+- `install=[...]` adds Dockerfile lines to the final image, here the package and the config file. To copy a binary from another image instead, pass `source=` that image and `bundle=[paths]`: `lmnr-cli` copies those paths and the shared libraries they need.
+- `start` must stay in the foreground, which is why nginx gets `daemon off;`. A process that exits counts as crashed.
+- `ready` and `port` tell the runner when the service is up and what `{url}` is.
 
 If your app has an in-memory or local-disk fallback for a queue or a cache that production also supports, you can use that by leaving its URL unset.
 
 ## Simulated SaaS APIs with Rystic
 
-A simulator answers in place of a third-party API, such as Slack, Linear, or GitHub. The app talks to it through its usual base-URL setting, each case seeds it with its own data, and `verify()` reads what the app did to it. Rystic simulators run inside the trial's container like any other service:
+A simulator answers in place of a third-party API, such as Slack, Linear, or GitHub. The app talks to it through its usual base-URL setting, each case seeds it with its own data, and `verify()` reads what the app did to it. Rystic simulators run inside the trial's container like any other service. For example, the [quickstart's example](/agent-evaluations/quickstart#the-services) seeds a Slack workspace per case:
 
-```python evals/billing/agent/eval.py
+```python Example: evals/billing/agent/eval.py
 from lmnr.evals import Rystic, case_fixture
 
 Rystic(
@@ -133,9 +148,9 @@ Rystic(
 - `seed=case_fixture("slack.json")` loads the case's workspace: its users, channels, and messages. A case without the file starts with an empty workspace.
 - `env` templates take `{url}` and `{port}`. Point your app's existing base-URL setting at the simulator. The example points the official Slack SDK at it with `SLACK_API_URL`.
 
-In `verify()`, read what the app did:
+In `verify()`, read what the app did. For example:
 
-```python
+```python Example
 slack = self.service(Rystic)
 calls = await slack.calls(ctx)       # every API call the app made, in order
 state = await slack.state(ctx)       # the simulated workspace after the run

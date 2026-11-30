@@ -18,7 +18,7 @@ Fixes for the most common problems when running [agent evaluations](/agent-evalu
     `lmnr-cli` rebuilds the images on every run, but Docker's layer cache can still hide a change, for example a `run_commands` step that downloads "latest". Check the file inside a running container, then clear the cache with `docker builder prune`.
   </Accordion>
   <Accordion title="A remote run fails with FileNotFoundError, but the local run works">
-    A trial read a host file outside the `evals/` folder, for example `ctx.container.copy("../../../db/seed.sql", ...)`. On a `--remote` run the host is Laminar's orchestrator, which only has the `evals/` folder, and the error says so. Move the file into `evals/`, or put it in the image. Services' `migrations=` folders don't need this: they're copied into the image.
+    A trial read a host file outside the `evals/` folder, for example `ctx.container.copy("../../../db/seed.sql", ...)`. On a `--remote` run the host is Laminar's orchestrator, which only has the `evals/` folder, and the error says so. Move the file into `evals/`, or put it in the image. See [Where the code runs](/agent-evaluations/concepts#where-the-code-runs). Services' `migrations=` folders don't need this: they're copied into the image.
   </Accordion>
   <Accordion title="The app can't see an env var">
     The runner's `env` and the services' variables reach every command `ctx` runs. If your app is started with `env -i`, it must forward each name explicitly, including `LMNR_TRAJECTORY_PATH`, `LMNR_MOCK_URL`, and the services' URLs. A per-command `env=` can't override a key the runner's `env` sets.
