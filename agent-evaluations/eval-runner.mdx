@@ -1,0 +1,263 @@
+---
+title: Write an Agent Evaluation Runner in eval.py
+sidebarTitle: Write eval.py
+---
+
+Every [agent evaluation](/agent-evaluations/introduction) dataset has one `agent/eval.py` with one `EvalRunner` subclass from `lmnr.evals`, in Laminar's Python SDK. The runner declares the image, the services, and the secrets, and its methods set up each case, run your app, and grade the result. Your app can be in any language: only the runner is Python. This page covers the runner's attributes, its methods, and the `ctx` object they receive.
+
+```python evals/support/agent/eval.py
+from lmnr.evals import EvalRunner, Image, Postgres, http, secret
+
+
+class SupportEval(EvalRunner):
+    # Paths are relative to this file (evals/support/agent/eval.py): ../../.. is the repo root.
+    image = (
+        Image.python("3.12")
+        .uv_sync("../../../pyproject.toml")          # locked dependencies: cached until uv.lock changes
+        .add_dir("../../../app", "/srv/app/app")     # the live source, last
+    )
+    # Started, migrated and in DATABASE_URL before setup(), in every trial.
+    services = [Postgres("15", database="support", migrations="../../../migrations")]
+    model = "anthropic/claude-sonnet-5-5"            # ctx.model; --model overrides it
+    # What the app's processes get; a secret() is read from the shell or .env, never written here.
+    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
+    new_task_toml = {"environment": {"cpus": 2, "memory_mb": 4096},
+                     "agent": {"timeout_sec": 600}}  # cases without a task.toml get these
+
+    async def setup(self, ctx):
+        await ctx.container.run_file("seed.py", "/case/case.json")   # reads DATABASE_URL
+        # The app: a foreground command; a process that exits counts as crashed.
+        await ctx.container.spawn("api", "uvicorn --app-dir /srv/app app.main:app --port 8080",
+                                  ready=http("http://127.0.0.1:8080/health"))
+
+    async def run(self, ctx):
+        r = await ctx.container.sh(f"python -m app.cli handle /case/case.json --model {ctx.model}",
+                                   cwd="/srv/app", timeout=300, check=False)
+        if r.return_code == 0:
+            ctx.set_result(outcome="completed", reply=r.stdout.strip())
+        else:
+            ctx.set_result(outcome="failed", error=r.stderr[-2000:])
+
+    async def verify(self, ctx):
+        expected = ctx.case.expected()               # tests/expected.json, never in the container
+        result = ctx.result()                        # what run() recorded
+        if result.get("outcome") != "completed":
+            return {"refund": 0, "reply": 0}
+        rows = await self.service(Postgres).query(ctx, "SELECT * FROM refunds")
+        reply_ok = await judge(result["reply"], expected["reply_should"])   # your own function
+        return {"refund": len(rows) == expected["refund_count"], "reply": reply_ok}
+```
+
+`eval.py` is imported more than once: once to read its configuration, then again to run it. Keep module-level code to constants and definitions.
+
+## Attributes
+
+| Attribute | What it does |
+| --- | --- |
+| `image` | The image every trial starts from. See [Build the image](/agent-evaluations/image). A dict of named images, `{"support-evals": base, "support-ocr": base.apt_install("tesseract-ocr")}`, lets a case pick another one. The first is the default. |
+| `services` | The databases, caches, and simulated APIs the app talks to. See [Services](/agent-evaluations/services). |
+| `mocks` | Answers for dependencies that can't run in the container. See [Mocks](/agent-evaluations/mocks). |
+| `model` | The default model, read as `ctx.model`. `--model` overrides it for one run. |
+| `env` | Env vars for every command in the container, in every phase. Values are strings, or `secret("NAME")` for a secret. |
+| `secrets` | Names of secrets that must stay out of the container, such as an LLM judge's key. `verify()` reads them from `ctx.secrets`. |
+| `new_task_toml` | `task.toml` tables every case shares, such as resources and timeouts. `lmnr-cli` writes them into a case that has no `task.toml` yet. |
+| `artifacts` | Container files to collect for grading after the run. See [Artifacts](#artifacts). |
+| `run_command` | One shell command to run instead of defining `run()`. It records no result and gets no `ctx`. A non-zero exit fails the trial. |
+| `grade_with_test_sh` | `True` grades each case with its own `tests/test.sh` instead of `verify()`. See [Grade with per-case scripts](#grade-with-per-case-scripts). |
+| `mock_dependencies` | Python packages for the mock server. Defaults to the packages `eval.py` gets. See [Mocks](/agent-evaluations/mocks#where-handlers-run). |
+
+## Methods
+
+Each trial calls these in order, each with a `ctx` for that trial:
+
+- **`setup(ctx)`** runs after the services have started and loaded the case's seed. Use it to seed what a service seed can't express and to start the app. By default it runs the case's own `environment/seed.py` or `seed.sh`, if the case has one.
+- **`run(ctx)`** calls your app's entry point and records the outcome with `ctx.set_result(...)`.
+- **`collect(ctx)`** runs after `run()`, also when `run()` raised or timed out. Use it to save state for grading or to export a trajectory. Optional.
+- **`verify(ctx)`** grades the result and returns the rewards.
+
+Every method runs on the host: your machine, or Laminar's orchestrator for a `--remote` run. Only `ctx.container` calls run in the trial's container:
+
+| | Where it acts | What |
+| --- | --- | --- |
+| `ctx.container` | In the container | `sh`, `run_file`, `spawn`, `wait_for`, `copy`, `write_file`, `read_text`, `read_json` |
+| The rest of `ctx` | On the host | `case`, `model`, `env`, `logger`, `set_result` and `result`, `artifacts`, and in `verify()`, `secrets`, `mocks`, and `state` |
+
+## Run commands in the container
+
+- **`ctx.container.sh(cmd, env=None, cwd=None, user="agent", timeout=None, check=True)`** runs a `bash` command and returns its `stdout`, `stderr`, and `return_code`. It raises `CommandError` on a non-zero exit unless `check=False`. A command past its `timeout` is killed with its children and raises `CommandTimeout`, a `TimeoutError` that carries the output so far. `user="agent"` is the case's agent user, and `"root"` is root.
+- **`ctx.container.run_file(path, *args)`** uploads a script from the host to a fresh temporary folder, runs it, and deletes it, so harness scripts never stay where the agent could find them. A script with a shebang runs directly, a `.py` file with `python3`, anything else with `bash`.
+- **`ctx.container.spawn(name, cmd, ready=..., env=None, timeout=60, user="agent")`** starts a long-running process, typically the app's server, and waits until `ready` passes. Its output goes to `/logs/agent/<name>.log`. `cmd` must stay in the foreground (`postgres -D ...`, not `pg_ctl start`): a process that exits counts as crashed, and the error carries the end of its log. Readiness checks are `port(8080)`, `http(url)`, and `cmd("pg_isready")` from `lmnr.evals`, or a plain shell command.
+- **`ctx.container.wait_for(ready, timeout=60)`** waits for a readiness check without starting anything, for example until an async job writes its final status. It raises `TimeoutError` when the check doesn't pass in time.
+- **`ctx.container.copy(host, path)`** copies a host file or folder into the container. `write_file(path, content)`, `read_text(path)`, and `read_json(path)` write and read container files.
+
+A relative host path in `run_file` or `copy` resolves against the file whose code calls it, so `ctx.container.run_file("seed.py")` in `eval.py` runs the `seed.py` next to it.
+
+<Warning>
+Keep the host files a trial reads inside the `evals/` folder. On a `--remote` run, the host is Laminar's orchestrator, which only has the `evals/` folder that `lmnr-cli` uploaded, so a path outside it doesn't exist there. Files the app needs at run time go in the [image](/agent-evaluations/image), and services copy their migrations into the image for you.
+</Warning>
+
+## Read the case and record the outcome
+
+- **`ctx.case`** is the current case: `name` (its `[task] name`), `dir`, `metadata` (`[metadata]` in its `task.toml`), `instruction` (its `instruction.md`), `file(path)` for a file under `environment/`, `expected()` for `tests/expected.json`, and `fixture_text(path)`, `fixture_json(path)`, `fixture_bytes(path)`, and `fixture_path(path)` for files under `tests/fixtures/`.
+- **`ctx.set_result(**fields)`** records fields in the trial's `result.json`, merged with earlier calls, and `ctx.result()` reads them back, including in `verify()`. Laminar shows them as the trial's output when it has no trajectory.
+- **`ctx.model`** is the model for this run, **`ctx.env`** the resolved env (including the services' and mocks' variables), and **`ctx.logger`** a logger whose lines in `verify()` go to the trial's verifier log.
+- **`self.service(Postgres)`** or `self.service("postgres")` returns a declared service, for its helpers.
+
+Two rules keep the scores meaningful:
+
+- **An exception fails the trial.** Harbor records it in `exception.txt`, and the trial gets no score. Call your app with `check=False` and record its failures as outcomes (`ctx.set_result(outcome="failed", ...)`, `"timeout"`), so `verify()` grades them as wrong answers. Let only harness errors raise, such as a service that won't start.
+- **Keep command timeouts below the case's `[agent] timeout_sec`**, which bounds the services' start, the seeds, `setup`, `run`, and `collect` together.
+
+Pass `ctx.model` to your app instead of hard-coding a model, so `--model` and model sweeps work.
+
+## Grade the result
+
+`verify(ctx)` returns the rewards: a number, a bool (`True` counts as `1`), or a dict of them, such as `{"refund": True, "reply": 0.5}`. Each key becomes a score in Laminar. One method grades every case, using each case's data.
+
+`verify()` runs on the host, so it can read `ctx.case.expected()`, which never enters the container, and call an LLM judge with a key the agent never sees. Its `ctx.container` commands and service helpers run in the trial's container, so it can query the database the app changed or read files the run wrote:
+
+```python
+async def verify(self, ctx):
+    expected = ctx.case.expected()
+    [credits] = await self.service(Postgres).query(
+        ctx, "SELECT coalesce(sum(amount_cents), 0)::int AS cents FROM credits"
+    )
+    report = await ctx.container.read_json("/srv/app/out/report.json")
+    return {
+        "credit": credits["cents"] == expected["credit_cents"],
+        "report": report["status"] == "sent",
+    }
+```
+
+Combine hard checks on the state the agent changed with an LLM judge for what can't be checked exactly, such as the quality of a reply.
+
+### LLM judges
+
+A judge is your own function. `verify()` runs on the host, so it can call any SDK listed in `evals/pyproject.toml`. Decorate it with `@observe` to give it its own span in the trial's trace, and leave the key out of the recorded inputs:
+
+```python evals/billing/agent/eval.py
+@observe(name="judge", ignore_inputs=["api_key"])
+async def judge(reply: str, criteria: str, api_key: str) -> Verdict:
+    response = await AsyncAnthropic(api_key=api_key).messages.parse(
+        model="claude-haiku-5-5",
+        max_tokens=1024,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "You grade a billing support agent's reply to a customer.\n\n"
+                    f"Criteria: {criteria}\n\nReply:\n{reply}\n\n"
+                    "Does the reply meet the criteria?"
+                ),
+            }
+        ],
+        output_format=Verdict,
+    )
+    if response.parsed_output is None:
+        raise ValueError(f"The judge gave no verdict (stop reason {response.stop_reason})")
+    return response.parsed_output
+```
+
+Call it from `verify()` with the key from `ctx.secrets`, as in the [quickstart](/agent-evaluations/quickstart#grading-the-result). In Laminar, `verify()` is traced under the trial's `verifier` span, with the judge's LLM calls as LLM spans, and its `ctx.logger` lines are the trial's `verifier/test-stdout.txt`.
+
+### Artifacts
+
+Artifacts are container files collected for grading after the run. Declare them on the runner, or save them from `collect()`:
+
+```python
+from lmnr.evals import Artifact
+
+class SupportEval(EvalRunner):
+    artifacts = ["/srv/app/out/", Artifact("/var/lib/app/state.db", destination="app.db")]
+
+    async def collect(self, ctx):
+        await ctx.container.sh("python -m app.cli dump-state > /tmp/state.json", check=False)
+        await ctx.artifacts.save("/tmp/state.json")  # -> /logs/artifacts/state.json
+```
+
+In `verify()`, `ctx.artifacts.read_text(path)`, `read_json(path)`, and `path(path)` read them on the host by the container path they came from, and `ctx.artifacts.list()` lists them. `ctx.artifacts.save` replaces anything the agent may have put at the same path.
+
+### Grade in a separate container
+
+By default, `verify()` runs while the trial's container is still up, with the services running and everything the run left behind. To grade from a fresh container that sees only what you collected, set `environment_mode = "separate"` under `[verifier]` in the case's `task.toml` (or in `new_task_toml`):
+
+- No services run there. Give a service `snapshot=["table", ...]` (a simulator `snapshot=True`) so its state is saved after the run, and read it with `ctx.state("postgres", "credits")`.
+- `ctx.result()`, `ctx.artifacts`, and `ctx.mocks` still work. Declared artifacts are also copied into the grading container at their original paths.
+
+Use it when grading must not see the app's internals. Most datasets grade in the shared container.
+
+### Grade with per-case scripts
+
+Datasets imported from Harbor bring a `tests/test.sh` per case. To grade with those scripts, set `grade_with_test_sh = True` and don't define `verify()`. Each script runs in the container and writes its reward to `/logs/verifier/reward.txt`, or several named rewards to `/logs/verifier/reward.json`. `lmnr-cli` doesn't write stub `test.sh` files for such a dataset.
+
+## Secrets and env vars
+
+Declare secrets by name and keep their values out of the code:
+
+- `env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}` passes a secret to every command in the container. `secret()` also declares it.
+- `secrets = ["JUDGE_API_KEY"]` declares a secret that must not reach the container. `verify()` reads it as `ctx.secrets["JUDGE_API_KEY"]`, like every declared secret.
+
+`lmnr-cli eval run` reads each secret from your shell, then from `.env.local` and `.env` in the current directory, and stops before anything starts (exit code `19`) if one is missing. With `--remote` the values travel with the run as env vars, and `.env*` files are never uploaded. Commit a `.env.example` that lists the names, and add `.env` and `evals/*/jobs/` to `.gitignore`.
+
+Per-command variables go in `ctx.container.sh(..., env={...})`, but in `setup`, `run`, and `collect` they can't override a key that `env` sets.
+
+## Python packages
+
+`eval.py` and `verify()` run on the host, so the packages they import, such as an LLM judge's SDK, go in `evals/pyproject.toml` under `[project] dependencies`:
+
+```toml evals/pyproject.toml
+[project]
+name = "billing-support-evals"
+version = "0.1.0"
+dependencies = ["anthropic>=2.4.0"]
+```
+
+`lmnr-cli` installs them next to the runner (Python 3.13). A PEP 723 block at the top of one `eval.py` adds packages for that dataset only. What the app or a script run in the container needs belongs in the image.
+
+## Shared runners
+
+When several datasets test the same app with the same harness, put the runner in a folder in `evals/` that isn't a dataset, by convention `evals/_shared/`, and subclass it:
+
+```python evals/_shared/support.py
+from lmnr.evals import EvalRunner, Image, Postgres, Valkey, secret
+
+class SupportRunner(EvalRunner):
+    image = Image.python("3.12").uv_sync("../../pyproject.toml").add_dir("../../app", "/srv/app/app")
+    services = [Postgres("16", migrations="../../migrations"), Valkey("8")]
+    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
+
+    async def setup(self, ctx):
+        await ctx.container.run_file("seed.py")  # evals/_shared/seed.py
+
+    async def run(self, ctx): ...
+    async def verify(self, ctx): ...
+```
+
+```python evals/refunds/agent/eval.py
+from _shared.support import SupportRunner
+
+class RefundsEval(SupportRunner):
+    env = {**SupportRunner.env, "SUPPORT_QUEUE": "refunds"}
+```
+
+- The `evals/` folder is on the import path, and `--remote` uploads the shared folder with the run.
+- Relative paths resolve against the file that declares them, so the shared runner's paths and scripts work from every dataset.
+- Datasets whose images come out the same share one build.
+- `lmnr-cli eval describe <dataset>` shows the runner's class chain and, for each image step and service, the file and line that declared it.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Build the image" href="/agent-evaluations/image" icon="package">
+    Bases, dependencies, and source, or an existing Dockerfile.
+  </Card>
+  <Card title="Services" href="/agent-evaluations/services" icon="database">
+    Postgres, ClickHouse, Valkey, custom services, and simulated SaaS APIs.
+  </Card>
+  <Card title="Mocks" href="/agent-evaluations/mocks" icon="replace">
+    Answer for an internal service or an observed function.
+  </Card>
+  <Card title="Capture the trajectory" href="/agent-evaluations/trajectories" icon="route">
+    Get the app's LLM and tool calls into every trial's trace.
+  </Card>
+</CardGroup>

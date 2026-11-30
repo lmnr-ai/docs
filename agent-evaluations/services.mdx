@@ -1,0 +1,175 @@
+---
+title: Run Postgres, ClickHouse, and Simulated APIs in Agent Evaluations
+sidebarTitle: Services
+---
+
+Services are the databases, caches, and third-party APIs your app talks to, running inside each trial's container next to the app. You declare them on the [runner](/agent-evaluations/eval-runner), and in every trial of an [agent evaluation](/agent-evaluations/introduction) `lmnr-cli` starts them, runs their migrations, and seeds them with that case's data before your code runs. Built-in services cover Postgres, ClickHouse, and Valkey. Simulated SaaS APIs, such as Slack, Linear, and GitHub, come from [Rystic](https://www.rystic.ai).
+
+```python evals/support/agent/eval.py
+from lmnr.evals import ClickHouse, EvalRunner, Postgres, Rystic, Valkey, case_fixture
+
+class SupportEval(EvalRunner):
+    services = [
+        Postgres("16", database="support", migrations="../../../migrations",
+                 seed=case_fixture("accounts.sql")),        # DATABASE_URL
+        ClickHouse("25.8", database="analytics",
+                   migrations="../../../clickhouse/migrations"),  # CLICKHOUSE_URL
+        Valkey("8"),                                         # REDIS_URL
+        Rystic("slack", version="0.0.31", seed=case_fixture("slack.json"),
+               env={"SLACK_API_URL": "{url}/api/"}),
+    ]
+```
+
+## How services run
+
+- **When the image is built**, `lmnr-cli` copies each service's binaries from the vendor's official image at the version you pinned, and copies its migrations into the image. Your app's changes never reinstall them.
+- **In every trial, before `setup()`**, all services start in parallel, each on `127.0.0.1` as its own OS user, with its log in `/logs/agent/<name>.log`. Each one waits until it's ready, runs its migrations, and loads the case's seed. Its connection env, such as `DATABASE_URL`, is then added to every later command, including your app's.
+- A service that fails to start or migrate fails the trial, and the error carries the end of its log.
+
+**Pin the version production runs.** The version is required, and `"latest"` works but warns on every run.
+
+**Point the app at the service through its own config.** Each service sets env vars from templates, by default `{"DATABASE_URL": "{url}"}` for Postgres, `CLICKHOUSE_URL` for ClickHouse, and `REDIS_URL` for Valkey. Rename them to match your app's config:
+
+```python
+Postgres("16", env={"PGHOST": "{host}", "PGPORT": "{port}", "APP_DB": "{url}"})
+```
+
+The templates are `{url}`, `{host}`, `{port}`, `{database}`, `{user}`, and `{password}`. A variable a service sets can't also be in the runner's `env`.
+
+## Migrations
+
+`migrations=` takes the folder where your app keeps its schema, anywhere in the repo, relative to the file that declares the service. `lmnr-cli` copies the folder into the image, so `--remote` trials have it too, and editing a migration rebuilds one small last layer. Reproduce what the app's own startup does, in the same order: extra roles and databases first, then the migrations, then anything the app creates after them in code, which goes in `setup()`.
+
+If your app has no migrations, for example because its schema is managed by another service, create only the tables and columns the path under test needs, in a SQL folder next to `eval.py`.
+
+## Seed data
+
+`seed=` loads data into a service after its migrations and before `setup()`:
+
+- `seed=case_fixture("accounts.sql")` loads each case's own `tests/fixtures/accounts.sql`. The agent never sees `tests/` as files, and the seed is deleted from the container once loaded. A case without the file starts with empty tables. Pass `required=True` to make a missing file an error.
+- A plain path, `seed="baseline.sql"`, loads the same file in every case. Keep it inside the `evals/` folder, since that's all a `--remote` run uploads.
+
+For data that needs computing, or comes from several files, seed in `setup()` with the service's helpers instead, or with a script run by `ctx.container.run_file`.
+
+## Postgres
+
+```python
+Postgres(
+    "16",
+    database="support",                       # default "app"
+    user="postgres", password="postgres",     # the defaults; both are in the URL
+    migrations="../../../migrations",         # *.sql in natural order, subfolders skipped
+    extensions=["pg_trgm"],                   # created before the migrations
+    init_sql=["CREATE ROLE readonly"],        # run before the migrations
+    seed=case_fixture("accounts.sql"),
+)
+```
+
+- `migrate="cd /srv/app && alembic upgrade head"` runs your app's own migration command instead of a SQL folder. It runs in the container with the service's env.
+- `migrate_at="build"` runs plain SQL migrations while the image is built, so every trial starts from a migrated database.
+- `source="pgvector/pgvector:pg16-bookworm"` takes the binaries from a compatible image with extras, here with `extensions=["vector"]`.
+- Helpers: `await self.service(Postgres).query(ctx, sql)` returns rows as dicts, `.execute(ctx, sql)` runs SQL, and `.insert(ctx, "users", rows)` inserts a list of dicts.
+
+## ClickHouse
+
+```python
+ClickHouse(
+    "25.8",
+    database="analytics",
+    migrations="../../../clickhouse/migrations",
+    config="../../../clickhouse/config.xml",  # merged over the server's defaults
+    users="../../../clickhouse/users.xml",
+    seed=case_fixture("events.sql"),
+)
+```
+
+- Migrations run with the [`clickhouse-migrations`](https://www.npmjs.com/package/clickhouse-migrations) CLI by default. It takes files named like `1_init.sql` and records the versions it applied in `_migrations`. If your app applies them some other way, `migrator="clickhouse-client"` runs every `*.sql` file in natural order.
+- `config=` and `users=` merge production's server and user settings over the defaults. Keep the ports in step with `http_port` and `tcp_port`, and leave the `default` user without a password.
+- Helpers: `.query(ctx, sql)`, `.execute(ctx, sql)`, and `.insert(ctx, table, rows)`.
+
+## Valkey
+
+`Valkey("8")` runs a Redis-compatible server and sets `REDIS_URL`. Its helper sends one command: `await self.service(Valkey).cmd(ctx, "SET", "k", "v")`.
+
+## Other services
+
+For anything else you can run in the container, declare a custom service. This one runs [Mailpit](https://mailpit.axllent.org) to catch the emails your app sends:
+
+```python
+from lmnr.evals import Service, port
+
+Service.custom(
+    "mailpit",
+    "1.21",
+    source="axllent/mailpit:v1.21",
+    bundle=["/mailpit"],
+    start="/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025",
+    ready=port(8025),
+    port=8025,
+    env={"MAILPIT_URL": "{url}", "SMTP_HOST": "127.0.0.1", "SMTP_PORT": "1025"},
+)
+```
+
+`bundle=` copies those paths, and the shared libraries they need, from the `source` image. `install=[...]` adds Dockerfile lines to the final image instead. `start` must stay in the foreground, since a process that exits counts as crashed.
+
+If your app has an in-memory or local-disk fallback for a queue or a cache that production also supports, you can use that by leaving its URL unset.
+
+## Simulated SaaS APIs with Rystic
+
+A simulator answers in place of a third-party API, such as Slack, Linear, or GitHub. The app talks to it through its usual base-URL setting, each case seeds it with its own data, and `verify()` reads what the app did to it. Rystic simulators run inside the trial's container like any other service:
+
+```python evals/billing/agent/eval.py
+from lmnr.evals import Rystic, case_fixture
+
+Rystic(
+    "slack",
+    version="0.0.31",
+    seed=case_fixture("slack.json", required=True),
+    env={"SLACK_API_URL": "{url}/api/"},
+)
+```
+
+- `version` pins the simulator. Each trial downloads that version before it starts.
+- `seed=case_fixture("slack.json")` loads the case's workspace: its users, channels, and messages. A case without the file starts with an empty workspace.
+- `env` templates take `{url}` and `{port}`. Point your app's existing base-URL setting at the simulator. The example points the official Slack SDK at it with `SLACK_API_URL`.
+
+In `verify()`, read what the app did:
+
+```python
+slack = self.service(Rystic)
+calls = await slack.calls(ctx)       # every API call the app made, in order
+state = await slack.state(ctx)       # the simulated workspace after the run
+history = await slack.get(ctx, "/api/conversations.history", channel="C0BILLING")
+```
+
+In `run()`, `await slack.settle(ctx)` waits until the app has stopped calling the simulator. With a [separate verifier](/agent-evaluations/eval-runner#grade-in-a-separate-container), set `snapshot=True` so the state and the calls are saved after the run.
+
+### Rystic access
+
+- **Local runs** use your own Rystic API key. Create one at [rystic.ai](https://www.rystic.ai/account/api-keys), where Slack, Linear, and GitHub are on the free plan, and put it in `.env` as `RYSTIC_TOKEN`. `lmnr-cli eval run` passes it to the trials of datasets with a Rystic simulator, and stops before building anything (exit code `19`) without one.
+- **`--remote` runs** don't need your key. Laminar gives each trial its own access to Rystic.
+
+Don't put `RYSTIC_TOKEN` in the runner's `env` or `secrets`: on a `--remote` run it would replace the trial's own access.
+
+## Base image compatibility
+
+Services need glibc 2.36 or newer in the image: Debian bookworm or trixie, or Ubuntu 24.04. The `Image` builder's bases are all trixie. On an older base, pass `source=` an official image built on an older distribution, such as `Postgres("16", source="postgres:16-bullseye")`. Alpine images can't run them.
+
+ClickHouse's default migrator needs glibc 2.38 (trixie, Ubuntu 24.04). On a bookworm base, pass `migrator="clickhouse-client"`. The build stops with that hint otherwise.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Mocks" href="/agent-evaluations/mocks" icon="replace">
+    Answer for an internal service or an observed function.
+  </Card>
+  <Card title="Match production" href="/agent-evaluations/production-harness" icon="server">
+    What to run for real, what to simulate, and what to mock.
+  </Card>
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
+  </Card>
+  <Card title="Build the image" href="/agent-evaluations/image" icon="package">
+    Bases, dependencies, and source, or an existing Dockerfile.
+  </Card>
+</CardGroup>

@@ -1,0 +1,122 @@
+---
+title: Build the Container Image for Agent Evaluations
+sidebarTitle: Build the image
+---
+
+Every trial of an [agent evaluation](/agent-evaluations/introduction) starts from the image the runner declares in `eval.py`: your app and its dependencies, built from your live source tree, so the evals exercise the code you ship. `lmnr-cli` builds it before every run, adds the [services](/agent-evaluations/services) to it, and reuses Docker's cache when nothing changed, so there are no tags to bump and no registry to push to.
+
+## Declare the image
+
+Chain `Image`'s methods in the order the layers should be built. Each method returns a new `Image` and adds one layer:
+
+```python evals/support/agent/eval.py
+from lmnr.evals import EvalRunner, Image
+
+class SupportEval(EvalRunner):
+    image = (
+        Image.python("3.12")                                   # python:3.12-slim-trixie
+        .apt_install("poppler-utils")                          # system packages the app needs
+        .uv_sync("../../../pyproject.toml")                    # locked dependencies, not the project
+        .add_dir("../../../app", "/srv/app/app")               # the code, last
+        .env(APP_ENV="production")
+    )
+```
+
+| Method | What it adds |
+| --- | --- |
+| `Image.python(v)`, `Image.uv_python(v)`, `Image.node(v)`, `Image.debian_slim()` | A base: Python, Python with `uv`, Node.js, or Debian. All are Debian trixie slim images. |
+| `Image.from_registry(ref)` | Any image from a registry as the base, such as `"python:3.13-slim"`. |
+| `uv_sync(pyproject)` | The locked dependencies from `pyproject.toml` and `uv.lock`, installed into the image's Python with `uv sync --frozen`. |
+| `pip_install_from_requirements(path)`, `pip_install(...)`, `uv_pip_install(...)` | Python packages from a requirements file, or by name. |
+| `npm_ci(dir, dst)` | `package.json` and the lockfile from `dir`, then `npm ci` in `dst`. |
+| `pnpm_install(dir, dst)` | `package.json`, `pnpm-lock.yaml`, and `pnpm-workspace.yaml` from `dir`, then a frozen install with the pnpm version in `packageManager`. `.npmrc` is mounted for the install and never copied into the image. |
+| `apt_install(...)` | System packages. |
+| `add_dir(src, dst)`, `add_file(src, dst)` | Files from your repo. |
+| `run_commands(...)`, `env(...)`, `workdir(path)` | Shell commands, env vars, and the working directory. The default working directory is `/case`, where each case's `environment/` files are uploaded. |
+
+Databases and caches don't go in the image steps: declare them in [`services`](/agent-evaluations/services), and `lmnr-cli` installs them for you.
+
+Some guidelines:
+
+- **Install from the project's lockfile**, so the image has the versions production runs. Match the language version too.
+- **Order the steps from rarely to often changing**: system packages, dependencies, then the code. A change to the app then rebuilds one small layer, and for `--remote` uploads one small layer. Services are installed before your steps, so an app change never reinstalls them.
+- **Add specific paths from your live source tree**, and nothing from `evals/`. Harness scripts reach the container through `ctx.container.run_file`, and reference answers stay in each case's `tests/` folder.
+
+## Paths and the build context
+
+Host paths are relative to the file that declares the step, usually `eval.py`, so `../../..` from `evals/<dataset>/agent/eval.py` is the repo root. The build context is the deepest folder that holds every path the image adds, and only those paths are sent to Docker, so a large repo costs nothing. `.dockerignore` in the context applies, and builds started by `lmnr-cli` never receive `.git` or `.env*` files.
+
+## See what gets built
+
+```bash
+npx lmnr-cli@latest eval describe support
+```
+
+`eval describe` prints each image's steps and services with the file and line that declared each, and `--json` includes the whole generated Dockerfile. Every local run also keeps a copy of the Dockerfile it built in its job folder, `evals/<dataset>/jobs/<job>/<image>.Dockerfile`. For a `--remote` run, the trial's **Files** view has it under `agent/.generated/`.
+
+## Start from a Dockerfile
+
+When your app already has an image definition, or needs more than these steps, start from its Dockerfile:
+
+```python evals/support/agent/eval.py
+image = Image.from_dockerfile("Dockerfile", context="../../..")
+```
+
+The path is relative to the file that calls it, and `context` defaults to the Dockerfile's folder. Use the repo root, so the Dockerfile can copy your live source. Services, and any methods you chain after it, go on top of its last stage.
+
+```dockerfile evals/support/agent/Dockerfile
+FROM python:3.12-slim-trixie
+COPY requirements.txt /srv/app/
+RUN pip install --no-cache-dir -r /srv/app/requirements.txt
+COPY app/ /srv/app/app/
+WORKDIR /case
+```
+
+- **`COPY` the specific paths you need instead of `COPY . .`** from the repo root. A broad copy would put every case's `tests/` folder, including the reference answers, into the image where the agent can read them.
+- **Services' migrations must be inside `context`**, since `lmnr-cli` copies them into the image from there. `eval describe` stops with a hint when one isn't.
+- **A compiled binary should be built in a builder stage of the same Dockerfile.** A binary built on your Mac is the wrong format. Use a builder base whose libc isn't newer than the final stage's.
+
+## Several images
+
+Most datasets need one image. When a case needs a different system, declare named images as a dict and pick one in that case's `task.toml`:
+
+```python evals/support/agent/eval.py
+base = Image.python("3.12").uv_sync("../../../pyproject.toml").add_dir("../../../app", "/srv/app/app")
+
+class SupportEval(EvalRunner):
+    image = {"support-evals": base, "support-ocr": base.apt_install("tesseract-ocr")}
+```
+
+```toml evals/support/tasks/scanned-invoice/task.toml
+[environment]
+docker_image = "support-ocr"
+```
+
+The first image is the default, which `lmnr-cli` writes into new cases. A variant built from the same base shares its layers, so it costs one extra layer. A single image is named `<dataset folder>-evals`. Cases can't bring an image of their own: an `environment/Dockerfile`, or a `docker_image` the runner doesn't declare, stops the run before anything starts.
+
+## What lmnr-cli adds to the image
+
+On top of your steps, `lmnr-cli` adds:
+
+- **The services**, copied from each vendor's official image at the version you pinned, in stages of their own, so your app's changes never reinstall them.
+- **The services' migrations**, in one last small layer.
+- **The Laminar layer** under `/opt/lmnr`: its own Python with the `lmnr` package, for the runner's helpers and the mock server. Nothing is put on `PATH`, so your app's Python and Node are untouched.
+
+These need a base with glibc 2.36 or newer: Debian bookworm or trixie, or Ubuntu 24.04. Alpine images aren't supported. For `--remote` runs, the image also needs `tar`, `gzip`, and `bash`, and it's built for `linux/amd64`, which is emulated on Apple silicon.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Services" href="/agent-evaluations/services" icon="database">
+    Postgres, ClickHouse, Valkey, custom services, and simulated SaaS APIs.
+  </Card>
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
+  </Card>
+  <Card title="Run evals with lmnr-cli" href="/agent-evaluations/running-evals" icon="terminal">
+    Local and remote modes, flags, CI, and sandbox limits.
+  </Card>
+  <Card title="Troubleshooting" href="/agent-evaluations/troubleshooting" icon="life-buoy">
+    Fixes for stale images, missing env vars, and empty traces.
+  </Card>
+</CardGroup>

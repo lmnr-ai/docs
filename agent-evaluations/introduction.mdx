@@ -3,11 +3,59 @@ title: Agent Evaluations in Real Environments with Laminar
 sidebarTitle: Introduction
 ---
 
-Agent evaluations test your agent end to end, the way it runs in production. Every eval case gets its own isolated container: your real application with its real services (database, queue, cache) and the data that reproduces one specific scenario. A driver calls the app through an entry point it already has, and a verifier scores the artefacts of the run. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), locally on Docker or in Laminar's cloud sandboxes, and every trial lands in Laminar with its score next to the [full trace](/platform/viewing-traces) of the agent run.
+Agent evaluations test your agent end to end, the way it runs in production. Every eval case gets its own isolated container with your real application, the services it talks to (Postgres, ClickHouse, Valkey, a simulated Slack workspace), and the data that reproduces one specific scenario. You describe a dataset in one Python file, `eval.py`: the image, the services, how to run the agent, and how to grade what it did. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), locally on Docker or in Laminar's cloud sandboxes, and every trial lands in Laminar with its scores next to the [full trace](/platform/viewing-traces) of the agent run.
 
 <Note>
-Agent evaluations are in beta. The `lmnr-cli eval run` command, its flags, and the folder layout may still change.
+Agent evaluations are in beta. The `lmnr-cli eval run` command, the `eval.py` API, and the folder layout may still change.
 </Note>
+
+## What a dataset looks like
+
+A dataset is a folder in `evals/` with one `agent/eval.py` and a folder of cases. This `eval.py` evaluates a billing support agent written in TypeScript. Each case gets its own Postgres database, seeded with the case's accounts, and the verifier checks the credits the agent issued:
+
+```python evals/billing/agent/eval.py
+from lmnr.evals import EvalRunner, Image, Postgres, case_fixture, secret
+
+
+class BillingEval(EvalRunner):
+    # Built by lmnr-cli from your live source tree. Paths are relative to this file.
+    image = (
+        Image.node("24")
+        .pnpm_install("../../..", "/srv/app")
+        .add_dir("../../../src", "/srv/app/src")
+    )
+    # Started in every trial, migrated, seeded with this case's rows, and
+    # passed to the app as DATABASE_URL.
+    services = [
+        Postgres(
+            "17",
+            database="billing",
+            migrations="../../../db/migrations",
+            seed=case_fixture("accounts.sql"),
+        ),
+    ]
+    model = "anthropic/claude-sonnet-5-5"
+    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
+
+    async def run(self, ctx):
+        # The case's environment/ticket.json is uploaded to /case when the trial starts.
+        r = await ctx.container.sh(
+            "node src/agent.ts /case/ticket.json",
+            env={"AGENT_MODEL": ctx.model.split("/", 1)[-1]},
+            cwd="/srv/app",
+            check=False,
+        )
+        ctx.set_result(outcome="completed" if r.return_code == 0 else "failed")
+
+    async def verify(self, ctx):
+        expected = ctx.case.expected()  # the case's tests/expected.json
+        [credits] = await self.service(Postgres).query(
+            ctx, "SELECT coalesce(sum(amount_cents), 0)::int AS cents FROM credits"
+        )
+        return {"credit": credits["cents"] == expected["credit_cents"]}
+```
+
+A case is a folder with its data: the customer's ticket in `environment/`, the rows to seed in `tests/fixtures/`, and the reference answer in `tests/expected.json`. Adding a case doesn't need any change to `eval.py`. The [quickstart](/agent-evaluations/quickstart) runs the full version of this example, with ClickHouse, a simulated Slack workspace, a mock, and an LLM judge.
 
 ## Agent evaluations and LLM evaluations
 
@@ -21,8 +69,8 @@ LLM evaluations work for agents too, and for a prompt, a classifier, or a short 
 | | LLM evaluations | Agent evaluations |
 | --- | --- | --- |
 | Unit under test | A function in your process | Your app and its services in a container |
-| Case data | `data` / `target` on a datapoint | Per-case files seeded into the environment |
-| Scoring | Evaluator functions on the output | A verifier script over the resulting state, full trajectory (trace) and artifacts |
+| Case data | `data` / `target` on a datapoint | Per-case files: a reference answer, and the data seeded into the services |
+| Scoring | Evaluator functions on the output | A `verify()` function over the resulting state, full trajectory (trace) and artifacts |
 | Runs on | Your machine or CI | Local Docker, or Laminar sandboxes with `--remote` |
 | Best for | Prompts, single LLM calls, pipelines you can call directly | Agents with tools, multi-service apps, replaying production failures |
 
@@ -43,26 +91,27 @@ Agent evaluations answer all three by giving every case a fresh, complete copy o
 
 ## How a run works
 
-You keep an `evals/` folder next to your code. Each case in it is a Harbor task: image definition, the data for this scenario, and a verifier. The tasks can live in git, or in Laminar as a [dataset](/datasets/overview), with only a file of pinned versions in git. When you run `lmnr-cli eval run`, Laminar:
+You keep an `evals/` folder next to your code. The cases can live in git, or in Laminar as a [dataset](/datasets/overview), with only a file of pinned versions in git. When you run `lmnr-cli eval run`, it:
 
-1. Builds your image from the live source tree.
-2. Starts one container per trial, uploads the case's data, and runs the driver against your app.
-3. Runs the verifier over what the app produced and records its reward as the score.
-4. Attaches the app's LLM and tool calls to the trial's trace, so you can investigate failing scores.
+1. Reads `eval.py` and builds the image from your live source tree, with the services installed.
+2. Starts one container per trial, then starts the services, runs their migrations, and seeds them with the case's data.
+3. Runs `run()`, which calls your app through an entry point it already has.
+4. Runs `verify()` and records its rewards as the trial's scores.
+5. Attaches the app's LLM and tool calls to the trial's trace, so you can investigate failing scores.
 
-Every run of a dataset is charted in one evaluation group. [Concepts](/agent-evaluations/concepts) shows what goes into a trial's container and what comes out, and maps each piece to what you see in Laminar.
+Every run of a dataset is charted in one evaluation group. [Concepts](/agent-evaluations/concepts) walks through a trial step by step and maps each piece to what you see in Laminar.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Quickstart" href="/agent-evaluations/quickstart" icon="play">
-    Have your coding agent set it up, or build a dataset by hand.
+    Have your coding agent set it up, or run the example dataset.
   </Card>
   <Card title="Concepts" href="/agent-evaluations/concepts" icon="boxes">
-    Tasks, environments, agents, verifiers, and trials, and how they map to Laminar.
+    Datasets, cases, the runner, and trials, and how they map to Laminar.
   </Card>
-  <Card title="Build a production harness" href="/agent-evaluations/production-harness" icon="server">
-    Run the real services, seed realistic data, and keep the eval honest.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
   </Card>
   <Card title="Track failures with Signals" href="/signals/introduction" icon="radar">
     Find the production traces worth turning into cases.

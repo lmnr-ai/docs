@@ -8,11 +8,35 @@ sidebarTitle: Troubleshooting
 Fixes for the most common problems when running [agent evaluations](/agent-evaluations/introduction) with `lmnr-cli eval run`.
 
 <AccordionGroup>
-  <Accordion title="A change to the app or the image doesn't show up">
-    `lmnr-cli` rebuilds the images listed under `images` in `harbor.yaml` on every run, but Docker's layer cache can still hide a change, for example a `RUN` step that downloads "latest". Check the file inside a running container, then clear the cache with `docker builder prune` or bump a cache-busting `ARG` placed before the stale step.
+  <Accordion title="eval run stops with exit code 16 before building anything">
+    `eval.py` didn't load or isn't valid: an import error, a missing file in an image step, two runners in one file, or a `harbor.yaml` that defines something `eval.py` owns, such as `images`. The message has Python's error. Run `lmnr-cli eval describe <dataset>` to see what `eval.py` resolves to, with the line that declared each step.
   </Accordion>
-  <Accordion title="The app can't see an env var from harbor.yaml">
-    `agents[].env` reaches every command the agent runs. If the start script launches the app with `env -i`, it must forward each name explicitly.
+  <Accordion title="eval.py can't import a package">
+    `eval.py` runs on your machine, next to the runner, so the packages it imports go in `evals/pyproject.toml` under `[project] dependencies`. What the app needs goes in the [image](/agent-evaluations/image).
+  </Accordion>
+  <Accordion title="A change to the app or the image doesn't show up">
+    `lmnr-cli` rebuilds the images on every run, but Docker's layer cache can still hide a change, for example a `run_commands` step that downloads "latest". Check the file inside a running container, then clear the cache with `docker builder prune`.
+  </Accordion>
+  <Accordion title="A remote run fails with FileNotFoundError, but the local run works">
+    A trial read a host file outside the `evals/` folder, for example `ctx.container.copy("../../../db/seed.sql", ...)`. On a `--remote` run the host is Laminar's orchestrator, which only has the `evals/` folder, and the error says so. Move the file into `evals/`, or put it in the image. Services' `migrations=` folders don't need this: they're copied into the image.
+  </Accordion>
+  <Accordion title="The app can't see an env var">
+    The runner's `env` and the services' variables reach every command `ctx` runs. If your app is started with `env -i`, it must forward each name explicitly, including `LMNR_TRAJECTORY_PATH`, `LMNR_MOCK_URL`, and the services' URLs. A per-command `env=` can't override a key the runner's `env` sets.
+  </Accordion>
+  <Accordion title="eval run stops with exit code 19">
+    A secret declared in `eval.py`, `LMNR_PROJECT_API_KEY`, or `RYSTIC_TOKEN` is unset. `lmnr-cli` reads them from your shell, then `.env.local` and `.env` in the current directory, so run it from the repo root. `RYSTIC_TOKEN` is needed only for local runs of a dataset with a [Rystic simulator](/agent-evaluations/services#rystic-access).
+  </Accordion>
+  <Accordion title="eval run stops with exit code 24">
+    Laminar rejected `LMNR_PROJECT_API_KEY`, or didn't answer at `LMNR_BASE_URL`. A key in your shell wins over `.env`, so check for a stale exported one. `lmnr-cli setup` writes a fresh key to `.env`.
+  </Accordion>
+  <Accordion title="Every trial errored (exit code 23)">
+    Each trial raised before it got a score. The message names the first error, and each trial's `exception.txt` has the traceback. Common causes are a service that failed to start or migrate (its log is the trial's `agent/<service>.log`), a missing seed file with `required=True`, and an exception in `setup()` or `run()`. Record your app's own failures with `ctx.set_result(outcome="failed")` instead of raising, so they're graded.
+  </Accordion>
+  <Accordion title="The build fails with a glibc or Alpine error">
+    Services need glibc 2.36 or newer in the image (Debian bookworm or trixie, Ubuntu 24.04), and ClickHouse's default migrator needs 2.38. On a bookworm base, pass `migrator="clickhouse-client"` to `ClickHouse`. On an older base, pass `source=` an official image built on an older distribution. See [Base image compatibility](/agent-evaluations/services#base-image-compatibility).
+  </Accordion>
+  <Accordion title="The real function runs instead of its mock">
+    Function mocks need `@lmnr-ai/lmnr` 0.9.8 or later in a TypeScript app, or `lmnr` 0.9.3 or later in a Python app, so check the app's lockfile. The mock's key must match the function's mock key or span name exactly. See [Function mocks](/agent-evaluations/mocks#function-mocks).
   </Accordion>
   <Accordion title="The trial trace has no LLM or tool calls">
     Either the app isn't instrumented with Laminar, or it didn't receive `LMNR_TRAJECTORY_PATH`. See [Capture the trajectory](/agent-evaluations/trajectories).
@@ -23,16 +47,16 @@ Fixes for the most common problems when running [agent evaluations](/agent-evalu
   <Accordion title="Where are the logs for a failed trial?">
     For local runs, in `evals/<dataset>/jobs/<timestamp>/`. For `--remote` runs, open the trial in Laminar and switch to its **Files** view, which has the same files under `logs/` once the run finishes.
 
-    Each trial has `agent/` (your logs and `result.json`), `verifier/` (`reward.txt`, `test-stdout.txt`), and `exception.txt` with the agent's traceback if it raised.
+    Each trial has `agent/` (`result.json`, the services' logs, and `mocks.log`), `verifier/` (the rewards and `test-stdout.txt`, with `verify()`'s log), `artifacts/` (what was collected for grading, including `mocks.jsonl`), and `exception.txt` with the traceback if a step raised.
   </Accordion>
   <Accordion title="eval run says the dataset has no tasks, or that tasks differ from dataset.toml">
-    `eval run` runs the tasks on disk and never downloads them. After a fresh clone, or after a `git pull` that changed `dataset.toml`, run `lmnr-cli eval dataset pull` first. If a task differs because you edited it, `lmnr-cli eval dataset push` stores the edit and pins it. See [Datasets](/datasets/overview#how-push-and-pull-treat-each-task).
+    `eval run` runs the cases on disk and never downloads them. After a fresh clone, or after a `git pull` that changed `dataset.toml`, run `lmnr-cli eval dataset pull` first. If a case differs because you edited it, `lmnr-cli eval dataset push` stores the edit and pins it. See [Datasets](/datasets/overview#how-push-and-pull-treat-each-task).
   </Accordion>
   <Accordion title="pull exits with code 22">
-    `pull` would overwrite a task you edited, and Laminar doesn't have that version. Push the edit to keep it, or run `lmnr-cli eval dataset pull --force` to discard it.
+    `pull` would overwrite a case you edited, and Laminar doesn't have that version. Push the edit to keep it, or run `lmnr-cli eval dataset pull --force` to discard it.
   </Accordion>
   <Accordion title="push skips a task with a warning">
-    Laminar already has the version on disk, but `dataset.toml` pins a different one (`outdated`) or none at all (`unpinned`). This usually means your tasks are behind `dataset.toml`: run `lmnr-cli eval dataset pull`.
+    Laminar already has the version on disk, but `dataset.toml` pins a different one (`outdated`) or none at all (`unpinned`). This usually means your cases are behind `dataset.toml`: run `lmnr-cli eval dataset pull`.
   </Accordion>
   <Accordion title="push or pull fails with storage_not_configured">
     The Laminar deployment has no storage for datasets. On a self-hosted deployment, set `S3_DATASETS_BUCKET` and AWS credentials for the app server and the frontend.
@@ -48,8 +72,8 @@ Fixes for the most common problems when running [agent evaluations](/agent-evalu
   <Card title="Capture the trajectory" href="/agent-evaluations/trajectories" icon="route">
     Get the app's LLM and tool calls into every trial's trace.
   </Card>
-  <Card title="Drive and grade a trial" href="/agent-evaluations/production-harness#drive-the-entry-point" icon="workflow">
-    Write the driver and the verifier, and choose where the verifier runs.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
   </Card>
   <Card title="Harbor integration" href="/integrations/harbor" icon="ship">
     Already running `harbor run` on a benchmark? Add the Laminar plugin directly.
