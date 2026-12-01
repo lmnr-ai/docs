@@ -3,19 +3,26 @@ title: Design Agent Evaluations That Match Production
 sidebarTitle: Match production
 ---
 
-An [agent evaluation](/agent-evaluations/introduction) is only useful if a trial behaves like a production run of your agent. This page covers the choices that decide that: what runs for real, which entry point the runner calls, where each kind of data goes, and how to check that the harness can fail. The pieces themselves are covered in [Write eval.py](/agent-evaluations/eval-runner), [Services](/agent-evaluations/services), and [Mocks](/agent-evaluations/mocks).
+An [agent evaluation](/agent-evaluations/introduction) is only useful if a trial behaves like a production run of your agent. This page covers the choices that decide that:
+
+- what runs for real;
+- which entry point the runner calls;
+- where each kind of data goes;
+- how to check that the harness can fail.
+
+The pieces themselves are covered in [Write eval.py](/agent-evaluations/eval-runner), [Services](/agent-evaluations/services), and [Mocks](/agent-evaluations/mocks).
 
 ## Guidelines
 
-- **Run the real code and the real services.** Seed them with data instead of mocking them. For a third-party SaaS API, use a [simulator](/agent-evaluations/services#simulated-saas-apis-with-rystic) where one exists. [Mock](/agent-evaluations/mocks) only what can't run in a container, and keep a list of what you mocked, because each mock is something the eval doesn't measure.
-- **Drive an entry point the app already has**: a route, a CLI command, a queue consumer, or a function. If you add a code path just for evals, you end up testing that path. When nothing existing reaches the behavior you want, adding an entry point is fine, but make it a deliberate choice, for example an internal endpoint that is off unless a config flag is set.
-- **Give every case its own environment.** Each trial starts its own services with its own data, so try to avoid sharing a database between cases, such as a staging database.
-- **Use the real model.** A canned or recorded response only tests the harness. Point the app at the model through its normal configuration, pass the key with `secret()` in the runner's `env`, and pass `ctx.model` so `--model` works.
-- **Build from the live source tree**, including the migrations, so the evals can't drift from the code and the schema you ship.
+- **Run the real code and the real services.** Seed them with data instead of mocking them. For a third-party SaaS API, use a [simulator](/agent-evaluations/services#simulated-saas-apis-with-rystic) if one exists. [Mock](/agent-evaluations/mocks) only what can't run in a container. Keep a list of what you mocked, because the eval doesn't measure those parts.
+- **Call an entry point the app already has**: a route, a CLI command, a queue consumer, or a function. If you add a code path just for evals, you end up testing that path. Sometimes no existing entry point reaches the behavior you want. Then adding one is fine, but make it a deliberate choice. For example, add an internal endpoint that is off unless a config flag is set.
+- **Give each case its own environment.** Each trial starts its own services with its own data. Try to avoid sharing a database between cases, such as a staging database.
+- **Use the real model.** A canned or recorded response only tests the harness. Point the app at the model through its normal configuration. Pass the API key with `secret()` in the runner's `env`. Pass `ctx.model` to the app, so `--model` works.
+- **Build from the current source tree**, including the migrations. Then the evals always match the code and the schema you ship.
 
 ## Start the app
 
-Declared services start before `setup()`. If your app is a server, start it in `setup()` with `ctx.container.spawn`, which waits until it's ready. For example, for a Python app served by uvicorn:
+Declared services start before `setup()`. If your app is a server, start it in `setup()` with `ctx.container.spawn`. It waits until the server is ready. For example, for a Python app served by uvicorn:
 
 ```python Example
 from lmnr.evals import http
@@ -28,9 +35,9 @@ async def setup(self, ctx):
     )
 ```
 
-The process must stay in the foreground: one that exits counts as crashed, and the error carries the end of its log from `/logs/agent/api.log`. The app's process gets the runner's `env`, the services' URLs, and what Laminar sets, such as `LMNR_TRAJECTORY_PATH`. If the app is started with `env -i` and an explicit env, pass each of them through.
+The process must stay in the foreground. A process that exits counts as crashed, and the error shows the end of its log from `/logs/agent/api.log`. The app's process gets the runner's `env`, the services' URLs, and the variables Laminar sets, such as `LMNR_TRAJECTORY_PATH`. If the app is started with `env -i` and an explicit env, pass all of these through.
 
-No ports are published to your machine. Every call to the app comes from inside the container, through `ctx.container.sh` or a script run with `ctx.container.run_file`. If your app is a library or a function, `run()` can call it from a small script run with `ctx.container.run_file`.
+No ports are published to your machine. All calls to the app come from inside the container, through `ctx.container.sh` or a script that `ctx.container.run_file` runs. If your app is a library or a function, `run()` can call it from a small script with `ctx.container.run_file`.
 
 ## Call the entry point
 
@@ -39,7 +46,7 @@ No ports are published to your machine. Every call to the app comes from inside 
 - **For a synchronous entry point**, such as an HTTP call or a command that returns the result, call it with a timeout and record the response.
 - **For an asynchronous one**, such as a job on a queue, poll the status the app writes until it's final, with `ctx.container.wait_for(...)` and a hard timeout.
 
-Map the result to an outcome `verify()` can grade, and record the details with `ctx.set_result(...)`. Use `failed` and `timeout` as their own outcomes, so a crash is never mistaken for a wrong answer from the model. For example:
+Turn the result into an outcome that `verify()` can grade, and record the details with `ctx.set_result(...)`. Use `failed` and `timeout` as separate outcomes. Then a crash isn't mistaken for a wrong answer from the model. For example:
 
 ```python Example
 from lmnr.evals import CommandTimeout
@@ -59,47 +66,52 @@ async def run(self, ctx):
         ctx.set_result(outcome="failed", error=r.stderr[-2000:])
 ```
 
-A failing or unreachable model endpoint often makes an app retry instead of fail, so your timeout is what ends the run. Keep it shorter than the case's `[agent] timeout_sec`.
+When the model endpoint fails or is unreachable, apps often retry instead of failing. Then your timeout is what ends the run. Keep it shorter than the case's `[agent] timeout_sec`.
 
 ## Seed the data
 
-Most datasets have some data that's the same for every case and some that reproduces one scenario. Put each kind where it belongs (the [file reference](/agent-evaluations/evals-folder#case-folders) describes each case file):
+Most datasets have some data that's the same for all cases, and some that reproduces one scenario. Put each kind where it belongs. The [file reference](/agent-evaluations/evals-folder#case-folders) describes each case file.
 
 | Data | Where it goes |
 | --- | --- |
-| Schema, reference tables, anything static | The service's `migrations=`, applied in every trial |
-| Data the agent must not see as files, such as the rows a scenario starts from, a simulator's workspace, or a mock's answers | The case's `tests/fixtures/`, loaded with `seed=case_fixture(...)` or read in `setup()` and by mock handlers |
+| Schema, reference tables, anything static | The service's `migrations=`, applied in each trial |
+| Data the agent must not see as files, such as the rows a scenario starts from, a simulator's workspace, or a mock's answers | The case's `tests/fixtures/`. Load it with `seed=case_fixture(...)`, or read it in `setup()` and in mock handlers. |
 | Files the app reads from disk | The case's `environment/`, uploaded into `/case` |
-| Baseline data that needs the running app, such as records its API creates with encryption or validation | One shared script next to `eval.py`, run in `setup()` with `ctx.container.run_file` |
+| Baseline data that needs the running app, such as records that its API creates with encryption or validation | One shared script next to `eval.py`. Run it in `setup()` with `ctx.container.run_file`. |
 | The reference answer | The case's `tests/expected.json`, read in `verify()` |
 
-Keep each case's data in the same format, so one seed path serves every case and adding a case means adding a folder of data.
+Keep each case's data in the same format. Then one seed path works for all cases, and adding a case means adding a folder of data.
 
-When creating a record involves encryption or validation, seed it through the app's own API and let the server do the work. For bulk fixtures, insert into the database directly, with `seed=` or the service's helpers.
+When creating a record involves encryption or validation, seed it through the app's own API. Let the server do the work. For bulk fixtures, insert into the database directly, with `seed=` or the service's helpers.
 
 <Warning>
-The agent can read everything in a case's `environment/` folder. Keep reference answers in `tests/expected.json` and other hidden data in `tests/fixtures/`. `verify()` reads them on your machine, and they never enter the container.
+The agent can read everything in a case's `environment/` folder. Keep reference answers in `tests/expected.json`, and other hidden data in `tests/fixtures/`. `verify()` reads them on your machine. They never enter the container.
 </Warning>
 
 <Tip>
-Capable models can tell when they are being tested, and an agent that suspects it may behave differently from production. Make seed data look real. Shift timestamps so the latest event is close to now, generate ids the way the app does, use plausible names instead of `John Doe`, and keep harness files out of anything the agent can see (no `/eval` directory or `EVAL_MODE=1`).
+Capable models can tell when they are being tested. An agent that suspects a test may behave differently from production. So make seed data look real:
+
+- Shift timestamps so the latest event is close to now.
+- Generate ids the way the app does.
+- Use plausible names instead of `John Doe`.
+- Keep harness files out of anything the agent can see, such as an `/eval` directory or `EVAL_MODE=1`.
 </Tip>
 
 ## Check that the harness can fail
 
 A harness that always passes is broken. Before trusting the scores:
 
-- Run a positive and a negative case that share the same prompt and config and differ only in their data, like the example's `duplicate-events` and `legitimate-usage`.
+- Run a positive and a negative case. They should share the same prompt and config, and differ only in their data. The example's `duplicate-events` and `legitimate-usage` are such a pair.
 - Change a reference answer once and confirm the score drops to `0`.
 - Open a trial's trace and check that the app's LLM and tool calls are there. See [Capture the trajectory](/agent-evaluations/trajectories).
 
-For grading, pair hard checks on the state the agent changed, such as rows in the database or the calls it made to a simulator, with an LLM judge only for what can't be checked exactly, such as the quality of a reply. See [Grade the result](/agent-evaluations/eval-runner#grade-the-result).
+For grading, use hard checks on the state the agent changed, such as rows in the database or the calls it made to a simulator. Add an LLM judge only for what can't be checked exactly, such as the quality of a reply. See [Grade the result](/agent-evaluations/eval-runner#grade-the-result).
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Capture the trajectory" href="/agent-evaluations/trajectories" icon="route">
-    Get the app's LLM and tool calls into every trial's trace.
+    Get the app's LLM and tool calls into each trial's trace.
   </Card>
   <Card title="Track failures with Signals" href="/signals/introduction" icon="radar">
     Find production traces worth turning into cases.

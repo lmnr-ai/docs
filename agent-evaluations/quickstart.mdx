@@ -3,7 +3,7 @@ title: Agent Evaluations Quickstart with lmnr-cli
 sidebarTitle: Quickstart
 ---
 
-This quickstart gets an [agent evaluation](/agent-evaluations/introduction) dataset running with `lmnr-cli eval run`. The fastest path is to let your coding agent build one for your app with the Laminar skill. To see how a dataset is put together first, follow the walkthrough in [Run the example](#run-the-example): it runs a demo project that you can read and then adapt to your own app.
+This quickstart gets an [agent evaluation](/agent-evaluations/introduction) dataset running with `lmnr-cli eval run`. The fastest path is to let your coding agent build one for your app with the Laminar skill. To see how a dataset is put together first, follow the walkthrough in [Run the example](#run-the-example). It runs a demo project that you can read and then adapt to your own app.
 
 ## Set up with your coding agent
 
@@ -13,7 +13,7 @@ You need [Docker](https://docs.docker.com/get-docker/), [uv](https://docs.astral
 npx lmnr-cli@latest setup
 ```
 
-`setup` signs you in, writes `LMNR_PROJECT_API_KEY` to `.env`, and installs the Laminar agent skill, which knows how to write `eval.py`.
+`setup` signs you in and writes `LMNR_PROJECT_API_KEY` to `.env`. It also installs the Laminar agent skill, which knows how to write `eval.py`.
 
 Then prompt your coding agent. For example:
 
@@ -21,18 +21,33 @@ Then prompt your coding agent. For example:
 
 If you don't have production traces yet, describe in plain words what you want to evaluate.
 
-The skill follows the same guidance as these docs: it finds the entry point, writes `eval.py` with the image and the services, puts each case's data in its own folder, writes `verify()`, and runs the dataset locally. Review what it wrote against [Match production](/agent-evaluations/production-harness), then open the run in Laminar.
+The skill follows the same guidance as these docs. The agent:
+
+1. Finds your app's entry point.
+2. Writes `eval.py` with the image and the services.
+3. Puts each case's data in its own folder.
+4. Writes `verify()`.
+5. Runs the dataset locally.
+
+Review what it wrote against [Match production](/agent-evaluations/production-harness). Then open the run in Laminar.
 
 ## Run the example
 
-This walkthrough runs an example project and then explains each part of it. Your own app will have a different stack, entry point, and checks: the example shows one way to put the pieces together.
+This walkthrough runs an example project and then explains each part of it. Your own app will have a different stack, entry point, and checks. The example shows one way to put the pieces together.
 
-The example app is a billing support agent for a metered API, written in TypeScript. Customers ask about their bill in Slack. The agent reads the customer's plan from Postgres and their usage from ClickHouse, checks recent incidents with the company's status service, can credit the account, and answers in the customer's thread. It calls `Laminar.initialize()`, so each trial's trace shows its model calls and tool calls.
+The example app is a billing support agent for a metered API, written in TypeScript. Customers ask about their bill in Slack. The agent:
+
+- reads the customer's plan from Postgres and their usage from ClickHouse;
+- checks recent incidents with the company's status service;
+- can credit the account;
+- answers in the customer's Slack thread.
+
+The app calls `Laminar.initialize()`, so each trial's trace shows its model calls and tool calls.
 
 The example's `billing` dataset tests it with two cases:
 
-- `duplicate-events`: some events were recorded more than once during an incident, so the agent should credit the overage they caused, $80.00.
-- `legitimate-usage`: the customer had a busy month, so the agent should explain the bill and credit nothing.
+- `duplicate-events`: some events were recorded twice during an incident. The agent should credit the overage they caused, $80.00.
+- `legitimate-usage`: the customer had a busy month. The agent should explain the bill and credit nothing.
 
 The complete project is [`examples/agent-evals`](https://github.com/lmnr-ai/lmnr-python/tree/main/examples/agent-evals) in the `lmnr-python` repo.
 
@@ -62,29 +77,29 @@ The complete project is [`examples/agent-evals`](https://github.com/lmnr-ai/lmnr
     RYSTIC_TOKEN=...
     ```
 
-    `ANTHROPIC_API_KEY` is for the agent and for the LLM judge that grades its reply. `RYSTIC_TOKEN` is a [Rystic API key](https://www.rystic.ai/account/api-keys) for the simulated Slack workspace. Slack is on Rystic's free plan, and only local runs need the key.
+    `ANTHROPIC_API_KEY` is for the agent and for the LLM judge that grades its reply. `RYSTIC_TOKEN` is a [Rystic API key](https://www.rystic.ai/account/api-keys) for the simulated Slack workspace. Slack is on Rystic's free plan. Only local runs need the key.
   </Step>
   <Step title="Run the dataset">
     ```bash
     npx lmnr-cli@latest eval run billing
     ```
 
-    `lmnr-cli` builds the image, then runs each case in its own container. The first run pulls the Postgres, ClickHouse, and Node images, so it takes a few minutes. Later runs reuse the cached layers, and a change to `src/` rebuilds only the last one.
+    `lmnr-cli` builds the image, then runs each case in its own container. The first run pulls the Postgres, ClickHouse, and Node images, so it takes a few minutes. Later runs reuse the cached layers. A change to `src/` rebuilds only the last layer.
   </Step>
   <Step title="Open the results in Laminar">
-    The run prints a link to the evaluation. Each case is a datapoint with three scores, `credit`, `reply`, and `in_thread`, next to the trace of the agent's model and tool calls. In the trace, the `incidents.list_recent` call is marked as mocked.
+    The run prints a link to the evaluation. Each case is a datapoint with three scores: `credit`, `reply`, and `in_thread`. Next to the scores is the trace of the agent's model and tool calls. In the trace, the `incidents.list_recent` call is marked as mocked.
 
-    Locally, each trial's folder in `evals/billing/jobs/` keeps the services' logs under `agent/` and what was collected for grading under `artifacts/`.
+    Locally, each trial has a folder in `evals/billing/jobs/`. The services' logs are under `agent/`, and the files collected for grading are under `artifacts/`.
   </Step>
 </Steps>
 
 ## How the example dataset works
 
-The dataset is one file, [`evals/billing/agent/eval.py`](https://github.com/lmnr-ai/lmnr-python/blob/main/examples/agent-evals/evals/billing/agent/eval.py), with one `EvalRunner` subclass, plus a folder per case. The files marked *written by lmnr-cli* are generated, and the example's authors wrote the rest. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
+The dataset is one file, [`evals/billing/agent/eval.py`](https://github.com/lmnr-ai/lmnr-python/blob/main/examples/agent-evals/evals/billing/agent/eval.py), plus a folder for each case. `eval.py` holds one `EvalRunner` subclass. The files marked *written by lmnr-cli* are generated. The example's authors wrote the rest. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
 
 ```
 evals/
-├─ pyproject.toml                 # packages imported eval.py: Anthropic SDK for the judge
+├─ pyproject.toml                 # packages imported by eval.py: Anthropic SDK for the judge
 └─ billing/
    ├─ agent/
    │  └─ eval.py                  # the image, services, mocks, run() and verify()
@@ -104,7 +119,7 @@ evals/
       └─ legitimate-usage/
 ```
 
-`eval.py` runs on your machine and reaches into each trial's container through `ctx.container`. See [Where the code runs](/agent-evaluations/concepts#where-the-code-runs).
+`eval.py` runs on your machine. It reaches into each trial's container through `ctx.container`. See [Where the code runs](/agent-evaluations/concepts#where-the-code-runs).
 
 ### Image
 
@@ -116,7 +131,7 @@ image = (
 )
 ```
 
-There is no Dockerfile. `lmnr-cli` compiles these steps into one: Node 24, the app's dependencies from `pnpm-lock.yaml`, then the source. Paths are relative to `eval.py`, so `../../..` is the project root. See [Build the image](/agent-evaluations/image).
+There is no Dockerfile. `lmnr-cli` compiles these steps into one. The image gets Node 24, then the app's dependencies from `pnpm-lock.yaml`, then the source. Paths are relative to `eval.py`, so `../../..` is the project root. See [Build the image](/agent-evaluations/image).
 
 ### Services
 
@@ -151,7 +166,7 @@ services = [
 ]
 ```
 
-In every trial, before the agent runs, each service starts inside the container, runs its migrations, and loads the case's seed from `tests/fixtures/`. The app finds them through the env vars the services set: `DATABASE_URL`, `CLICKHOUSE_URL`, and `SLACK_API_URL`, which points the official Slack SDK at the simulator. The migrations stay where the app keeps them, in `db/` and `clickhouse/`, and are copied into the image. See [Services](/agent-evaluations/services).
+In each trial, the services start inside the container before the agent runs. Each service runs its migrations and loads the case's seed from `tests/fixtures/`. The app finds the services through the env vars they set: `DATABASE_URL`, `CLICKHOUSE_URL`, and `SLACK_API_URL`. `SLACK_API_URL` points the official Slack SDK at the simulator. The migrations stay where the app keeps them, in `db/` and `clickhouse/`. `lmnr-cli` copies them into the image. See [Services](/agent-evaluations/services).
 
 ### Mock
 
@@ -176,7 +191,7 @@ def list_incidents(call, ctx):
 mocks = {"incidents.list_recent": list_incidents}
 ```
 
-The status service is internal and doesn't run in the container, so a mock answers for it. The app wraps its call to the service in `observe({ name: "incidents.list_recent" })`. During a trial, the app's Laminar SDK asks the mock server for the result instead of running the function, and `list_incidents` answers from the case's `incidents.json`. See [Mocks](/agent-evaluations/mocks).
+The status service is internal and doesn't run in the container, so a mock answers for it. The app wraps its call to the service in `observe({ name: "incidents.list_recent" })`. During a trial, the app's Laminar SDK doesn't run that function. It asks the mock server for the result instead, and `list_incidents` answers from the case's `incidents.json`. See [Mocks](/agent-evaluations/mocks).
 
 ### Running the agent
 
@@ -198,7 +213,7 @@ async def run(self, ctx):
         ctx.set_result(outcome="failed", error=r.stderr[-2000:])
 ```
 
-`run()` calls the agent's own entry point, the command that answers the newest message in the Slack channel. It records the outcome with `ctx.set_result`. A crash is recorded as `failed` instead of raising, so `verify()` can grade it.
+`run()` calls the agent's own entry point: the command that answers the newest message in the Slack channel. It records the outcome with `ctx.set_result`. A crash is recorded as `failed` instead of raising, so `verify()` can grade it.
 
 ### Grading the result
 
@@ -237,9 +252,15 @@ async def verify(self, ctx):
     }
 ```
 
-`verify()` returns three scores: whether the credits in the database match the reference answer, whether the agent replied once in the customer's thread, and whether an LLM judge accepts the reply. The judge is a plain function in the same file that calls the Anthropic SDK, which is listed in `evals/pyproject.toml`. The reference answer, `expected.json`, is read on your machine and never enters the container, so the agent can't see it. See [Grade the result](/agent-evaluations/eval-runner#grade-the-result).
+`verify()` returns three scores:
 
-To see everything `eval.py` resolves to, with the file and line that declared each image step and service, run:
+- `credit`: the credits in the database match the reference answer.
+- `in_thread`: the agent replied once, in the customer's thread.
+- `reply`: an LLM judge accepts the reply.
+
+The judge is a plain function in the same file. It calls the Anthropic SDK, which is listed in `evals/pyproject.toml`. The reference answer, `expected.json`, is read on your machine. It never enters the container, so the agent can't see it. See [Grade the result](/agent-evaluations/eval-runner#grade-the-result).
+
+To see everything `eval.py` resolves to, run `eval describe`. It also shows the file and line that declared each image step and service:
 
 ```bash
 npx lmnr-cli@latest eval describe billing
@@ -253,25 +274,25 @@ A case is its data. Create one with:
 npx lmnr-cli@latest eval task new billing annual-plan-overage
 ```
 
-This writes `task.toml`, `instruction.md`, and the stub `tests/test.sh` into `evals/billing/tasks/annual-plan-overage/`. You add the case's data, its `tests/expected.json` and `tests/fixtures/`, and replace the `instruction.md` stub. Then run only that case:
+This writes `task.toml`, `instruction.md`, and the stub `tests/test.sh` into `evals/billing/tasks/annual-plan-overage/`. Add the case's data: `tests/expected.json` and `tests/fixtures/`. Replace the `instruction.md` stub too. Then run only that case:
 
 ```bash
 npx lmnr-cli@latest eval run billing --task annual-plan-overage
 ```
 
-`eval run` also writes those files for any case folder that is missing them, so copying a folder and changing its data works too. In the copy, change `[task] name` in `task.toml`, since every case needs its own name.
+`eval run` also writes those files into any case folder that is missing them. So you can also copy a case folder and change its data. In the copy, change `[task] name` in `task.toml`, because each case needs its own name.
 
-In the example, the cases are committed to git so it runs as it is. In your own project, store them in Laminar with `npx lmnr-cli@latest eval dataset push`, which keeps only `tasks/dataset.toml` in git. See [Datasets](/datasets/overview).
+In the example, the cases are committed to git, so it runs as it is. In your own project, store them in Laminar with `npx lmnr-cli@latest eval dataset push`. Then git only keeps `tasks/dataset.toml`. See [Datasets](/datasets/overview).
 
 ## Run it in Laminar
 
-Add `--remote` to run the same dataset in Laminar's sandboxes, one per trial:
+Add `--remote` to run the same dataset in Laminar's sandboxes, one sandbox per trial:
 
 ```bash
 npx lmnr-cli@latest eval run billing --remote
 ```
 
-`lmnr-cli` builds the image on your machine, uploads the layers Laminar doesn't have, and prints the run's log until it ends. Remote runs don't need `RYSTIC_TOKEN`: Laminar gives each trial its own access to the simulator. See [Run evals with lmnr-cli](/agent-evaluations/running-evals).
+`lmnr-cli` builds the image on your machine and uploads the layers Laminar doesn't have. Then it prints the run's log until the run ends. Remote runs don't need `RYSTIC_TOKEN`, because Laminar gives each trial its own access to the simulator. See [Run evals with lmnr-cli](/agent-evaluations/running-evals).
 
 ## Next steps
 
