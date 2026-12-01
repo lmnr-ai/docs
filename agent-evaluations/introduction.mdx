@@ -3,26 +3,39 @@ title: Agent Evaluations in Real Environments with Laminar
 sidebarTitle: Introduction
 ---
 
-Agent evaluations test your agent end to end, the way it runs in production. Every eval case gets its own isolated container: your real application with its real services (database, queue, cache) and the data that reproduces one specific scenario. A driver calls the app through an entry point it already has, and a verifier scores the artefacts of the run. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), locally on Docker or in Laminar's cloud sandboxes, and every trial lands in Laminar with its score next to the [full trace](/platform/viewing-traces) of the agent run.
+Agent evaluations test your agent end to end, the way it runs in production. Each eval case runs in its own container. The container has your real application and the services it talks to, for example, Postgres, ClickHouse, or a simulated Slack workspace. The services are seeded with the case's data, which reproduces one specific scenario.
+
+You describe a dataset in one Python file, `eval.py`. It sets the image and the services, runs the agent, and grades what the agent did. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), either locally on Docker or in Laminar's cloud sandboxes. Each run shows up in Laminar with its scores next to the [full trace](/platform/viewing-traces) of the agent.
 
 <Note>
-Agent evaluations are in beta. The `lmnr-cli eval run` command, its flags, and the folder layout may still change.
+Agent evaluations are in beta. The `lmnr-cli eval run` command, the `eval.py` API, and the folder layout may still change.
 </Note>
+
+## What you write
+
+For each dataset, you write one Python file, `eval.py`. It holds a runner class from Laminar's Python SDK. Your app can be in any language. The runner declares:
+
+- the **image**: your app and its dependencies. It is built from what you define. Dockerfile is optional.
+- the **services** your app talks to, such as Postgres or a simulated Slack workspace. Each case seeds them with its own data.
+- **`run()`**, which calls your app the way production does.
+- **`verify()`**, which grades what the app did and returns the scores.
+
+Each case is a folder with the case's data, such as the rows to seed and the reference answer. To add a case, you add a new folder; `eval.py` stays the same. `lmnr-cli` generates the other files. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes). For a complete example project to run and read, see the [quickstart](/agent-evaluations/quickstart).
 
 ## Agent evaluations and LLM evaluations
 
 Laminar has two ways to evaluate, based on what the evaluations look at:
 
-- **Agent evaluations** (this section) set up a working environment for the agent, let it run, and score the whole outcome, including the state changes, and the agent trajectory.
-- **[LLM evaluations](/evaluations/introduction)** call a function in your process with `evaluate()`, then compare its output to target data with evaluator functions.
+- **Agent evaluations** (this section) set up a working environment for the agent and let it run. Then they score the whole outcome: the state changes and the agent's trajectory.
+- **[LLM evaluations](/evaluations/introduction)** call a function in your process with `evaluate()`. Then evaluator functions compare its output to target data.
 
-LLM evaluations work for agents too, and for a prompt, a classifier, or a short pipeline they are often the fastest option. Agent evaluations fit once the agent uses tools and acts on real systems.
+LLM evaluations work for agents too. For a prompt, a classifier, or a short pipeline, they are often the fastest option. Agent evaluations fit better once the agent uses tools and acts on real systems.
 
 | | LLM evaluations | Agent evaluations |
 | --- | --- | --- |
 | Unit under test | A function in your process | Your app and its services in a container |
-| Case data | `data` / `target` on a datapoint | Per-case files seeded into the environment |
-| Scoring | Evaluator functions on the output | A verifier script over the resulting state, full trajectory (trace) and artifacts |
+| Case data | `data` / `target` on a datapoint | Per-case files: a reference answer and the data seeded into the services |
+| Scoring | Evaluator functions on _the output_ | A `verify()` function over the resulting state, full trajectory (trace) and artifacts |
 | Runs on | Your machine or CI | Local Docker, or Laminar sandboxes with `--remote` |
 | Best for | Prompts, single LLM calls, pipelines you can call directly | Agents with tools, multi-service apps, replaying production failures |
 
@@ -34,35 +47,36 @@ Unit tests are a poor fit for agents that act on the world:
 
 - **The outcome is not in the final message.** Agents may write database rows and change the state of the world around them. Scoring just the final message misses whether the right thing actually happened.
 - **The bugs are in the integration.** Downstream services may experience transient issues; agents may or may not self-heal. Fixtures hide these kinds of issues.
-- **Production failures need their exact context.** Reproducing a failure means the same conversation, records, and account state.
+- **Production failures need their exact context.** Reproducing a failure means the same conversation and the database state.
 
-Agent evaluations answer all three by giving every case a fresh, complete copy of the stack: your real code and services, seeded with the case's data.
+Agent evaluations handle all three. Each case gets a fresh copy of the whole stack: your real code and services, seeded with the case's data.
 
-- **Isolation.** Each case boots its own stack with its own data, so cases don't interfere with each other and can run in parallel, in any order.
-- **Local and cloud from one folder.** `lmnr-cli eval run` runs trials on your Docker. Add `--remote` to run the same eval in Laminar sandboxes, one per trial.
+- **Isolation.** Each case starts its own stack with its own data. Cases don't interfere with each other, so they can run in parallel and in any order.
+- **Local and cloud from one folder.** `lmnr-cli eval run` runs trials on your Docker. Add `--remote` to run the same eval in Laminar sandboxes, one sandbox per trial.
 
 ## How a run works
 
-You keep an `evals/` folder next to your code. Each case in it is a Harbor task: image definition, the data for this scenario, and a verifier. The tasks can live in git, or in Laminar as a [dataset](/datasets/overview), with only a file of pinned versions in git. When you run `lmnr-cli eval run`, Laminar:
+You keep an `evals/` folder next to your code. The cases can live in git. They can also live in Laminar as a [dataset](/datasets/overview), and then git only keeps a file of pinned versions. When you run `lmnr-cli eval run`, it:
 
-1. Builds your image from the live source tree.
-2. Starts one container per trial, uploads the case's data, and runs the driver against your app.
-3. Runs the verifier over what the app produced and records its reward as the score.
-4. Attaches the app's LLM and tool calls to the trial's trace, so you can investigate failing scores.
+1. Reads `eval.py` and builds the image from your current source tree, with the services installed.
+2. Starts one container per trial. Inside it, it starts the services, runs their migrations, and seeds them with the case's data.
+3. Runs `run()`. It calls your app through an entry point, ideally one that already exists.
+4. Runs `verify()` and records the rewards it returns as the trial's scores.
+5. Attaches the app's LLM and tool calls to the trial's trace, so you can investigate failing scores.
 
-Every run of a dataset is charted in one evaluation group. [Concepts](/agent-evaluations/concepts) shows what goes into a trial's container and what comes out, and maps each piece to what you see in Laminar.
+All runs of a dataset are charted in one evaluation group. [Concepts](/agent-evaluations/concepts) walks through a trial step by step and maps each piece to what you see in Laminar.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Quickstart" href="/agent-evaluations/quickstart" icon="play">
-    Have your coding agent set it up, or build a dataset by hand.
+    Have your coding agent set it up, or run the example dataset.
   </Card>
   <Card title="Concepts" href="/agent-evaluations/concepts" icon="boxes">
-    Tasks, environments, agents, verifiers, and trials, and how they map to Laminar.
+    Datasets, cases, the runner, and trials, and how they map to Laminar.
   </Card>
-  <Card title="Build a production harness" href="/agent-evaluations/production-harness" icon="server">
-    Run the real services, seed realistic data, and keep the eval honest.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
   </Card>
   <Card title="Track failures with Signals" href="/signals/introduction" icon="radar">
     Find the production traces worth turning into cases.

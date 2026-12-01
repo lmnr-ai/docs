@@ -1,155 +1,153 @@
 ---
-title: The Evals Folder Reference for harbor.yaml, dataset.toml, and task.toml
+title: The Evals Folder Reference for eval.py, dataset.toml, and task.toml
 sidebarTitle: The evals folder
 ---
 
-This page is the reference for the files `lmnr-cli eval run` reads. For a guided first dataset, start with the [quickstart](/agent-evaluations/quickstart).
+This page is the reference for the files `lmnr-cli eval run` reads. To see which of them you write and which `lmnr-cli` writes for you, see [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes). For a guided first dataset, start with the [quickstart](/agent-evaluations/quickstart).
 
-`lmnr-cli eval run` treats every directory directly inside `evals/` that has a `harbor.yaml` as a dataset. A fuller layout, for an app with services and a database:
+Each folder directly inside `evals/` that has an `agent/eval.py` is a dataset. Here is a fuller layout:
 
 ```
 evals/
-  README.md                       # how to run, how to add a case
-  <dataset>/
-    harbor.yaml                   # Harbor job config, plus the images tasks use
-    agent/
-      Dockerfile                  # services, app, scripts, baseline data
-      agent.py                    # the Harbor agent
-      start_stack.sh              # boot dependencies + the app, wait for readiness
-      seed.*                      # load this case's data from /case
-      run.*                       # drive the entry point, write result files
-      verify.*                    # the verifier every case runs
-      export_trajectory.*         # (optional) rebuild the trajectory if the app isn't instrumented
-    tasks/
-      dataset.toml                # the dataset's name and its pinned task versions
-      <case>/
-        task.toml
-        instruction.md
-        environment/
-          case.json               # any format seed reads
-        tests/
-          test.sh                 # runs verify.*
-          expected.json           # (optional) reference answer
+├─ README.md                      # how to run, how to add a case
+├─ .gitignore                     # written by the first eval dataset push
+├─ pyproject.toml                 # (optional) packages eval.py imports
+├─ _shared/                       # (optional) Python several datasets import
+└─ <dataset>/
+   ├─ harbor.yaml                 # (optional) job settings: concurrency, a model sweep
+   ├─ agent/
+   │  ├─ eval.py                  # the image, services, mocks, run() and verify()
+   │  ├─ Dockerfile               # (optional) only with Image.from_dockerfile
+   │  └─ seed.py                  # (optional) a script setup() runs in the container
+   └─ tasks/
+      ├─ dataset.toml             # the dataset's name and its pinned case versions
+      └─ <case>/
+         ├─ task.toml             # written by lmnr-cli when missing
+         ├─ instruction.md        # a stub written by lmnr-cli, then edited by hand
+         ├─ environment/          # (optional) files the app reads, uploaded into /case
+         │  └─ case.json
+         └─ tests/
+            ├─ test.sh            # a stub written by lmnr-cli: verify() grades the case
+            ├─ expected.json      # (optional) the reference answer
+            └─ fixtures/          # (optional) data the agent must not see
 ```
 
-Once you push the tasks to Laminar with [`lmnr-cli eval dataset push`](/datasets/overview), git keeps only `tasks/dataset.toml` and the task folders are git-ignored.
+Keep everything specific to a dataset in its `agent/` folder. Keep what differs between cases in the case folders: the data, the instruction, and the reference answer. Then a new case is just a folder of data, and the harness stays the same.
 
-## harbor.yaml
+Once you push the cases to Laminar with [`lmnr-cli eval dataset push`](/datasets/overview), git keeps only `tasks/dataset.toml`. The case folders are git-ignored.
 
-A dataset's `harbor.yaml` is a Harbor job config (`agents`, `datasets`, `n_concurrent_trials`, and so on) with one extra key, `images`, that `lmnr-cli` reads. Relative paths resolve from the dataset folder, and the dataset folder is on `PYTHONPATH`, so `import_path: agent.agent:ClassName` points at `ClassName` in `<dataset>/agent/agent.py`.
+## agent/eval.py
 
-```yaml evals/support/harbor.yaml
-agents:
-  - import_path: agent.agent:SupportAgent
-    model_name: anthropic/claude-sonnet-5
-datasets:
-  - path: tasks
-n_concurrent_trials: 4
-
-images:
-  myapp-evals:                  # referenced as docker_image = "myapp-evals"
-    dockerfile: agent/Dockerfile
-    context: ../..              # the repo root, so COPY can reach the app's source
-  myapp-evals-browser:          # a second image, e.g. with a headless browser
-    dockerfile: agent/browser/Dockerfile
-    # no context: builds from agent/browser/
-```
-
-| Key | Required | What it does |
-| --- | --- | --- |
-| `images.<name>` | Yes | The image name tasks reference with `docker_image`. |
-| `images.<name>.dockerfile` | Yes | Path to the Dockerfile, relative to the dataset folder. |
-| `images.<name>.context` | No | Docker build context, relative to the dataset folder. Defaults to the Dockerfile's directory. |
-
-Harbor ignores `images`, so `harbor run -c harbor.yaml` still works on its own once the images exist.
-
-A run builds only the images its selected tasks reference. `lmnr-cli` rebuilds them on every run. When nothing changed, Docker reuses the cached build from earlier runs, so there are no tags to bump and no registry to push to. `images` is optional: without it, tasks pull `docker_image` from a registry or build their own `environment/Dockerfile`.
-
-Two things matter when you write the Dockerfile:
-
-- **Build from your live source**, so the evals exercise your production code.
-- **`COPY` the specific paths you need instead of `COPY . .`.** A broad copy from the repo root would bake every task's `tests/` folder, including the reference answers, into the image where the agent can read them. From `evals/`, copy only the scripts in `agent/`.
-
-It also helps to order layers from rarely to often changing (system packages, dependencies, scripts, app code), so an app change rebuilds one small layer. `.dockerignore` applies, and builds started by `lmnr-cli` never receive `.git` or `.env*` files.
+Each `eval.py` has one `EvalRunner` subclass. See [Write eval.py](/agent-evaluations/eval-runner) for its attributes and methods. Code that several datasets share, such as a whole runner, goes in a folder that isn't a dataset. By convention, it's `evals/_shared/`.
 
 ## dataset.toml
 
-`tasks/dataset.toml` is [Harbor's dataset manifest](https://www.harborframework.com/docs/datasets). `[dataset] name` is the dataset's name in Laminar, in Harbor's `org/name` form. `lmnr-cli eval dataset push` adds a `[[tasks]]` entry for each task, which pins the version of the task the dataset uses:
+`tasks/dataset.toml` is [Harbor's dataset manifest](https://www.harborframework.com/docs/datasets). `[dataset] name` is the dataset's name in Laminar, in the `org/name` form. `lmnr-cli eval dataset push` adds a `[[tasks]]` entry for each case. The entry pins the version of the case that the dataset uses:
 
-```toml evals/support/tasks/dataset.toml
+```toml Example: evals/billing/tasks/dataset.toml
 [dataset]
-name = "myapp/support"
+name = "billing-support-agent/billing"
 
 [[tasks]]
-name = "myapp/duplicate-charge"
+name = "billing-support-agent/duplicate-events"
 digest = "sha256:..."
 ```
 
-The dataset name is also the default evaluation group for its runs. Without a `dataset.toml`, the dataset is named after its folder. See [Datasets](/datasets/overview) for how pins are pushed, pulled, and merged.
+Write `[dataset] name` yourself when you create the dataset. Let `lmnr-cli` write the `[[tasks]]` entries. For the org part, use the name of the agent under test, such as its service or package name. The dataset name is also the default evaluation group for the dataset's runs. See [Datasets](/datasets/overview) for how pins are pushed, pulled, and merged.
+
+## Case folders
+
+You write a case's data. `lmnr-cli` writes `task.toml`, `instruction.md`, and `tests/test.sh` when they're missing:
+
+- `lmnr-cli eval task new <dataset> <name>` creates them.
+- `eval run` and `eval dataset push` add them to any case folder that lacks them.
+
+An existing `task.toml` isn't rewritten. `lmnr-cli` only adds a missing `[task] name` or `docker_image` to it. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
+
+- **`task.toml`** holds the case's name, its image, resources, and timeouts.
+- **`instruction.md`** is the input that `run()` sends to the entry point. `run()` reads it as `ctx.case.instruction`. When the input lives in `environment/` instead, write a short description of the scenario here, for people reading the case in Laminar. `lmnr-cli` writes a one-line stub. Replace it.
+- **`environment/`** holds files the app reads. When the trial starts, they're uploaded into the container's working directory, `/case` by default. The agent can read them.
+- **`tests/expected.json`** is the reference answer. `verify()` reads it as `ctx.case.expected()`. It never enters the container.
+- **`tests/fixtures/`** holds data the agent must not see as files: services' seeds (`case_fixture(...)`), simulators' workspaces, and mocks' answers.
+- **`tests/test.sh`** is a stub, because `verify()` grades the case. With `grade_with_test_sh = True`, it's the case's real grader instead.
 
 ## task.toml
 
-Give each task its own `[task] name`, in the same `org/name` form. Datasets know a task by this name, not by its folder.
+This is the `task.toml` of a case in the [quickstart's example](/agent-evaluations/quickstart), with resources added:
 
-Set `docker_image` to an image name from `harbor.yaml` and leave the Dockerfile out of `environment/`. Every trial then starts from the same built image, and Harbor uploads the contents of `environment/` into `workdir` after the container starts. That is how `case.json` reaches a shared image.
-
-```toml task.toml
+```toml Example: evals/billing/tasks/duplicate-events/task.toml
 [task]
-name = "myapp/duplicate-charge"
+name = "billing-support-agent/duplicate-events"
 
 [environment]
-docker_image = "myapp-evals"
-workdir = "/case"          # where environment/ is uploaded; defaults to the image's WORKDIR
+docker_image = "billing-evals"   # one of the runner's images
 cpus = 2
 memory_mb = 4096
 
 [agent]
-timeout_sec = 600
+timeout_sec = 300                # services, setup, run, and collect together
 ```
 
-A full stack per case is heavy, so set `cpus` and `memory_mb`. Locally all trials share your machine, so keep `n_concurrent_trials` low. Remotely, each trial gets its own sandbox, so you can raise concurrency for that run with `--n-concurrent`.
+Give each case its own `[task] name`, in the same `org/name` form as the dataset. Datasets identify a case by this name, not by its folder. So when you copy a case folder, change the name in the copy.
 
-An image name that isn't in `harbor.yaml` is pulled from its registry, so public images work as-is.
+`lmnr-cli` writes these keys into a new `task.toml`:
 
-### A Dockerfile for one task
+- `[task] name`, from the dataset's org and the folder name;
+- `docker_image`, from the runner's default image;
+- the runner's `new_task_toml`.
 
-This is a rare case: most datasets never need it. If one case needs a different system setup, put a Dockerfile in that task's `environment/` folder and remove `docker_image` from its `task.toml` (while `docker_image` is set, Harbor ignores the Dockerfile). The `environment/` folder then becomes the build context, and nothing is uploaded when the container starts. So the Dockerfile has to `COPY` the case data itself. It also has to start `FROM` a public base image, because the images from `harbor.yaml` aren't available to it.
+Put the tables that all cases share in `new_task_toml`, so each new case gets them:
 
-## Secrets and env vars
-
-Write every secret and setting as a `${VAR}` placeholder, and `lmnr-cli` fills them in when the run starts. Where you put the placeholder decides who receives the value:
-
-```yaml evals/support/harbor.yaml
-agents:
-  - import_path: agent.agent:SupportAgent
-    env:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}   # the agent and the app it starts
-      LOG_LEVEL: ${LOG_LEVEL:-info}             # optional, with a default
+```python Example
+new_task_toml = {"environment": {"cpus": 2, "memory_mb": 4096}, "agent": {"timeout_sec": 600}}
 ```
 
-```toml task.toml
-[verifier.env]
-ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"      # the verifier, e.g. for an LLM judge
+`new_task_toml` only applies when `lmnr-cli` creates a case's `task.toml`. To change a setting in cases that already exist, edit their `task.toml` files.
 
-[environment.env]
-TZ = "UTC"                                      # the container itself
+A full stack for each case is heavy, so set `cpus` and `memory_mb`. In a local run, all trials share your machine, so keep concurrency low. In a remote run, each trial gets its own sandbox. So you can raise concurrency for that run with `--n-concurrent`.
+
+Other keys you may set:
+
+- `[verifier] environment_mode = "separate"` grades in a fresh container. See [Grade in a separate container](/agent-evaluations/eval-runner#grade-in-a-separate-container).
+- `[metadata]` holds anything the runner reads per case, as `ctx.case.metadata`.
+- `[environment] build_timeout_sec` limits the time to prepare the image and start the sandbox on `--remote` runs. The default is 600 seconds.
+
+Like any `task.toml` setting, set these in each case's `task.toml`. Add them to `new_task_toml` for cases created later.
+
+`docker_image` must name one of the runner's images. A case can't bring its own `environment/Dockerfile`. Declare a [named image](/agent-evaluations/image#several-images) on the runner instead.
+
+## harbor.yaml
+
+A dataset doesn't need a `harbor.yaml`. Add one for job settings, such as `n_concurrent_trials`, `n_attempts`, or `timeout_multiplier`. You can also add one for a model sweep, where each case runs once with each model:
+
+```yaml Example: evals/billing/harbor.yaml
+n_concurrent_trials: 4                         # what your machine can run
+agents:                                        # optional: a model sweep
+  - model_name: anthropic/claude-sonnet-5-5
+  - model_name: anthropic/claude-opus-5-5
 ```
 
-Values come from your shell first, then from `.env.local` and `.env` in the current directory. With `--remote` they travel with the run as environment variables, and files that contain secrets are never uploaded. Commit a `.env.example` that lists the names, so teammates know what to fill in.
+`eval.py` owns the image, the agent, and the grading. So a `harbor.yaml` next to it can't define these keys:
+
+- `images` and `artifacts`;
+- an agent's `import_path`, `name`, or `env`;
+- a verifier's `import_path` or `kwargs`.
+
+If it does, `eval run` stops with exit code `16`.
 
 ## Next steps
 
 <CardGroup cols={2}>
-  <Card title="Datasets" href="/datasets/overview" icon="database">
-    Push the tasks to Laminar, pin their versions, and pull them on other machines.
+  <Card title="Datasets" href="/datasets/overview" icon="layers">
+    Push the cases to Laminar, pin their versions, and pull them on other machines.
   </Card>
   <Card title="Run evals with lmnr-cli" href="/agent-evaluations/running-evals" icon="terminal">
     Local and remote modes, flags, CI, and sandbox limits.
   </Card>
-  <Card title="Build a production harness" href="/agent-evaluations/production-harness" icon="server">
-    Run the real services, seed realistic data, and keep the eval honest.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
   </Card>
   <Card title="Example project" href="https://github.com/lmnr-ai/lmnr-python/tree/main/examples/agent-evals" icon="github">
-    A complete `evals/` folder for a support agent, ready to run with `lmnr-cli eval run`.
+    A complete `evals/` folder for a billing support agent, ready to run with `lmnr-cli eval run`.
   </Card>
 </CardGroup>

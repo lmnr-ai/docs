@@ -1,58 +1,111 @@
 ---
-title: Agent Evaluation Concepts - Tasks, Trials, and Verifiers
+title: Agent Evaluation Concepts - Datasets, Cases, Runners, and Trials
 sidebarTitle: Concepts
 ---
 
-An [agent evaluation](/agent-evaluations/introduction) dataset is a folder of [Harbor](https://www.harborframework.com) tasks with a small amount of Laminar configuration on top. This page defines each piece and shows where it appears in Laminar once you [run the dataset](/agent-evaluations/running-evals).
+An [agent evaluation](/agent-evaluations/introduction) dataset is a folder with `agent/eval.py` and a folder for each case. `agent/eval.py` describes how to run the cases. Each case folder holds that case's data.
 
-<Frame caption="Each trial gets a fresh container from your image. The case data goes in when the container starts, the verifier's files only when it runs. The trajectory and the reward come back to Laminar.">
+This page defines each piece and walks through one trial. It also shows where each piece appears in Laminar after you [run the dataset](/agent-evaluations/running-evals).
+
+<Frame caption="Each trial gets a fresh container from your image. The case's fixtures seed the services, and run() calls your app. verify() grades the result from your machine. It reaches into the container through ctx.container. It also reads the reference answer, which never enters the container.">
   <img
     src="/images/agent-evaluations/trial.svg"
-    alt="One agent evaluation trial. The task folder's task.toml picks the image, and its environment/ files are copied into a fresh container that holds your app and its services. The driver calls the app, and the app writes /logs/agent/result.json and /logs/agent/trajectory.json. The task's tests/ folder arrives only when the verifier runs; /tests/test.sh reads result.json and writes /logs/verifier/reward.json. Laminar records the trajectory as the trial's trace and the reward as its scores."
+    alt="One agent evaluation trial. The case folder's tests/fixtures/ seed the services in the trial's container. The container also runs the mock server and your app, which run() calls. verify() runs on your machine. Through ctx.container, it runs queries, commands, and file reads in the container. It also reads the case's tests/expected.json, which goes around the container and never enters it. verify() returns the rewards, which become the trial's scores in Laminar."
   />
 </Frame>
 
 ## What a dataset is made of
 
-Harbor's vocabulary maps onto evals of your own product like this:
-
-- **Task (case)**: one scenario. A directory with a `task.toml` (its name, which image, resources, timeouts), an `instruction.md`, the case's data in `environment/`, and a verifier in `tests/`. In production evals, tasks are variations of the same scenario: same code and services, different data.
-- **Environment**: the container where a trial runs, started from one image that holds your app and its services. The task's `environment/` files are copied into it at the start.
-- **Agent**: the code that drives the trial. In Harbor's original use this is a general-purpose agent like Claude Code. In agent evaluations of your product, it's a thin class that starts your stack, seeds the case, and calls your app's entry point.
-- **Verifier**: `tests/test.sh`, run after the agent finishes. It grades the result with a check, a rubric, or an LLM judge, and writes a reward, such as `1` or `0`.
-- **Trial**: one attempt at one task: start the environment, run the agent, run the verifier. Run a task several times with `--n-attempts` to measure variance.
-- **Dataset**: a directory in `evals/` with a `harbor.yaml` (a Harbor job config) and its tasks, named in `tasks/dataset.toml`. Most projects have one dataset.
-- **Task version**: the content hash of a task's files. [Datasets](/datasets/overview) store every version in Laminar, and `dataset.toml` pins the version the dataset uses.
+- **Dataset**: a folder in `evals/` with an `agent/eval.py` and a `tasks/` folder of cases. `tasks/dataset.toml` names it. Most projects have one dataset.
+- **Case**: one scenario for your agent to handle, such as one customer's question. It is a folder in `tasks/` with scenario's data: seed data for services and expected answers. All cases in a dataset share the same image, services, and `eval.py`. Only the data differs. You write the data, and `lmnr-cli` writes the rest of the folder. See [What you write and what lmnr-cli writes](#what-you-write-and-what-lmnr-cli-writes).
+- **Runner**: the `EvalRunner` subclass in `eval.py`. Its attributes declare the image, the services, the mocks, the model, and the secrets. Its methods run the agent and grade the result.
+- **Image**: what each trial's container starts from. It holds your app and its dependencies, built from your current source tree. `lmnr-cli` builds it before the run and adds the services to it.
+- **Services**: the databases, caches, and simulated SaaS APIs your app talks to, such as Postgres, ClickHouse, Valkey, or a Slack workspace. They run inside the trial's container. Each case seeds them with its own data.
+- **Mocks**: answers for dependencies that can't run in the container, such as an internal service. A mock replaces an HTTP API or a function your app observes with Laminar.
+- **Trial**: one attempt at one case. Run a case several times with `--n-attempts` to measure variance.
+- **Case version**: the content hash of a case's files. [Datasets](/datasets/overview) store all versions in Laminar. `dataset.toml` pins the version the dataset uses.
 - **Trajectory**: the app's LLM calls and tool calls during the trial, shown in the trial's trace.
+
+`lmnr-cli` runs each dataset with [Harbor](https://www.harborframework.com), an open-source framework for evaluating agents in containers. That's why a case folder uses Harbor's task layout. It's also why Laminar calls cases "tasks" in some places, such as `[task] name` in `task.toml` and the `--task` flag.
+
+## What you write and what lmnr-cli writes
+
+You write the harness once per dataset, and the data once per case. `lmnr-cli` generates the rest. You don't write a Dockerfile, a Harbor config, or a case's boilerplate files.
+
+| File | Who writes it |
+| --- | --- |
+| `evals/<dataset>/agent/eval.py` | You, or your coding agent with the Laminar skill. One per dataset. |
+| `evals/<dataset>/tasks/dataset.toml` | You write `[dataset] name`. `lmnr-cli eval dataset push` adds a pinned version for each case. |
+| A case's `tests/expected.json`, `tests/fixtures/`, `environment/` | You. This is the case's data: the reference answer, data the agent must not see, and files the app reads. Each one is optional. You need the ones your `eval.py` reads. |
+| A case's `task.toml` | `lmnr-cli`, when the case has none: its name, its image, and the runner's `new_task_toml`. Edit it by hand afterwards. |
+| A case's `instruction.md` | `lmnr-cli` writes a one-line stub. Replace it with the input `run()` sends, or a short description of the case. |
+| A case's `tests/test.sh` | `lmnr-cli` writes a stub, because `verify()` grades the case. You write it only if you set `grade_with_test_sh = True`. |
+| The image's Dockerfile | `lmnr-cli` generates it from the runner's `image`, unless you start from your own with `Image.from_dockerfile`. |
+| `evals/pyproject.toml`, `evals/_shared/`, `harbor.yaml` | You, only if you need them. They hold Python packages for `eval.py`, code shared by several datasets, and job settings. |
+| `.env` | `lmnr-cli setup` writes `LMNR_PROJECT_API_KEY`. You add the secrets your `eval.py` declares. |
+| `evals/.gitignore` | `lmnr-cli eval dataset push`, the first time. |
+| `evals/<dataset>/jobs/` | Each local run's output. Add it to `.gitignore`. |
+
+`lmnr-cli eval task new <dataset> <name>` creates the case files. `eval run` and `eval dataset push` also write them into any case folder that is missing them. They don't overwrite files that exist, so the runner's `new_task_toml` only reaches new cases. To change settings of existing cases, such as timeouts or resources, edit their `task.toml`. [The evals folder](/agent-evaluations/evals-folder) describes each file.
+
+## Where the code runs
+
+`eval.py` runs on the host. For a local run, the host is your machine. For a `--remote` run, it is Laminar's orchestrator. From the host, you reach the container through `ctx.container`:
+
+- `ctx.container.sh` runs a command in it.
+- `ctx.container.read_text` and `read_json` read files the run wrote.
+- Service helpers, such as `self.service(Postgres).query(ctx, sql)`, query the databases inside it.
+
+So `verify()` sees everything the run left in the container, even though its own Python runs outside it.
+
+This split decides what goes where:
+
+- Python packages that `eval.py` imports, such as an LLM SDK for a judge, go in `evals/pyproject.toml`. `lmnr-cli` installs them on the host.
+- Everything the app needs at run time goes in the image.
+- `verify()` can read the case's reference answer and use API keys. Those stay out of the container, so the agent can't read them.
+- Host files that a trial reads, such as a script for `ctx.container.run_file`, must be inside the `evals/` folder. A `--remote` host is Laminar's orchestrator, and it only has the `evals/` folder that `lmnr-cli` uploaded. Your app's files reach the container through the image. Services copy their migrations into the image too.
+
+## The life of a trial
+
+Each trial runs these steps, in order:
+
+1. **Start the container** from the dataset's image. Upload the case's `environment/` files into its working directory, `/case` by default.
+2. **Start the services**, in parallel. Each service runs its migrations and loads the case's seed from `tests/fixtures/`. It also adds its connection string, such as `DATABASE_URL`, to the env of all later commands.
+3. **Start the mock server**, if the runner declares mocks.
+4. **`setup(ctx)`**: optional. Do anything else the case needs, such as seeding through the app's API or starting the app's server.
+5. **`run(ctx)`**: call the app's entry point and record the outcome with `ctx.set_result(...)`.
+6. **`collect(ctx)`**: optional. Save anything else to grade, such as a file the app wrote. Services that declare `snapshot=` save their state at this step too.
+7. **`verify(ctx)`**: grade the result and return the rewards, such as `{"credit": True, "reply": 0.5}`.
+
+`[agent] timeout_sec` in the case's `task.toml` limits steps 2 to 6. An exception in any step fails the trial without a score. So record your app's own failures as outcomes, and let only harness errors raise. See [Write eval.py](/agent-evaluations/eval-runner) for the methods and the `ctx` API.
 
 ## Where each piece shows up in Laminar
 
-Each concept maps to something you can open in Laminar:
-
-| Harbor | Laminar |
+| Concept | Laminar |
 | --- | --- |
-| Dataset | Evaluation [group](/evaluations/comparing-runs#group-runs-to-compare-them). Every run of the dataset is charted together, local and remote. Once pushed, also an entry on the **Datasets** page. |
+| Dataset | Evaluation [group](/evaluations/comparing-runs#group-runs-to-compare-them). All runs of the dataset, local and remote, are charted together. Once you push it, it also has an entry on the **Datasets** page. |
 | One `lmnr-cli eval run` of a dataset | Evaluation |
-| Task version | A version of the task in the dataset. Each trial links to the version it ran. |
+| Case version | A version of the task in the dataset. Each trial links to the version it ran. |
 | Trial | Datapoint, with its own trace |
-| Verifier rewards | Scores, one per reward key |
+| `verify()` rewards | Scores, one per reward key |
 | Trajectory | `LLM` and `TOOL` spans under the trial's `agent` span |
+| `verify()`'s commands and LLM calls | Spans under the trial's `verifier` span |
 
-The trace shape and how retries, crashes, and cancellations are counted are the same as for the [Harbor integration](/integrations/harbor#what-you-see-in-laminar).
+The trace shape is the same as for the [Harbor integration](/integrations/harbor#what-you-see-in-laminar). So is the way retries, crashes, and cancellations are counted.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Quickstart" href="/agent-evaluations/quickstart" icon="play">
-    Have your coding agent set up a dataset, or build one by hand.
+    Have your coding agent set up a dataset, or run the example.
   </Card>
-  <Card title="Datasets" href="/datasets/overview" icon="database">
-    Store the tasks in Laminar and pin their versions in git.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
+  </Card>
+  <Card title="Datasets" href="/datasets/overview" icon="layers">
+    Store the cases in Laminar and pin their versions in git.
   </Card>
   <Card title="Compare runs" href="/evaluations/comparing-runs" icon="chart-line">
-    Every run of a dataset is charted in its group. Diff two runs side by side to see which cases regressed.
-  </Card>
-  <Card title="Harbor integration" href="/integrations/harbor" icon="ship">
-    Already running `harbor run` on a benchmark? Add the Laminar plugin directly.
+    All runs of a dataset are charted in its group. Diff two runs side by side to see which cases regressed.
   </Card>
 </CardGroup>

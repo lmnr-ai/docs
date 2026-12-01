@@ -3,87 +3,119 @@ title: Run Agent Evaluations with lmnr-cli eval run
 sidebarTitle: Run evals with lmnr-cli
 ---
 
-`lmnr-cli eval run` runs every [agent evaluation](/agent-evaluations/introduction) dataset in your `evals/` folder, locally on Docker or in Laminar's cloud sandboxes with `--remote`, and records each trial in Laminar with its trace.
+`lmnr-cli eval run` runs the [agent evaluation](/agent-evaluations/introduction) datasets in your `evals/` folder. It runs them locally on Docker, or in Laminar's cloud sandboxes with `--remote`. Each trial is recorded in Laminar with its trace.
 
-Run it from the repo root, since that is where it looks for `.env` and `.env.local`. Use **local** mode while you iterate, after every change. Use **`--remote`** to run many more trials at once. `lmnr-cli` uploads the images and the evals folder, starts the run in Laminar, and prints the run's log until it ends. Results appear in the project as trials finish. Pressing Ctrl-C stops following the log, and the run continues in Laminar.
+Run it from the repo root, because that is where it looks for `.env` and `.env.local`. Use **local** mode while you iterate, after each change. Use **`--remote`** to run many more trials at once. In remote mode, `lmnr-cli` uploads the images and the evals folder and starts the run in Laminar. Then it prints the run's log until the run ends. Results appear in the project as trials finish. Ctrl-C stops following the log, and the run continues in Laminar.
 
 | | Local | `--remote` |
 | --- | --- | --- |
 | Harbor runs | On your machine | In a Laminar sandbox |
 | Trials run | On your Docker | In Laminar sandboxes, one per trial |
-| You need | Docker, uv, `LMNR_PROJECT_API_KEY` | Docker, `lmnr-cli login` (or `LMNR_PROJECT_API_KEY` in CI) |
+| You need | Docker, uv, `LMNR_PROJECT_API_KEY`, and `RYSTIC_TOKEN` for datasets with a [Rystic simulator](/agent-evaluations/services#rystic-access) | Docker, `lmnr-cli login` (or `LMNR_PROJECT_API_KEY` in CI) |
 | Harbor's job output | `evals/<dataset>/jobs/` | `logs/` in the trial's **Files** view in Laminar |
 
 <Note>
-Both modes need Docker on the machine where you run `lmnr-cli`, because that is where the images are built. In remote mode the built images are then uploaded.
+Both modes need Docker on the machine where you run `lmnr-cli`, because that is where the images are built. In remote mode, the built images are then uploaded. Only the layers that Laminar doesn't have yet are uploaded.
 </Note>
 
-`eval run` runs the tasks in `tasks/` as they are on disk, including edits you haven't pushed. If the dataset's tasks are stored in Laminar, run [`lmnr-cli eval dataset pull`](/datasets/overview#pull-tasks-from-laminar) first on a fresh clone or after `dataset.toml` changes: `eval run` never pulls. It warns when a pinned task is missing or differs from its pin.
+Before it builds anything, `eval run` loads each dataset's `eval.py`. If `eval.py` doesn't import or isn't valid, the run stops with its error. Then `eval run` writes the files a case folder is missing: `task.toml`, `instruction.md`, and the stub `tests/test.sh`. It doesn't overwrite files that exist. A local run also checks `LMNR_PROJECT_API_KEY` with Laminar first, so results don't get lost.
+
+`eval run` runs the cases in `tasks/` as they are on disk, including edits you haven't pushed. It doesn't pull. If the dataset's cases are stored in Laminar, run [`lmnr-cli eval dataset pull`](/datasets/overview#pull-tasks-from-laminar) first, on a fresh clone or after `dataset.toml` changes. `eval run` warns when a pinned case is missing or differs from its pin.
 
 ```bash
 lmnr-cli eval run                                    # every dataset in ./evals
-lmnr-cli eval run support --task "duplicate-*" --n-attempts 3
-lmnr-cli eval run --task duplicate-charge            # one case
+lmnr-cli eval run billing --task "duplicate-*" --n-attempts 3
+lmnr-cli eval run --task duplicate-events            # one case
 lmnr-cli eval run --remote --n-concurrent 20
-lmnr-cli eval run --remote --model anthropic/claude-sonnet-5
-lmnr-cli eval run support --group "support (prompt v2)"
+lmnr-cli eval run --remote --model anthropic/claude-sonnet-5-5
+lmnr-cli eval run billing --group "billing (prompt v2)"
 ```
 
 | Flag | What it does |
 | --- | --- |
-| `[dataset]` | Run only this dataset, by folder name or `[dataset] name`. Defaults to every dataset. |
+| `[dataset]` | Run only this dataset, by folder name or `[dataset] name`. Defaults to all datasets. |
 | `--dir <dir>` | The evals folder. Defaults to `evals`. |
-| `--task <glob>` | Run only tasks whose folder name matches the glob, as Harbor matches them. Repeatable. |
-| `--n-attempts <n>` | Trials per task. Overrides `harbor.yaml`. |
+| `--task <glob>` | Run only cases whose folder name matches the glob. Repeatable. |
+| `--n-attempts <n>` | Trials per case. Overrides `harbor.yaml`. |
 | `--n-concurrent <n>` | Concurrent trials. Overrides `harbor.yaml`. |
-| `--model <name>` | Agent model. Overrides `harbor.yaml`. |
-| `--env KEY[=VALUE]` | Extra agent env var. Repeatable. A bare `KEY` is read from your environment. |
+| `--model <name>` | The model, read as `ctx.model`. Overrides `harbor.yaml` and the runner's `model`. |
+| `--env KEY[=VALUE]` | Extra env var for the container's commands. Repeatable. A bare `KEY` is read from your environment. |
 | `--group <name>` | The evaluation group for this run. Defaults to the dataset's name. Needs a single dataset. |
 | `--remote` | Run in Laminar sandboxes instead of local Docker. |
 | `--json` | Print a JSON summary instead of logs. |
 
-Each run of a dataset is a new evaluation in its [group](/evaluations/comparing-runs#group-runs-to-compare-them): `--group` if you set it, else the `[dataset] name` from `tasks/dataset.toml`, else the folder name. Use `--group` to keep an experiment, such as a new prompt, apart from the main line of runs.
+Each run of a dataset is a new evaluation in its [group](/evaluations/comparing-runs#group-runs-to-compare-them). The group is `--group` if you set it. Otherwise it's the `[dataset] name` from `tasks/dataset.toml`, or the folder name. Use `--group` to keep an experiment, such as a new prompt, apart from the main line of runs.
+
+A trial that raised an exception and got no score is errored. A dataset with errored trials logs `N/M trials errored` with the first exception. If all trials of a dataset errored, the run fails with exit code `23`.
+
+## Inspect a dataset and add cases
+
+```bash
+lmnr-cli eval describe billing                       # what eval.py resolves to
+lmnr-cli eval task new billing annual-plan-overage   # a new case folder
+```
+
+`eval describe` prints what the runner declares, without building or running anything:
+
+- the runner's class chain;
+- each image's steps and services, with the file and line that declared each one;
+- the mocks;
+- the names of the secrets and env vars.
+
+`--json` prints the full description, including the generated Dockerfiles.
+
+`eval task new` creates `<dataset>/tasks/<name>/` with `task.toml`, `instruction.md`, and the stub `tests/test.sh`. Then you add the case's data. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
 
 ## What you see in Laminar
 
-Each trial is a datapoint in the evaluation, with its verifier's scores and the [trace](/platform/viewing-traces) of the agent run. If the dataset's tasks are stored in Laminar, the evaluation's header links to the dataset, and each trial records the version of the task it ran.
+Each trial is a datapoint in the evaluation, with the scores from `verify()` and the [trace](/platform/viewing-traces) of the agent run. If the dataset's tasks are stored in Laminar, the evaluation's header links to the dataset. Each trial records the version of the task it ran.
 
 Open a trial and switch to its **Files** view to read the files behind it:
 
-- `task/`: the task the trial ran. For a pushed version it links to the version in the [dataset](/datasets/overview). A `--remote` run that uploaded an unpushed task shows that copy.
-- `agent/` (`--remote` only): the dataset's `agent/` folder as it was uploaded with the run.
-- `logs/` (`--remote` only): the trial's folder from Harbor, with the agent's `result.json` and logs under `agent/`, the verifier's `reward.json` and output under `verifier/`, and `trial.log`. It arrives when the whole run finishes.
+- `task/`: the task the trial ran. For a pushed version, it links to the version in the [dataset](/datasets/overview). When a `--remote` run uploaded an unpushed task, `task/` shows that copy.
+- `agent/` (`--remote` only): the dataset's `agent/` folder as it was uploaded with the run. The generated Dockerfiles are under `.generated/`.
+- `runner/` (`--remote` only): shared modules the runner imported from outside `agent/`, such as `evals/_shared/`.
+- `logs/` (`--remote` only): the trial's folder from Harbor. It has `trial.log`, `result.json` and the services' logs under `agent/`, and the rewards and `verify()`'s log under `verifier/`. It appears when the whole run finishes.
 
 ## In CI
 
-Use `--json` and the exit code. A local run prints `{mode: "local", datasets, failed, url}`. A `--remote` run prints `{mode: "remote", uploadId, sandboxId, datasets, url, evaluations, exitCode}` when the run ends. Set `LMNR_PROJECT_API_KEY` and the secrets your `harbor.yaml` references as CI secrets. If your tasks are stored in Laminar, run `lmnr-cli eval dataset pull` before `eval run`.
+Use `--json` and the exit code:
+
+- A local run prints `{mode: "local", datasets, failed, url, trials}`. `trials` counts each dataset's total and errored trials.
+- A `--remote` run prints `{mode: "remote", uploadId, sandboxId, datasets, url, evaluations, exitCode}` when the run ends.
+
+Set `LMNR_PROJECT_API_KEY` and the secrets your `eval.py` declares as CI secrets. If your cases are stored in Laminar, run `lmnr-cli eval dataset pull` before `eval run`.
 
 | Exit code | Meaning |
 | --- | --- |
-| `16` | Invalid evals folder, or the packed folder is over the upload limit |
+| `16` | Invalid evals folder, including an `eval.py` that doesn't load, or the packed folder is over the upload limit |
 | `17` | `uv` or Docker isn't installed |
 | `18` | A dataset's `harbor run` failed. The other datasets still run. |
-| `19` | A `${VAR}` placeholder or `LMNR_PROJECT_API_KEY` is unset |
+| `19` | A secret, a `${VAR}` placeholder, `LMNR_PROJECT_API_KEY`, or `RYSTIC_TOKEN` for a local run with a Rystic simulator is unset |
 | `20` | A Docker build, pull, or save failed, or an image isn't `linux/amd64` |
 | `21` | A `--remote` run failed before its datasets ran, or its sandbox was lost |
+| `23` | All trials of a dataset errored, so nothing was graded. The other datasets still run. |
+| `24` | A local run's `LMNR_PROJECT_API_KEY` was rejected, or Laminar didn't answer |
 
 ## Remote limits and image requirements
 
-- **One container per trial.** docker-compose tasks don't run remotely. `cpus` and `memory_mb` above the sandbox limit are clamped, and a run that exceeds the time limit is stopped.
-- **The folder upload is capped at 1 GiB.** Symlinks, `.git`, `node_modules`, virtualenvs, caches, and `jobs/` directories are skipped, and `.env*` files are never uploaded. Tasks whose version is already stored in an [dataset](/datasets/overview) aren't uploaded: the run downloads them from Laminar.
-- **Images need `tar`, `gzip`, and `bash`**, plus `su` if a task runs as a non-root user. They're built for `linux/amd64` (emulated on Apple silicon), so architecture-specific downloads should use `ARG TARGETARCH`.
-- **Concurrency is capped per project** (50 sandboxes by default). A higher `--n-concurrent` queues rather than running more at once.
-- **Large images** may need a higher `build_timeout_sec` under `[environment]` in `task.toml` (default 600 seconds), which bounds image preparation plus sandbox start.
-- **Self-hosted Laminar:** set `LMNR_GRPC_PORT` in your shell or `.env` for `--remote` runs, or the trial traces don't arrive.
+- **One container per trial.** `cpus` and `memory_mb` above the sandbox limit are lowered to the limit. A run that exceeds the time limit is stopped.
+- **Only the evals folder is uploaded.** Host files that a trial reads must be inside it. Your app's files reach the trials through the image. See [Where the code runs](/agent-evaluations/concepts#where-the-code-runs).
+- **The folder upload is capped at 1 GiB.** Symlinks, `.git`, `node_modules`, virtualenvs, caches, and `jobs/` directories are skipped. `.env*` files are not uploaded. Cases whose version is already stored in a [dataset](/datasets/overview) aren't uploaded either. The run downloads them from Laminar.
+- **Images need `tar`, `gzip`, and `bash`**, plus `su` if a case runs as a non-root user. Images are built for `linux/amd64`, which is emulated on Apple silicon. So architecture-specific downloads should use `ARG TARGETARCH`.
+- **Rystic simulators need no key.** Laminar gives each trial its own access, and `lmnr-cli` drops `--env RYSTIC_TOKEN` with a warning.
+- **Concurrency is capped per project**, at 50 sandboxes by default. With a higher `--n-concurrent`, the extra trials wait in a queue.
+- **Large images** may need a higher `build_timeout_sec`. It limits the time to prepare the image and start the sandbox, and the default is 600 seconds. Set it under `[environment]` in each case's `task.toml`. For cases created later, also add it to the runner's `new_task_toml`, as `{"environment": {"build_timeout_sec": 1200}}`. See [task.toml](/agent-evaluations/evals-folder#task-toml).
+- **Self-hosted Laminar:** for `--remote` runs, set `LMNR_GRPC_PORT` in your shell or `.env`. Otherwise the trial traces don't arrive.
 
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Datasets" href="/datasets/overview" icon="database">
-    Store the tasks in Laminar, pin their versions, and pull them in CI.
+    Store the cases in Laminar, pin their versions, and pull them in CI.
   </Card>
   <Card title="Compare runs" href="/evaluations/comparing-runs" icon="chart-line">
-    Every run of a dataset is charted in its group. Diff two runs side by side to see which cases regressed.
+    All runs of a dataset are charted in its group. Diff two runs side by side to see which cases regressed.
   </Card>
   <Card title="Read a failing trial" href="/platform/viewing-traces" icon="scroll-text">
     Open a low-scoring datapoint and read the app's run as a transcript.

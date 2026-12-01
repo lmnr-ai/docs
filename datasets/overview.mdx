@@ -13,21 +13,21 @@ Datasets need `lmnr-cli` 0.5.8 or later. Datasets created before it are now [leg
 
 ## What lives in git and what lives in Laminar
 
-A dataset is a folder in `evals/` with a `harbor.yaml`, as described in [The evals folder](/agent-evaluations/evals-folder):
+A dataset is a folder in `evals/` with an `agent/eval.py`, as described in [The evals folder](/agent-evaluations/evals-folder). Each task is one case. To see which files you write and which `lmnr-cli` writes, see [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes).
 
 ```
 evals/
   .gitignore                    # written by the first push
   support/                      # a dataset
-    harbor.yaml                 # in git
-    agent/                      # in git: the agent, the image, the driver
+    agent/
+      eval.py                   # in git: the image, services, run, and verify
     tasks/
       dataset.toml              # in git: the dataset's name and the pinned task versions
       duplicate-charge/         # in Laminar, git-ignored
         task.toml
         instruction.md
         environment/
-        tests/
+        tests/                  # expected.json, fixtures/
 ```
 
 The first push adds these lines to `evals/.gitignore`, so git ignores every task folder and keeps `dataset.toml`:
@@ -54,7 +54,7 @@ Each task is known by the `[task] name` in its `task.toml`, not by its folder na
 name = "refund-agent/duplicate-charge"
 ```
 
-Both names have Harbor's `org/name` form. The org part can be anything, such as your app or team name. Every task in a dataset needs its own name, so when you copy a task folder to make a new case, change the name in the copy's `task.toml`.
+Both names have Harbor's `org/name` form. The org part can be anything, such as your app or team name. Each task in a dataset needs its own name. So when you copy a task folder to make a new case, change the name in the copy's `task.toml`. `lmnr-cli eval task new <dataset> <name>` creates a task folder with the name already set.
 
 ## Push tasks to Laminar
 
@@ -64,7 +64,7 @@ From the repo root:
 npx lmnr-cli@latest eval dataset push
 ```
 
-`push` hashes each task, uploads the versions Laminar doesn't have yet, and pins them in `dataset.toml`:
+Like `eval run`, `push` first writes the files a task folder is missing: `task.toml`, `instruction.md`, and the stub `tests/test.sh`. Then it hashes each task and uploads the versions Laminar doesn't have yet. Finally, it pins them in `dataset.toml`:
 
 ```toml evals/support/tasks/dataset.toml
 [dataset]
@@ -111,7 +111,7 @@ Laminar stores every version of a task side by side and has no "latest" version.
 These rules cover the everyday changes:
 
 - **Edit a task:** change its files, `push`, and commit `dataset.toml`.
-- **Add a task:** copy a task folder, give the copy a new `[task] name`, `push`, and commit `dataset.toml`.
+- **Add a task:** create it with `lmnr-cli eval task new`, or copy a task folder and give the copy a new `[task] name`. Then `push`, and commit `dataset.toml`.
 - **Remove a task:** delete its `[[tasks]]` entry from `dataset.toml` and commit. The next `pull` deletes the folder. `push` never removes a pin.
 
 Laminar keeps every version it receives, so earlier evaluations still link to the task versions they ran.
@@ -180,7 +180,11 @@ The project's **Datasets** page lists your datasets. Open one to see its tasks a
   <img src="/images/datasets/task-versions.png" alt="The refund-agent/support dataset in Laminar with the refund-agent/duplicate-charge task open. Two versions, v2 and v1, are listed; v1 is selected and its task.toml is shown next to its environment and tests folders." />
 </Frame>
 
-An evaluation of a dataset links to the dataset from its header. Each trial records the name and version of the task it ran, so the trial's **Files** view shows the task at that exact version under `task/`, with a link to it in the dataset. For `--remote` runs, the Files view also has the dataset's `agent/` folder and the trial's Harbor output under `logs/`.
+An evaluation of a dataset links to the dataset from its header. Each trial records the name and version of the task it ran. So the trial's **Files** view shows the task at that exact version under `task/`, with a link to it in the dataset. For `--remote` runs, the Files view also has:
+
+- the dataset's `agent/` folder;
+- the shared modules its runner imported, under `runner/`;
+- the trial's output, under `logs/`.
 
 <Frame caption="A trial's Files view: the task version it ran, linked to the dataset, next to Harbor's output for the trial. Here the verifier's output shows the LLM judge's reasoning.">
   <img src="/images/agent-evaluations/trial-files.png" alt="An evaluation of the refund-agent/support dataset with a trial's Files tab open. The tree shows task/ with the task's files, a collapsed agent/ folder, and logs/ with agent/result.json, verifier/reward.json, and verifier/test-stdout.txt, which is open and shows the refund check and the judge's verdict." />
@@ -194,7 +198,7 @@ On a self-hosted deployment, datasets need an S3 bucket. Set `S3_DATASETS_BUCKET
 
 <CardGroup cols={2}>
   <Card title="The evals folder" href="/agent-evaluations/evals-folder" icon="folder-tree">
-    Reference for `harbor.yaml`, `dataset.toml`, `task.toml`, and secrets.
+    Reference for `eval.py`, `dataset.toml`, `task.toml`, and case folders.
   </Card>
   <Card title="Run evals with lmnr-cli" href="/agent-evaluations/running-evals" icon="terminal">
     Local and remote modes, flags, CI, and sandbox limits.

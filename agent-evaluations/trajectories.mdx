@@ -3,22 +3,36 @@ title: Capture Agent Trajectories in Every Evaluation Trial
 sidebarTitle: Capture the trajectory
 ---
 
-The trajectory is what your app did during a trial: its LLM calls and tool calls. Laminar shows it under the trial's trace, next to the verifier's score, so a failing [agent evaluation](/agent-evaluations/introduction) case takes one click to explain.
+The trajectory is what your app did during a trial: its LLM calls and tool calls. Laminar shows it in the trial's trace, next to the scores from `verify()`. So when an [agent evaluation](/agent-evaluations/introduction) case fails, one click shows you why.
 
-The trace is only as rich as what the app reports: without a trajectory you see the reward but not the calls behind it. How you capture it depends on whether the app is instrumented with Laminar.
+The trace only shows what the app reports. Without a trajectory, you see the reward but not the calls behind it. How you capture the trajectory depends on whether the app is instrumented with Laminar.
 
 ## Instrumented apps
 
 If the app is instrumented with Laminar (it calls `Laminar.initialize()`), there's nothing to convert.
 
-During a run, the Laminar plugin sets `LMNR_TRAJECTORY_PATH=/logs/agent/trajectory.json` in the agent's environment. When this variable is set, the SDK writes the app's spans to that file instead of sending them to Laminar. The plugin then attaches them to the trial's trace: every LLM call with its tokens and cost, and tool calls as `TOOL` spans.
+During a run, each command that the runner sends to the container gets `LMNR_TRAJECTORY_PATH=/logs/agent/trajectory.json` in its env. When this variable is set, the SDK writes the app's spans to that file instead of sending them to Laminar. Laminar then attaches the spans to the trial's trace:
+
+- each LLM call, with its tokens and cost;
+- tool calls, as `TOOL` spans, when they are auto-instrumented or wrapped in `observe`.
 
 - The app needs no Laminar API key and no network access to Laminar.
-- It works with the Python SDK (`lmnr` 0.8.4 and later) and the TypeScript SDK (`@lmnr-ai/lmnr` 0.8.54 and later).
+- It works with the Python SDK (`lmnr` 0.8.4 and later) and the TypeScript SDK (`@lmnr-ai/lmnr` 0.8.54 and later). Older versions don't write the file. Neither do apps that export through a plain OpenTelemetry exporter.
+- The app's process must receive the variable. If you start the app with `env -i` and an explicit env, pass `LMNR_TRAJECTORY_PATH` through.
 
 ## Apps without instrumentation
 
-**If the app isn't instrumented, you can rebuild the trajectory from its own history.** Most products already store the conversation somewhere, for the UI, for audit, or as agent memory: message tables, run and step tables, LangGraph checkpointers, or JSONL transcripts. After the driver finishes, including when it ends as `failed` or `timeout` (a partial trajectory is often the most useful one), run an exporter that reads this case's history and writes `/logs/agent/trajectory.json` in Harbor's [ATIF](https://docs.harborframework.com/agents/atif) format:
+**If the app isn't instrumented, you can rebuild the trajectory from its own history.** Most products already store the conversation somewhere: for the UI, for audit, or as agent memory. It may be in message tables, run and step tables, LangGraph checkpointers, or JSONL transcripts.
+
+Export the history in the runner's `collect()` method. `collect()` runs after `run()`, even when the run ends as `failed` or `timeout`. A partial trajectory is often the most useful one. Write an exporter script and run it with `ctx.container.run_file`. It reads this case's history inside the container. Then it writes `/logs/agent/trajectory.json` in Harbor's [ATIF](https://docs.harborframework.com/agents/atif) format:
+
+```python Example: evals/support/agent/eval.py
+async def collect(self, ctx):
+    # export_trajectory.py sits next to eval.py and runs in the container.
+    await ctx.container.run_file("export_trajectory.py", "/logs/agent/trajectory.json", check=False)
+```
+
+The file looks like this, for example:
 
 ```json /logs/agent/trajectory.json
 {
@@ -38,7 +52,7 @@ During a run, the Laminar plugin sets `LMNR_TRAJECTORY_PATH=/logs/agent/trajecto
 }
 ```
 
-Every message is a step with a sequential `step_id`, a `source` (`user`, `agent`, or `system`), a `message`, and a timestamp. Tool calls and their results belong to the agent step that made them. Stored history usually lacks token counts and costs, so leave `metrics` out instead of estimating it, and use `notes` to say where the trajectory came from.
+Each message is a step. A step has a sequential `step_id`, a `source` (`user`, `agent`, or `system`), a `message`, and a timestamp. Tool calls and their results belong to the agent step that made them. Stored history usually has no token counts or costs. So leave `metrics` out instead of estimating it. Use `notes` to say where the trajectory came from.
 
 <Tip>
 Don't write a reconstructed trajectory for an instrumented app, or the agent's steps show up twice.
@@ -47,8 +61,8 @@ Don't write a reconstructed trajectory for an instrumented app, or the agent's s
 ## Next steps
 
 <CardGroup cols={2}>
-  <Card title="Drive and grade a trial" href="/agent-evaluations/production-harness#drive-the-entry-point" icon="workflow">
-    Write the driver and the verifier, and choose where the verifier runs.
+  <Card title="Write eval.py" href="/agent-evaluations/eval-runner" icon="file-code">
+    The runner's attributes, its phases, and the `ctx` API.
   </Card>
   <Card title="Read a failing trial" href="/platform/viewing-traces" icon="scroll-text">
     Open a low-scoring datapoint and read the app's run as a transcript.
