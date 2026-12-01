@@ -31,8 +31,8 @@ LLM evaluations work for agents too, and for a prompt, a classifier, or a short 
 | | LLM evaluations | Agent evaluations |
 | --- | --- | --- |
 | Unit under test | A function in your process | Your app and its services in a container |
-| Case data | `data` / `target` on a datapoint | Per-case files: a reference answer, and the data seeded into the services |
-| Scoring | Evaluator functions on the output | A `verify()` function over the resulting state, full trajectory (trace) and artifacts |
+| Case data | `data` / `target` on a datapoint | Per-case files: a reference answer and the data seeded into the services |
+| Scoring | Evaluator functions on _the output_ | A `verify()` function over the resulting state, full trajectory (trace) and artifacts |
 | Runs on | Your machine or CI | Local Docker, or Laminar sandboxes with `--remote` |
 | Best for | Prompts, single LLM calls, pipelines you can call directly | Agents with tools, multi-service apps, replaying production failures |
 
@@ -44,7 +44,7 @@ Unit tests are a poor fit for agents that act on the world:
 
 - **The outcome is not in the final message.** Agents may write database rows and change the state of the world around them. Scoring just the final message misses whether the right thing actually happened.
 - **The bugs are in the integration.** Downstream services may experience transient issues; agents may or may not self-heal. Fixtures hide these kinds of issues.
-- **Production failures need their exact context.** Reproducing a failure means the same conversation, records, and account state.
+- **Production failures need their exact context.** Reproducing a failure means the same conversation and the database state.
 
 Agent evaluations answer all three by giving every case a fresh, complete copy of the stack: your real code and services, seeded with the case's data.
 
@@ -57,7 +57,7 @@ You keep an `evals/` folder next to your code. The cases can live in git, or in 
 
 1. Reads `eval.py` and builds the image from your live source tree, with the services installed.
 2. Starts one container per trial, then starts the services, runs their migrations, and seeds them with the case's data.
-3. Runs `run()`, which calls your app through an entry point it already has.
+3. Runs `run()`, which calls your app through an entry point that ideally already exists.
 4. Runs `verify()` and records its rewards as the trial's scores.
 5. Attaches the app's LLM and tool calls to the trial's trace, so you can investigate failing scores.
 

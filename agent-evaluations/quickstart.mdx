@@ -3,7 +3,7 @@ title: Agent Evaluations Quickstart with lmnr-cli
 sidebarTitle: Quickstart
 ---
 
-This quickstart gets a first [agent evaluation](/agent-evaluations/introduction) dataset running with `lmnr-cli eval run`. The fastest path is to let your coding agent build one for your app with the Laminar skill. To see how a dataset is put together first, follow the walkthrough in [Run the example](#run-the-example): it runs a demo project that you can read and then adapt to your own app.
+This quickstart gets an [agent evaluation](/agent-evaluations/introduction) dataset running with `lmnr-cli eval run`. The fastest path is to let your coding agent build one for your app with the Laminar skill. To see how a dataset is put together first, follow the walkthrough in [Run the example](#run-the-example): it runs a demo project that you can read and then adapt to your own app.
 
 ## Set up with your coding agent
 
@@ -25,7 +25,7 @@ The skill follows the same guidance as these docs: it finds the entry point, wri
 
 ## Run the example
 
-This walkthrough runs an example project and then explains each part of it. Your own app will have a different stack, entry point, and checks: the example shows one way to put the pieces together, and each part links to the page that covers the other options.
+This walkthrough runs an example project and then explains each part of it. Your own app will have a different stack, entry point, and checks: the example shows one way to put the pieces together.
 
 The example app is a billing support agent for a metered API, written in TypeScript. Customers ask about their bill in Slack. The agent reads the customer's plan from Postgres and their usage from ClickHouse, checks recent incidents with the company's status service, can credit the account, and answers in the customer's thread. It calls `Laminar.initialize()`, so each trial's trace shows its model calls and tool calls.
 
@@ -84,29 +84,29 @@ The dataset is one file, [`evals/billing/agent/eval.py`](https://github.com/lmnr
 
 ```
 evals/
-  pyproject.toml              # packages eval.py imports: the judge's Anthropic SDK
-  billing/
-    agent/
-      eval.py                 # the image, services, mocks, run() and verify()
-    tasks/
-      dataset.toml            # the dataset's name in Laminar
-      duplicate-events/
-        task.toml             # written by lmnr-cli: the case's name, image, timeout
-        instruction.md        # a stub written by lmnr-cli, then edited by hand
-        tests/
-          test.sh             # a stub, written by lmnr-cli: verify() grades the case
-          expected.json       # the reference answer
-          fixtures/           # this case's data, never visible to the agent as files
-            accounts.sql      # Postgres rows
-            usage.sql         # ClickHouse rows
-            slack.json        # the Slack workspace, with the customer's message
-            incidents.json    # what the incidents mock answers
-      legitimate-usage/
+├─ pyproject.toml                 # packages imported eval.py: Anthropic SDK for the judge
+└─ billing/
+   ├─ agent/
+   │  └─ eval.py                  # the image, services, mocks, run() and verify()
+   └─ tasks/
+      ├─ dataset.toml             # the dataset's name in Laminar
+      ├─ duplicate-events/
+      │  ├─ task.toml             # written by lmnr-cli: the case's name, image, timeout
+      │  ├─ instruction.md        # a stub written by lmnr-cli, then edited by hand
+      │  └─ tests/
+      │     ├─ test.sh            # a stub, written by lmnr-cli: verify() grades the case
+      │     ├─ expected.json      # the reference answer
+      │     └─ fixtures/          # this case's data, never visible to the agent as files
+      │        ├─ accounts.sql    # Postgres rows
+      │        ├─ usage.sql       # ClickHouse rows
+      │        ├─ slack.json      # the Slack workspace, with the customer's message
+      │        └─ incidents.json  # what the incidents mock answers
+      └─ legitimate-usage/
 ```
 
 `eval.py` runs on your machine and reaches into each trial's container through `ctx.container`. See [Where the code runs](/agent-evaluations/concepts#where-the-code-runs).
 
-### The image
+### Image
 
 ```python evals/billing/agent/eval.py
 image = (
@@ -118,7 +118,7 @@ image = (
 
 There is no Dockerfile. `lmnr-cli` compiles these steps into one: Node 24, the app's dependencies from `pnpm-lock.yaml`, then the source. Paths are relative to `eval.py`, so `../../..` is the project root. See [Build the image](/agent-evaluations/image).
 
-### The services
+### Services
 
 ```python evals/billing/agent/eval.py
 services = [
@@ -153,7 +153,7 @@ services = [
 
 In every trial, before the agent runs, each service starts inside the container, runs its migrations, and loads the case's seed from `tests/fixtures/`. The app finds them through the env vars the services set: `DATABASE_URL`, `CLICKHOUSE_URL`, and `SLACK_API_URL`, which points the official Slack SDK at the simulator. The migrations stay where the app keeps them, in `db/` and `clickhouse/`, and are copied into the image. See [Services](/agent-evaluations/services).
 
-### The mock
+### Mock
 
 ```python evals/billing/agent/eval.py
 def list_incidents(call, ctx):
