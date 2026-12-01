@@ -17,7 +17,7 @@ This page defines each piece and walks through one trial. It also shows where ea
 ## What a dataset is made of
 
 - **Dataset**: a folder in `evals/` with an `agent/eval.py` and a `tasks/` folder of cases. `tasks/dataset.toml` names it. Most projects have one dataset.
-- **Case**: one scenario. It is a folder in `tasks/` that holds the case's data. Cases are variations of the same scenario: the code and services are the same, the data differs. You write the data, and `lmnr-cli` writes the rest of the folder. See [What you write and what lmnr-cli writes](#what-you-write-and-what-lmnr-cli-writes).
+- **Case**: one scenario for your agent to handle, such as one customer's question. It is a folder in `tasks/` with scenario's data: seed data for services and expected answers. All cases in a dataset share the same image, services, and `eval.py`. Only the data differs. You write the data, and `lmnr-cli` writes the rest of the folder. See [What you write and what lmnr-cli writes](#what-you-write-and-what-lmnr-cli-writes).
 - **Runner**: the `EvalRunner` subclass in `eval.py`. Its attributes declare the image, the services, the mocks, the model, and the secrets. Its methods run the agent and grade the result.
 - **Image**: what each trial's container starts from. It holds your app and its dependencies, built from your current source tree. `lmnr-cli` builds it before the run and adds the services to it.
 - **Services**: the databases, caches, and simulated SaaS APIs your app talks to, such as Postgres, ClickHouse, Valkey, or a Slack workspace. They run inside the trial's container. Each case seeds them with its own data.

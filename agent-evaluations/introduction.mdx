@@ -3,7 +3,7 @@ title: Agent Evaluations in Real Environments with Laminar
 sidebarTitle: Introduction
 ---
 
-Agent evaluations test your agent end to end, the way it runs in production. Each eval case runs in its own container. The container has your real application and the services it talks to, for example Postgres, ClickHouse, or a simulated Slack workspace. The services are seeded with the case's data, which reproduces one specific scenario.
+Agent evaluations test your agent end to end, the way it runs in production. Each eval case runs in its own container. The container has your real application and the services it talks to, for example, Postgres, ClickHouse, or a simulated Slack workspace. The services are seeded with the case's data, which reproduces one specific scenario.
 
 You describe a dataset in one Python file, `eval.py`. It sets the image and the services, runs the agent, and grades what the agent did. You run the evals with [`lmnr-cli eval run`](/agent-evaluations/running-evals), either locally on Docker or in Laminar's cloud sandboxes. Each run shows up in Laminar with its scores next to the [full trace](/platform/viewing-traces) of the agent.
 
@@ -15,12 +15,12 @@ Agent evaluations are in beta. The `lmnr-cli eval run` command, the `eval.py` AP
 
 For each dataset, you write one Python file, `eval.py`. It holds a runner class from Laminar's Python SDK. Your app can be in any language. The runner declares:
 
-- the **image**: your app and its dependencies. It is built from your source tree, without a Dockerfile.
+- the **image**: your app and its dependencies. It is built from what you define. Dockerfile is optional.
 - the **services** your app talks to, such as Postgres or a simulated Slack workspace. Each case seeds them with its own data.
 - **`run()`**, which calls your app the way production does.
 - **`verify()`**, which grades what the app did and returns the scores.
 
-Each case is a folder with the case's data, such as the rows to seed and the reference answer. To add a case, you add a folder, and `eval.py` stays the same. `lmnr-cli` generates the other files. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes). For a complete example project to run and read, see the [quickstart](/agent-evaluations/quickstart).
+Each case is a folder with the case's data, such as the rows to seed and the reference answer. To add a case, you add a new folder; `eval.py` stays the same. `lmnr-cli` generates the other files. See [What you write and what lmnr-cli writes](/agent-evaluations/concepts#what-you-write-and-what-lmnr-cli-writes). For a complete example project to run and read, see the [quickstart](/agent-evaluations/quickstart).
 
 ## Agent evaluations and LLM evaluations
 

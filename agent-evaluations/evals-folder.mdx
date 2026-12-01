@@ -9,27 +9,27 @@ Each folder directly inside `evals/` that has an `agent/eval.py` is a dataset. H
 
 ```
 evals/
-  README.md                       # how to run, how to add a case
-  .gitignore                      # written by the first eval dataset push
-  pyproject.toml                  # (optional) packages eval.py imports
-  _shared/                        # (optional) Python several datasets import
-  <dataset>/
-    harbor.yaml                   # (optional) job settings: concurrency, a model sweep
-    agent/
-      eval.py                     # the runner: image, services, mocks, run, verify
-      Dockerfile                  # (optional) only with Image.from_dockerfile
-      seed.py                     # (optional) a script setup() runs in the container
-    tasks/
-      dataset.toml                # the dataset's name and its pinned case versions
-      <case>/
-        task.toml                 # written by lmnr-cli when missing
-        instruction.md            # written by lmnr-cli when missing: replace the stub
-        environment/              # (optional) files the app reads, uploaded into /case
-          case.json
-        tests/
-          test.sh                 # a stub written by lmnr-cli: verify() grades
-          expected.json           # (optional) the reference answer
-          fixtures/               # (optional) data the agent must not see
+├─ README.md                      # how to run, how to add a case
+├─ .gitignore                     # written by the first eval dataset push
+├─ pyproject.toml                 # (optional) packages eval.py imports
+├─ _shared/                       # (optional) Python several datasets import
+└─ <dataset>/
+   ├─ harbor.yaml                 # (optional) job settings: concurrency, a model sweep
+   ├─ agent/
+   │  ├─ eval.py                  # the image, services, mocks, run() and verify()
+   │  ├─ Dockerfile               # (optional) only with Image.from_dockerfile
+   │  └─ seed.py                  # (optional) a script setup() runs in the container
+   └─ tasks/
+      ├─ dataset.toml             # the dataset's name and its pinned case versions
+      └─ <case>/
+         ├─ task.toml             # written by lmnr-cli when missing
+         ├─ instruction.md        # a stub written by lmnr-cli, then edited by hand
+         ├─ environment/          # (optional) files the app reads, uploaded into /case
+         │  └─ case.json
+         └─ tests/
+            ├─ test.sh            # a stub written by lmnr-cli: verify() grades the case
+            ├─ expected.json      # (optional) the reference answer
+            └─ fixtures/          # (optional) data the agent must not see
 ```
 
 Keep everything specific to a dataset in its `agent/` folder. Keep what differs between cases in the case folders: the data, the instruction, and the reference answer. Then a new case is just a folder of data, and the harness stays the same.
