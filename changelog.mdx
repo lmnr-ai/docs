@@ -4,6 +4,10 @@ title: Changelog
 
 New releases and improvements.
 
+## December 2026
+
+- **LangGraph threads become sessions** - [LangChain and LangGraph](/integrations/langchain) traces now join a Laminar session on their own. Laminar reads the session from LangGraph's `thread_id`, or from a `session_id`, `thread_id`, or `conversation_id` metadata key: the same keys LangSmith reads for its threads, so the integration and the [LangSmith bridge](/integrations/langsmith) group traces the same way. A `user_id` metadata key becomes the trace's user, and the tags you pass to a run become span tags. A session you set with `observe` still takes precedence. The LangSmith bridge no longer copies run metadata into trace metadata, and it drops the full input and output of prompt template and output parser runs, as the integration does. Ships in `lmnr` 0.9.5 and `@lmnr-ai/lmnr` 0.9.10.
+
 ## November 2026
 
 - **Agent evaluations in one eval.py** - You now describe an [agent evaluation](/agent-evaluations/introduction) dataset in one Python file, `agent/eval.py`, with an `EvalRunner` from `lmnr.evals`. It declares the [image](/agent-evaluations/image), built from your source without a Dockerfile. It declares [services](/agent-evaluations/services), such as Postgres, ClickHouse, Valkey, or your own, which are started, migrated, and seeded with each case's data. Slack, Linear, and GitHub can be [simulated by Rystic](/agent-evaluations/services#simulated-saas-apis-with-rystic), and [mocks](/agent-evaluations/mocks) answer for internal APIs and observed functions. `run()` runs the app and `verify()` grades it. `lmnr-cli eval run` builds the dataset and runs it, locally or with `--remote`. `eval describe` shows what `eval.py` resolves to, and `eval task new` creates a case. Start with the [quickstart](/agent-evaluations/quickstart). Function mocks need `@lmnr-ai/lmnr` 0.9.8 or `lmnr` 0.9.3 in the app.
