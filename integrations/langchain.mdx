@@ -311,40 +311,46 @@ You can also set `LMNR_LANGCHAIN_RECORD_METADATA=true` or `LMNR_LANGGRAPH_RECORD
 - **OpenAI (including Azure OpenAI) and Anthropic chat models** are recorded by Laminar's provider integrations, as `openai.chat`, `openai.response`, or `anthropic.chat` spans. In Python, Google GenAI (`langchain-google-genai` 4 or later) and Groq models are handed off the same way.
 - **Every other chat model** (Gemini in TypeScript, Mistral, Amazon Bedrock, Ollama, and so on) is recorded by LangChain as an LLM span named after the model class, such as `ChatGoogleGenerativeAI.chat` or `ChatMistralAI.chat`. It carries the same messages, tool calls, model, token usage, and cost. Any provider SDK instrumentation underneath is silenced for that call, so nothing is recorded twice.
 
-### Group a LangGraph thread into a session
+### Sessions, users, and tags
 
-LangGraph's `thread_id` is recorded on the graph and node spans. To see every run of a thread together in Laminar's [sessions view](/tracing/structure/sessions), wrap the call in `observe` with the thread ID as the session ID:
+Each invocation of a graph is its own trace. Laminar groups the traces of one conversation into a [session](/tracing/structure/sessions) using the same keys LangSmith uses for its threads:
+
+- **Session:** LangGraph's `thread_id`, or a `session_id`, `thread_id`, or `conversation_id` key in the run's `metadata` (the first one found, in that order). Every span of the run joins the session, including the LLM spans recorded by Laminar's provider integrations and any `observe` spans inside your nodes and tools.
+- **User:** a `user_id` key in the run's `metadata` becomes the trace's [user ID](/tracing/structure/user-id).
+- **Tags:** the `tags` you pass to a run become [tags](/tracing/structure/tags) on its spans. LangChain's internal step tags, such as `seq:step:1` or `graph:step:2`, are left out.
 
 <Tabs items={['TypeScript', 'Python']}>
   <Tab title="TypeScript">
     ```typescript
-    import { observe } from '@lmnr-ai/lmnr';
-
-    const threadId = 'user-42';
-    const result = await observe({ name: 'weather_agent', sessionId: threadId }, () =>
-      agent.invoke(
-        { messages: [new HumanMessage('What is the weather in Paris?')] },
-        { configurable: { thread_id: threadId } },
-      ),
+    const result = await agent.invoke(
+      { messages: [new HumanMessage('What is the weather in Paris?')] },
+      {
+        configurable: { thread_id: 'conversation-42' },
+        metadata: { user_id: 'user-7' },
+        tags: ['weather'],
+      },
     );
     ```
   </Tab>
   <Tab title="Python">
     ```python
-    from lmnr import observe
-
-
-    @observe(name="weather_agent", session_id="user-42")
-    def run(question: str):
-        return agent.invoke(
-            {"messages": [HumanMessage(question)]},
-            {"configurable": {"thread_id": "user-42"}},
-        )
+    result = agent.invoke(
+        {"messages": [HumanMessage("What is the weather in Paris?")]},
+        {
+            "configurable": {"thread_id": "conversation-42"},
+            "metadata": {"user_id": "user-7"},
+            "tags": ["weather"],
+        },
+    )
     ```
   </Tab>
 </Tabs>
 
-The graph's spans nest under the `weather_agent` span, and the whole trace joins the session.
+A session or user ID that you set yourself takes precedence. When the graph runs inside `observe` with a `sessionId` / `session_id`, or after `Laminar.setTraceSessionId` / `Laminar.set_trace_session_id`, the trace keeps that session.
+
+<Note>
+  This needs `lmnr` 0.9.5 or `@lmnr-ai/lmnr` 0.9.10 or later. With earlier versions, wrap the call in `observe` with the thread ID as the session ID.
+</Note>
 
 ## See what happened in a trace
 
