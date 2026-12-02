@@ -151,17 +151,26 @@ I have instrumented my Python code with Laminar, and I can see the manual spans 
 
 ### Cause
 
-Most likely, you have not installed the right extras that enable the auto-instrumentations.
+The `lmnr` package ships every Python auto-instrumentation, with no extras to install. `Laminar.initialize()` only instruments libraries it finds in the running Python environment, so spans go missing when:
+
+- The library is not installed in the same environment as `lmnr` (for example, `lmnr` is in one virtualenv and your app runs in another).
+- `Laminar.initialize()` is called with an `instruments` set that leaves the library out, or a `disabled_instruments` set that includes it. See [Python instrumentation](/sdk/python/instrumentation).
+- Your `lmnr` version predates the integration.
 
 ### Solution
 
-Install the extras for LLM providers you are using and wish to instrument. For instance,
+Install `lmnr` in the environment your app runs in and upgrade it to the latest version:
 
-```sh
-pip install -U lmnr[vertexai]
+<CodeGroup>
+```sh uv
+uv add --upgrade-package lmnr lmnr
 ```
+```sh pip
+pip install -U lmnr
+```
+</CodeGroup>
 
-See the relevant integration setup docs for required Python extras: [Integrations](/integrations).
+Older install commands such as `pip install 'lmnr[all]'` or `lmnr[vertexai]` refer to extras that no longer exist, so drop the brackets. Then check the [integration page](/integrations) for the library you use.
 
 ## I can see the LLM spans and token counts in the Laminar UI, but prices are 0.
 
