@@ -24,9 +24,14 @@ What Laminar captures:
 
 Ensure you have `lmnr` version `0.7.67` or higher and `google-adk` version `2.0.0` or higher:
 
-```bash
+<CodeGroup>
+```bash uv
+uv add lmnr google-adk
+```
+```bash pip
 pip install -U lmnr google-adk
 ```
+</CodeGroup>
 
 </Step>
 <Step title="Set environment variables">
@@ -150,7 +155,7 @@ Every new project ships with an **Issues** Signal that records the errors your a
     - The integration requires `lmnr >= 0.7.62` and `google-adk >= 2.0.0, < 3.0.0`. `google-adk` 2.10 and later need `lmnr >= 0.7.67` for full prompt and response capture.
   </Accordion>
   <Accordion title="LLM spans have no messages, only model, tokens, and cost">
-    Check your versions with `pip show lmnr google-adk`. With `google-adk` 2.10 or later, `lmnr` before 0.7.67 doesn't attach the prompt and response to `call_llm` spans: upgrade with `pip install -U lmnr`. If your versions are fine, check `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` (see below).
+    Check your versions with `pip show lmnr google-adk`. With `google-adk` 2.10 or later, `lmnr` before 0.7.67 doesn't attach the prompt and response to `call_llm` spans: upgrade with `uv add --upgrade-package lmnr lmnr` or `pip install -U lmnr`. If your versions are fine, check `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` (see below).
   </Accordion>
   <Accordion title="Tool spans have no input or output">
     Check whether `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` is set to `false`. With content capture off, ADK records tool and model payloads as empty, and Laminar keeps them empty.
