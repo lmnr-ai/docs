@@ -1,0 +1,431 @@
+---
+title: Braintrust observability
+sidebarTitle: Braintrust
+description: "Keep your Braintrust logging and record the same spans in Laminar too, then compare the two side by side before you switch."
+---
+
+## Overview
+
+Laminar is an open-source, OpenTelemetry-native observability platform for AI agents. If you already log your agent's traces to Braintrust, the Laminar Braintrust bridge records the same spans in Laminar with one option on `Laminar.initialize()`, so you can compare both tools on your own traces before deciding anything:
+
+- **No code changes.** Your `traced` functions, Braintrust's OpenAI and Anthropic wrappers, and the rest of your Braintrust logging stay as they are.
+- **Braintrust is unaffected.** Braintrust receives exactly the logs it received before, uploaded the same way. Laminar reads its own copy of each span inside your process and sends it to Laminar separately.
+- **Reversible.** Remove the option and Laminar stops recording the spans.
+
+[Braintrust](https://www.braintrust.dev) is an evaluation and logging platform for AI applications. Its SDK uploads spans to Braintrust's API instead of using OpenTelemetry. The bridge picks up every span the Braintrust SDK logs to a project and translates it into Laminar spans:
+
+- Every span Braintrust logs: `traced` functions, `startSpan` / `start_span`, `logger.log`, Braintrust's wrappers for OpenAI, Anthropic, and other providers, its LangChain callback handler, and automatic instrumentation.
+- LLM calls with prompts, responses, tool definitions, tool calls, model, request parameters, and token counts, in Laminar's message format so they render in the transcript view.
+- Tool spans as tool spans, and failed spans as errors.
+- Session id, user id, tags, and trace metadata, mapped onto the Laminar trace.
+- Braintrust spans that start inside a Laminar `observe` span nest under it.
+
+<Note>
+Supported versions: Python `braintrust` 0.3.0 or later with `lmnr` 0.9.5 or later, and the TypeScript `braintrust` package 3.0.0 or later with `@lmnr-ai/lmnr` 0.9.12 or later.
+</Note>
+
+## Getting started
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Install">
+
+You already have `braintrust` in your project. Add Laminar:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.12"
+```
+
+</Step>
+<Step title="Set environment variables">
+
+Keep your Braintrust settings as they are and add your Laminar project API key:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Braintrust settings stay untouched.
+export BRAINTRUST_API_KEY=sk-...
+```
+
+</Step>
+<Step title="Initialize Laminar with the Braintrust bridge">
+
+Call `Laminar.initialize()` with `bridges: ["braintrust"]` at startup. It works whether Braintrust is imported before or after this call:
+
+```typescript {1,5}
+import { Laminar } from "@lmnr-ai/lmnr";
+import { currentSpan, flush, initLogger, traced, wrapOpenAI } from "braintrust";
+import OpenAI from "openai";
+
+Laminar.initialize({ bridges: ["braintrust"] });
+
+initLogger({ projectName: "travel-agent" });
+const client = wrapOpenAI(new OpenAI());
+```
+
+</Step>
+<Step title="Run your agent as usual">
+
+Your agent keeps logging to Braintrust, and the same spans now also land in Laminar. The `session_id` and `user_id` metadata become the Laminar session and user:
+
+```typescript
+const tools: OpenAI.Responses.Tool[] = [
+  {
+    type: "function",
+    name: "get_weather",
+    description: "Get the current weather for a city.",
+    parameters: {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
+    type: "function",
+    name: "convert_currency",
+    description: "Convert an amount of USD to another currency.",
+    parameters: {
+      type: "object",
+      properties: { amount: { type: "number" }, to: { type: "string" } },
+      required: ["amount", "to"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+const getWeather = ({ city }: { city: string }) =>
+  traced(
+    () => ({ Tokyo: "75F, clear", Paris: "59F, rain" })[city] ?? "unknown",
+    { name: "get_weather", type: "tool", event: { input: { city } } },
+  );
+
+const convertCurrency = ({ amount, to }: { amount: number; to: string }) =>
+  traced(
+    () => {
+      const rates: Record<string, number> = { EUR: 0.92, JPY: 158.0, GBP: 0.79 };
+      return `${(amount * (rates[to] ?? 1)).toFixed(2)} ${to}`;
+    },
+    { name: "convert_currency", type: "tool", event: { input: { amount, to } } },
+  );
+
+const dispatch: Record<string, (args: any) => string> = {
+  get_weather: getWeather,
+  convert_currency: convertCurrency,
+};
+
+const agent = (question: string) =>
+  traced(
+    async () => {
+      currentSpan().log({ metadata: { session_id: "trip-42", user_id: "user-7" } });
+      const items: OpenAI.Responses.ResponseInput = [{ role: "user", content: question }];
+
+      for (let turn = 0; turn < 4; turn++) {
+        const response = await client.responses.create({
+          model: "gpt-5.6-terra",
+          instructions: "You are a concise travel assistant. Use tools when needed.",
+          input: items,
+          tools,
+        });
+        items.push(...response.output);
+
+        const calls = response.output.filter((item) => item.type === "function_call");
+        if (calls.length === 0) return response.output_text;
+
+        for (const call of calls) {
+          const result = dispatch[call.name](JSON.parse(call.arguments));
+          items.push({ type: "function_call_output", call_id: call.call_id, output: result });
+        }
+      }
+      return "stopped";
+    },
+    { name: "travel_agent", event: { input: { question } } },
+  );
+
+console.log(await agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"));
+```
+
+</Step>
+<Step title="Flush before your script exits">
+
+Braintrust uploads spans in the background about once a second, and Laminar records each span when Braintrust uploads it. A long-running server needs nothing extra. A script, CLI, or serverless function that exits right after the agent finishes must flush Braintrust first, then Laminar:
+
+```typescript
+await flush();
+await Laminar.shutdown();
+```
+
+If the process keeps running after this point, for example between serverless invocations, call `await Laminar.flush()` instead of `Laminar.shutdown()`: it sends pending spans and keeps Laminar running.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Install">
+
+You already have `braintrust` in your project. Add `lmnr` alongside it:
+
+```bash
+pip install -U "lmnr>=0.9.5"
+```
+
+</Step>
+<Step title="Set environment variables">
+
+Keep your Braintrust settings as they are and add your Laminar project API key:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Braintrust settings stay untouched.
+export BRAINTRUST_API_KEY=sk-...
+```
+
+</Step>
+<Step title="Initialize Laminar with the Braintrust bridge">
+
+Call `Laminar.initialize()` with `bridges=["braintrust"]`. It works whether the Braintrust logger is created before or after this call:
+
+```python {1,3}
+from lmnr import Laminar
+
+Laminar.initialize(bridges=["braintrust"])
+
+import braintrust
+from openai import OpenAI
+
+logger = braintrust.init_logger(project="travel-agent")
+client = braintrust.wrap_openai(OpenAI())
+```
+
+</Step>
+<Step title="Run your agent as usual">
+
+Your agent keeps logging to Braintrust, and the same spans now also land in Laminar. The `session_id` and `user_id` metadata become the Laminar session and user:
+
+```python
+import json
+
+TOOLS = [
+    {
+        "type": "function",
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "convert_currency",
+        "description": "Convert an amount of USD to another currency.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "amount": {"type": "number"},
+                "to": {"type": "string"},
+            },
+            "required": ["amount", "to"],
+        },
+    },
+]
+
+
+@braintrust.traced(type="tool")
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@braintrust.traced(type="tool")
+def convert_currency(amount: float, to: str) -> str:
+    rates = {"EUR": 0.92, "JPY": 158.0, "GBP": 0.79}
+    return f"{amount * rates.get(to, 1.0):.2f} {to}"
+
+
+DISPATCH = {"get_weather": get_weather, "convert_currency": convert_currency}
+
+
+@braintrust.traced(name="travel_agent")
+def agent(question: str) -> str:
+    braintrust.current_span().log(metadata={"session_id": "trip-42", "user_id": "user-7"})
+    items = [{"role": "user", "content": question}]
+
+    for _ in range(4):
+        response = client.responses.create(
+            model="gpt-5.6-terra",
+            instructions="You are a concise travel assistant. Use tools when needed.",
+            input=items,
+            tools=TOOLS,
+        )
+        items += response.output
+
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            return response.output_text
+
+        for call in calls:
+            args = json.loads(call.arguments)
+            result = DISPATCH[call.name](**args)
+            items.append(
+                {"type": "function_call_output", "call_id": call.call_id, "output": str(result)}
+            )
+
+    return "stopped"
+
+
+print(agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"))
+```
+
+When the script exits, Laminar flushes Braintrust's last spans and then its own. In a serverless function or anywhere the process keeps running, call `braintrust.flush()` and then `Laminar.flush()` at the end of each invocation.
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### What the `bridges` option changes in Laminar
+
+- **Laminar's own LLM and LangChain instrumentations are turned off**, so a call that Braintrust already records isn't recorded a second time. Instrumentations that Braintrust doesn't cover stay on, for example browser session recording. If you pass an explicit `instruments` (Python) or `instrumentModules` (TypeScript), Laminar uses exactly what you list and logs a warning about any overlap with the bridge.
+- **Braintrust spans nest under Laminar spans.** A `traced` function called inside Laminar's own `observe` appears as a child of that span in Laminar.
+- **In Python, Laminar keeps its tracer provider separate from the global OpenTelemetry provider**, so Braintrust's OpenTelemetry integration keeps sending to Braintrust and never picks up Laminar's spans.
+
+### What Laminar records from Braintrust
+
+Laminar records the spans as Braintrust uploads them, after Braintrust's own settings are applied:
+
+- **Masking carries over.** Values that you mask with `set_masking_function` (`setMaskingFunction` in TypeScript) arrive in Laminar masked the same way.
+- **Project logs only.** Laminar records the spans you log with `init_logger` / `initLogger`. Experiments and evaluations (`init`, `Eval`) and datasets go to Braintrust only.
+- **A span appears in Laminar when it ends and Braintrust has uploaded it.** Braintrust uploads in the background about once a second, so spans arrive in Laminar with that delay. A span that is still open when you call `Laminar.shutdown()` or when the process exits is recorded at that moment with the span attribute `braintrust.span.incomplete` set to `true`.
+- **Scores and feedback added after a span ends are not recorded.** Scores you log on a span before it ends are kept on the Laminar span as the `braintrust.scores` attribute.
+- **Session, user, and metadata.** Braintrust has no session or user field, so Laminar reads them from the `session_id` (or `thread_id`, `conversation_id`) and `user_id` metadata keys. The metadata of a root span becomes Laminar trace metadata, and tags become Laminar tags.
+- **Attachments.** In Python, Laminar keeps Braintrust's reference to each attachment in the span's input or output, and the file itself stays in Braintrust. In TypeScript, images and files that your app passes inline are recorded in Laminar as your app passed them.
+- **Braintrust must be logging.** Laminar records what the Braintrust SDK uploads, so Braintrust needs a valid API key and a logger.
+
+### Braintrust's OpenTelemetry compatibility mode
+
+Braintrust has an optional mode, `BRAINTRUST_OTEL_COMPAT=true`, that gives its spans OpenTelemetry-compatible ids and keeps them in the OpenTelemetry context. The bridge works with and without it, and you don't need to turn it on for Laminar.
+
+In this mode Laminar spans and Braintrust spans share the OpenTelemetry context:
+
+- With the bridge, a Braintrust span started inside a Laminar `observe` span nests under it in Laminar. In Braintrust, the span records the Laminar span as its parent.
+- Without the bridge, in Python, a `traced` function called inside a function decorated with Laminar's `observe` fails with `AttributeError: 'LaminarSpan' object has no attribute 'start_span'`. If you use `BRAINTRUST_OTEL_COMPAT` together with Laminar, turn on the bridge.
+
+## See what happened in a trace
+
+Open a bridged trace in Laminar and you land on the transcript view: the user prompt at the top, each model turn as a conversation line, and every tool call inline with its arguments and result. The bridge rewrites Braintrust's spans into Laminar's message format, so an LLM turn with tool calls reads as a conversation rather than a raw JSON payload.
+
+<Frame caption="A Braintrust trace in Laminar's transcript view: the session and user from Braintrust metadata, each model turn with its messages and tool calls, and the tools the agent ran.">
+  <img src="/images/traces/braintrust-transcript.png" alt="Laminar transcript view of a Braintrust-logged travel agent trace with two gpt-5.6-terra turns and get_weather and convert_currency tool spans" />
+</Frame>
+
+More on the trace UX: [Viewing traces](/platform/viewing-traces).
+
+## When you're ready to use Laminar only
+
+The bridge lets you evaluate Laminar without committing up front. Once you decide to use Laminar only, remove the Braintrust-specific code at your own pace:
+
+1. Remove the `bridges` option. Laminar's own instrumentations turn back on, so `Laminar.initialize()` with the defaults traces the OpenAI SDK, Anthropic, LangChain, and the other [integrations](/integrations). In TypeScript you may need to pass the provider modules, see the [OpenAI](/integrations/openai) page.
+2. Replace Braintrust's wrappers with the plain provider clients, and swap `traced` for [Laminar's own `observe`](/tracing/structure/observe-decorator).
+3. Remove the Braintrust logger and your Braintrust settings.
+
+Until then, your Braintrust setup keeps working unchanged.
+
+## Track outcomes with Signals
+
+Traces answer *what happened on this run*. **[Signals](/signals/introduction) answer the cross-trace question**: *how often does the agent skip a tool it should have called, when does it loop, which runs end without answering the user*. A Signal pairs a plain-language instruction with a JSON output schema. Laminar runs it live on new traces (Triggers) or backfills it across history (Jobs) and records a structured event every time it matches. From there you [query](/platform/sql-editor), [cluster](/signals/clusters), and [alert](/signals/alerts) on events across every trace.
+
+<Note>
+Every new project ships with an **Issues** Signal that records the errors your agent makes on any trace over 1000 tokens. Open it from the Signals section of the sidebar to see its clusters as soon as your bridged traces arrive.
+</Note>
+
+## Query across traces
+
+- **[SQL editor](/platform/sql-editor)** for ad-hoc queries across traces, spans, signals, and evals.
+- **SQL API** for programmatic access from scripts and pipelines.
+- **[CLI](/platform/cli)** (`lmnr-cli sql query`) for terminal-driven queries and piping JSON into shell tools or coding agents.
+- **[MCP server](/platform/mcp)** to query Laminar directly from Claude Code, Cursor, or Codex.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="I don't see any traces in Laminar">
+    - Confirm `LMNR_PROJECT_API_KEY` is set in the same process that runs the agent.
+    - The bridge is opt-in. Installing `braintrust` doesn't enable it: pass `bridges=["braintrust"]` (Python) or `bridges: ["braintrust"]` (TypeScript) to `Laminar.initialize()`.
+    - Confirm Braintrust is logging: the spans should appear in your Braintrust project. Laminar records only what the Braintrust SDK uploads, so without a working `BRAINTRUST_API_KEY` there is nothing to record.
+    - Laminar records only project logs. Spans of an experiment or `Eval` aren't recorded.
+    - Check the supported versions in the note at the top of this page. Laminar logs a warning when the installed Braintrust SDK is too old for the bridge.
+    - A script that exits right after the agent finishes must flush Braintrust and then Laminar, as shown in [the setup above](#getting-started).
+  </Accordion>
+  <Accordion title="Spans show up in Laminar a second or so late">
+    Laminar records each span when Braintrust uploads it, and Braintrust uploads in the background about once a second. Call `logger.flush()` to upload right away.
+  </Accordion>
+  <Accordion title="The same call shows up twice in Laminar">
+    The bridge turns off Laminar's overlapping instrumentations only when you don't pass `instruments` (Python) or `instrumentModules` (TypeScript). If you pass them, remove the providers that you call through Braintrust's wrappers.
+  </Accordion>
+  <Accordion title="Laminar spans inside a Braintrust span appear next to it, not under it">
+    Laminar records a Braintrust span when Braintrust uploads it after the span ends, so spans that Laminar's own `observe` creates inside a `traced` function nest under the closest Laminar span instead of under the Braintrust span. Braintrust spans started inside a Laminar span nest correctly.
+  </Accordion>
+  <Accordion title="Self-hosting Laminar">
+    Set `base_url` and the ports of your instance when initializing. For a local OSS deployment:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["braintrust"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Viewing traces" href="/platform/viewing-traces">
+    Read the transcript view, filter, and search across traces.
+  </Card>
+  <Card title="Signals" href="/signals/introduction">
+    Detect behaviors and failures across every run, then query, cluster, and alert on them.
+  </Card>
+  <Card title="SQL editor and MCP server" href="/platform/sql-editor">
+    Query traces programmatically from the UI, API, or your IDE.
+  </Card>
+  <Card title="Tracing structure" href="/tracing/structure/observe-decorator">
+    Use Laminar's own `observe`, sessions, metadata, and tags once you migrate off Braintrust.
+  </Card>
+</CardGroup>
+
+## Related integrations
+
+<CardGroup cols={2}>
+  <Card title="LangChain / LangGraph" href="/integrations/langchain">
+    Trace LangChain chains and LangGraph graphs.
+  </Card>
+  <Card title="LangSmith" href="/integrations/langsmith">
+    Keep LangSmith and record the same runs in Laminar too.
+  </Card>
+  <Card title="Langfuse" href="/integrations/langfuse">
+    Keep Langfuse and send the same spans to Laminar too.
+  </Card>
+  <Card title="OpenAI" href="/integrations/openai">
+    Trace the OpenAI SDK directly in TypeScript and Python.
+  </Card>
+  <Card title="Anthropic" href="/integrations/anthropic">
+    Trace the Anthropic SDK directly in TypeScript and Python.
+  </Card>
+  <Card title="All integrations" href="/integrations">
+    Browse every provider, framework, coding agent, and browser integration Laminar supports.
+  </Card>
+</CardGroup>
