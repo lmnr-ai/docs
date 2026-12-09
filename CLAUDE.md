@@ -359,7 +359,7 @@ This is a Mintlify site. Pages are `.mdx`, navigation lives in `docs.json`, reus
 
 ## Braintrust bridge (`integrations/braintrust.mdx`, LAM-2627)
 
-- Third page in **Other platforms** after Langfuse and LangSmith, same template as `langsmith.mdx`. Source: lmnr-python `bridges/braintrust/AGENTS.md` and lmnr-ts `packages/lmnr/src/opentelemetry-lib/bridges/braintrust/AGENTS.md`. Floors: Python `braintrust` 0.3.0 with `lmnr` 0.9.5, TS `braintrust` 3.0.0 with `@lmnr-ai/lmnr` 0.9.10.
+- Third page in **Other platforms** after Langfuse and LangSmith, same template as `langsmith.mdx`. Source: lmnr-python `bridges/braintrust/AGENTS.md` and lmnr-ts `packages/lmnr/src/opentelemetry-lib/bridges/braintrust/AGENTS.md`. Floors: Python `braintrust` 0.3.0 with `lmnr` 0.9.5, TS `braintrust` 3.0.0 with `@lmnr-ai/lmnr` 0.9.12.
 - **Facts that differ by language, keep them split on the page:** `BRAINTRUST_OTEL_COMPAT` without the bridge crashes `traced` inside `observe` in Python only (TS's `@braintrust/otel` uses its own context key). Attachments: Python keeps Braintrust's reference; TS records inline media as the app passed it (4.x processes attachments after the bridge reads the rows). Python flushes Braintrust then Laminar at exit by itself; the TS sample still flushes explicitly.
 - Only project logs (`init_logger` / `initLogger`) are bridged, never experiments or `Eval`.
 - **Verifying without a Braintrust account:** the samples ran against a fake Braintrust API (`BRAINTRUST_APP_URL=http://127.0.0.1:<port>`, `BRAINTRUST_API_KEY=sk-x`), a copy of lmnr-python `tests/test_braintrust/conftest.py::FakeBraintrust`. Samples: `/sandbox/scratch/bt/agent.py`, `/sandbox/scratch/bt-ts/agent.ts` (ESM, SDK installed from a `pnpm pack` tarball).
