@@ -1,0 +1,487 @@
+---
+title: Arize Phoenix and Arize AX observability
+sidebarTitle: Arize / OpenInference
+description: "Keep sending OpenInference traces to Arize Phoenix or Arize AX and record the same spans in Laminar too, then compare the two side by side before you switch."
+---
+
+## Overview
+
+Laminar is an open-source, OpenTelemetry-native observability platform for AI agents. If you already trace your agent with Arize Phoenix, Arize AX, or OpenInference instrumentations, the Laminar OpenInference bridge records the same spans in Laminar with one option on `Laminar.initialize()`, so you can compare both tools on your own traces before deciding anything:
+
+- **No code changes.** Your `register()` call, the OpenInference instrumentations, and your manual OpenInference spans stay as they are.
+- **Phoenix and Arize are unaffected.** They receive exactly the spans they received before, through the same exporter. Laminar reads its own copy of each span inside your process and sends it to Laminar separately.
+- **Reversible.** Remove the option and Laminar stops recording the spans.
+
+[Arize Phoenix](https://phoenix.arize.com) and [Arize AX](https://arize.com) trace AI applications with OpenTelemetry and [OpenInference](https://github.com/Arize-ai/openinference), Arize's semantic conventions for LLM spans. Both send spans through a regular OpenTelemetry tracer provider, so one bridge covers both, along with any other app that runs OpenInference instrumentations on its own provider. The bridge picks up every span that provider ends and translates it into Laminar spans:
+
+- LLM calls from the OpenInference instrumentations (OpenAI, Anthropic, LangChain, LlamaIndex, and the others), with prompts, responses, tool definitions, tool calls, model, provider, request parameters, token counts, and cost, in Laminar's message format so they render in the transcript view.
+- Manual spans from an OpenInference tracer (`@tracer.agent`, `@tracer.tool`, `traceAgent`, `traceTool`, and so on). Tool spans become Laminar tool spans, and retriever spans keep their documents as output.
+- Session id, user id, metadata, and tags that you set with `using_session` / `using_user` / `using_metadata` / `using_tags` (`setSession` / `setUser` / `setMetadata` / `setTags` in TypeScript), mapped onto the Laminar trace.
+- Failed spans as errors.
+- OpenInference spans that start inside a Laminar `observe` span nest under it.
+
+<Note>
+Supported versions: Python `openinference-instrumentation` 0.1.12 or later with `lmnr` 0.9.6 or later, and the TypeScript `@arizeai/openinference-*` packages on an OpenTelemetry JS SDK provider with `@lmnr-ai/lmnr` 0.9.13 or later.
+</Note>
+
+## Getting started
+
+The example below uses Phoenix's `register()` and the OpenInference OpenAI instrumentation. With Arize AX, keep the setup from Arize's docs instead of `register()`: the bridge works the same way. `"arize"` is another name for the bridge, so `bridges: ["arize"]` turns on the same thing.
+
+If you can't add the Laminar SDK to the app, see [Send spans without the Laminar SDK](#send-spans-without-the-laminar-sdk).
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Install">
+
+You already have `@arizeai/phoenix-otel` and your OpenInference instrumentations in your project. Add Laminar:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.13"
+```
+
+</Step>
+<Step title="Set environment variables">
+
+Keep your Phoenix or Arize settings as they are and add your Laminar project API key:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Phoenix settings stay untouched.
+export PHOENIX_COLLECTOR_ENDPOINT=https://app.phoenix.arize.com/s/your-space
+export PHOENIX_API_KEY=your-phoenix-api-key
+```
+
+</Step>
+<Step title="Initialize Laminar with the OpenInference bridge">
+
+Call `Laminar.initialize()` with `bridges: ["openinference"]` after `register()`:
+
+```typescript {4,12}
+import { setSession, setUser, traceAgent, traceTool } from "@arizeai/openinference-core";
+import { OpenAIInstrumentation } from "@arizeai/openinference-instrumentation-openai";
+import { register } from "@arizeai/phoenix-otel";
+import { Laminar } from "@lmnr-ai/lmnr";
+import { context } from "@opentelemetry/api";
+import OpenAI from "openai";
+
+const instrumentation = new OpenAIInstrumentation();
+const provider = register({ projectName: "travel-agent", instrumentations: [instrumentation] });
+instrumentation.manuallyInstrument(OpenAI);
+
+Laminar.initialize({ bridges: ["openinference"] });
+```
+
+The bridge attaches to the tracer provider that is registered as the global OpenTelemetry provider. Phoenix's `register()` and `provider.register()` in Arize AX's setup both do that by default.
+
+</Step>
+<Step title="Run your agent as usual">
+
+Your agent keeps sending spans to Phoenix, and the same spans now also land in Laminar. The session and user that you set on the OpenTelemetry context become the Laminar session and user:
+
+```typescript
+const client = new OpenAI();
+
+const tools: OpenAI.Responses.Tool[] = [
+  {
+    type: "function",
+    name: "get_weather",
+    description: "Get the current weather for a city.",
+    parameters: {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+const getWeather = traceTool(
+  ({ city }: { city: string }) =>
+    ({ Tokyo: "75F, clear", Paris: "59F, rain" })[city] ?? "unknown",
+  { name: "get_weather" },
+);
+
+const travelAgent = traceAgent(
+  async (question: string) => {
+    const items: OpenAI.Responses.ResponseInput = [{ role: "user", content: question }];
+
+    for (let turn = 0; turn < 4; turn++) {
+      const response = await client.responses.create({
+        model: "gpt-5.6-terra",
+        instructions: "You are a concise travel assistant. Use tools when needed.",
+        input: items,
+        tools,
+      });
+      items.push(...(response.output as OpenAI.Responses.ResponseInputItem[]));
+
+      const calls = response.output.filter((item) => item.type === "function_call");
+      if (calls.length === 0) return response.output_text;
+
+      for (const call of calls) {
+        const result = getWeather(JSON.parse(call.arguments));
+        items.push({ type: "function_call_output", call_id: call.call_id, output: result });
+      }
+    }
+    return "stopped";
+  },
+  { name: "travel_agent" },
+);
+
+const ctx = setUser(setSession(context.active(), { sessionId: "trip-42" }), { userId: "user-7" });
+console.log(await context.with(ctx, () => travelAgent("What's the weather in Tokyo?")));
+```
+
+</Step>
+<Step title="Flush before your script exits">
+
+A long-running server needs nothing extra. A script, CLI, or serverless function that exits right after the agent finishes must flush the provider and Laminar. `provider.forceFlush()` flushes Laminar's copies too:
+
+```typescript
+await provider.forceFlush();
+await Laminar.shutdown();
+```
+
+If the process keeps running after this point, for example between serverless invocations, call `await Laminar.flush()` instead of `Laminar.shutdown()`: it sends pending spans and keeps Laminar running.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Install">
+
+You already have `arize-phoenix-otel` (or `arize-otel`) and your OpenInference instrumentations in your project. Add `lmnr` alongside them:
+
+```bash
+pip install -U "lmnr>=0.9.6"
+```
+
+</Step>
+<Step title="Set environment variables">
+
+Keep your Phoenix or Arize settings as they are and add your Laminar project API key:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Phoenix settings stay untouched.
+export PHOENIX_COLLECTOR_ENDPOINT=https://app.phoenix.arize.com/s/your-space
+export PHOENIX_API_KEY=your-phoenix-api-key
+```
+
+</Step>
+<Step title="Initialize Laminar with the OpenInference bridge">
+
+Call `Laminar.initialize()` with `bridges=["openinference"]`. It works whether `register()` runs before or after this call:
+
+```python {1,10}
+from lmnr import Laminar
+from openinference.instrumentation import using_session, using_user
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from phoenix.otel import register
+
+tracer_provider = register(project_name="travel-agent")
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+tracer = tracer_provider.get_tracer(__name__)
+
+Laminar.initialize(bridges=["openinference"])
+```
+
+With Arize AX, `from arize.otel import register` and its `register(space_id=..., api_key=..., project_name=...)` take the place of Phoenix's `register()`.
+
+</Step>
+<Step title="Run your agent as usual">
+
+Your agent keeps sending spans to Phoenix, and the same spans now also land in Laminar. `using_session` and `using_user` set the Laminar session and user:
+
+```python
+import json
+
+from openai import OpenAI
+
+client = OpenAI()
+
+TOOLS = [
+    {
+        "type": "function",
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+]
+
+
+@tracer.tool
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@tracer.agent
+def travel_agent(question: str) -> str:
+    items = [{"role": "user", "content": question}]
+
+    for _ in range(4):
+        response = client.responses.create(
+            model="gpt-5.6-terra",
+            instructions="You are a concise travel assistant. Use tools when needed.",
+            input=items,
+            tools=TOOLS,
+        )
+        items += response.output
+
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            return response.output_text
+
+        for call in calls:
+            result = get_weather(**json.loads(call.arguments))
+            items.append(
+                {"type": "function_call_output", "call_id": call.call_id, "output": result}
+            )
+
+    return "stopped"
+
+
+with using_session("trip-42"), using_user("user-7"):
+    print(travel_agent("What's the weather in Tokyo?"))
+```
+
+Laminar flushes its spans when the script exits. In a serverless function or anywhere the process keeps running, call `tracer_provider.force_flush()` at the end of each invocation: it flushes Laminar's copies too.
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### What the `bridges` option changes in Laminar
+
+- **Laminar's own LLM and LangChain instrumentations are turned off**, so a call that an OpenInference instrumentation already records isn't recorded a second time. Instrumentations that OpenInference doesn't cover stay on, for example browser session recording. If you pass an explicit `instruments` (Python) or `instrumentModules` (TypeScript), Laminar uses exactly what you list and logs a warning about any overlap with the bridge.
+- **OpenInference spans and Laminar spans share one trace.** An OpenInference span started inside Laminar's own `observe` nests under it, and Laminar spans started inside an OpenInference span nest under that span.
+- **In Python, Laminar keeps its tracer provider separate from the global OpenTelemetry provider**, so `register()` can still make Phoenix's or Arize's provider the global one, and Laminar's own spans never reach Phoenix or Arize.
+
+### What Laminar records from Phoenix and Arize
+
+- **Every span on the provider.** Laminar records what Phoenix or Arize receive from that provider. If other OpenTelemetry instrumentations share it, for example an HTTP server instrumentation, their spans appear in Laminar too, so the trace stays whole.
+- **Masking carries over.** OpenInference's `TraceConfig` settings (`OPENINFERENCE_HIDE_INPUTS` and the others) apply before Laminar reads the span, so values hidden from Phoenix or Arize are hidden in Laminar too.
+- **A span appears in Laminar when it ends**, in the same batch as Laminar's own spans.
+- **Python covers spans made through OpenInference.** That includes every OpenInference instrumentation and tracer, on any provider, global or not. Arize callbacks that don't go through OpenInference, such as LiteLLM's `arize` and `arize_phoenix` callbacks, aren't recorded.
+- **TypeScript covers the global provider.** A provider that is never registered globally, for example `register({ global: false })`, isn't picked up.
+
+## Send spans without the Laminar SDK
+
+OpenInference can also write the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) next to its own attributes, and Laminar reads those natively. So you can skip the Laminar SDK and add a second OpenTelemetry exporter that sends the spans to Laminar. The `bridges` option is still the recommended path: it records more of each trace, as the [comparison below](#what-each-option-records) shows.
+
+<Steps>
+<Step title="Turn on OpenInference's GenAI conventions">
+
+Set the environment variable in the process that runs your agent:
+
+```bash
+export OPENINFERENCE_ENABLE_GENAI_SEMCONV=true
+```
+
+The `TraceConfig` option `enable_genai_semconv=True` (Python) or `enableGenAISemconv: true` (TypeScript) does the same. It needs Python `openinference-instrumentation` 0.1.51 or later, or TypeScript `@arizeai/openinference-core` 2.9.0 or later, where the option is marked experimental.
+
+</Step>
+<Step title="Add an exporter that points at Laminar">
+
+Add the exporter as an extra span processor, so Phoenix or Arize keep receiving the spans through their own exporter.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript instrumentation.ts {3-5,10-13,19-23}
+import { OpenAIInstrumentation } from "@arizeai/openinference-instrumentation-openai";
+import {
+  BatchSpanProcessor,
+  getDefaultSpanProcessor,
+  OTLPTraceExporter,
+  register,
+} from "@arizeai/phoenix-otel";
+import OpenAI from "openai";
+
+const laminarExporter = new OTLPTraceExporter({
+  url: "https://api.lmnr.ai/v1/traces",
+  headers: { authorization: `Bearer ${process.env.LMNR_PROJECT_API_KEY}` },
+});
+
+const instrumentation = new OpenAIInstrumentation();
+export const provider = register({
+  projectName: "travel-agent",
+  instrumentations: [instrumentation],
+  // `spanProcessors` replaces Phoenix's default processor, so list it too.
+  spanProcessors: [
+    getDefaultSpanProcessor({}),
+    new BatchSpanProcessor({ exporter: laminarExporter }),
+  ],
+});
+instrumentation.manuallyInstrument(OpenAI);
+```
+
+Call `await provider.forceFlush()` before a script exits.
+
+</Tab>
+<Tab title="Python">
+
+```python {1,4-5,9-18}
+import os
+
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from phoenix.otel import register
+
+tracer_provider = register(project_name="travel-agent")
+tracer_provider.add_span_processor(
+    BatchSpanProcessor(
+        OTLPSpanExporter(
+            endpoint="https://api.lmnr.ai:8443",
+            headers={"authorization": f"Bearer {os.environ['LMNR_PROJECT_API_KEY']}"},
+        )
+    ),
+    # Keep Phoenix's own exporter next to Laminar's.
+    replace_default_processor=False,
+)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+```
+
+Install the gRPC exporter with `pip install opentelemetry-exporter-otlp-proto-grpc`, and call `tracer_provider.force_flush()` before a script exits.
+
+</Tab>
+</Tabs>
+
+With Arize AX, add the same exporter to the tracer provider from Arize's setup. For a self-hosted Laminar, and for the endpoint and header rules, see [OpenTelemetry](/tracing/otel).
+
+</Step>
+</Steps>
+
+### What each option records
+
+| | `bridges` option | GenAI conventions and an OTLP exporter |
+| --- | --- | --- |
+| Laminar SDK in your app | Required | Not needed |
+| LLM spans: messages, tool calls, model, tokens, cost | Yes | Yes |
+| Tool spans: arguments and result | Yes | Yes |
+| Agent and chain spans: input and output | Yes | No. They stay as `input.value` / `output.value` attributes |
+| Laminar `observe` spans in the same trace | Yes | No |
+| What Phoenix or Arize receive | Unchanged | Each span also carries the `gen_ai.*` copy of its messages |
+
+## See what happened in a trace
+
+Open a bridged trace in Laminar and you land on the transcript view: the user prompt at the top, each model turn as a conversation line, and every tool call inline with its arguments and result. The bridge rewrites OpenInference's flattened `llm.input_messages.*` attributes into Laminar's message format, so an LLM turn with tool calls reads as a conversation rather than a list of attributes.
+
+<Frame caption="An OpenInference trace from Phoenix's register() in Laminar's transcript view: the session and user set with OpenInference, two gpt-5.6-terra turns, the get_weather tool call, and the first turn's system, user, and assistant messages translated from OpenInference attributes.">
+  <img src="/images/traces/arize-transcript.png" alt="Laminar transcript view of a Phoenix-traced travel agent with two gpt-5.6-terra turns, a get_weather tool span, and the first turn's messages in the span panel" />
+</Frame>
+
+More on the trace UX: [Viewing traces](/platform/viewing-traces).
+
+## When you're ready to use Laminar only
+
+The bridge lets you evaluate Laminar without committing up front. Once you decide to use Laminar only, remove the Phoenix- or Arize-specific code at your own pace:
+
+1. Remove the `bridges` option. Laminar's own instrumentations turn back on, so `Laminar.initialize()` with the defaults traces the OpenAI SDK, Anthropic, LangChain, and the other [integrations](/integrations). In TypeScript you may need to pass the provider modules, see the [OpenAI](/integrations/openai) page.
+2. Remove the OpenInference instrumentations, and swap OpenInference's manual spans for [Laminar's own `observe`](/tracing/structure/observe-decorator).
+3. Remove `register()` and your Phoenix or Arize settings.
+
+Until then, your Phoenix or Arize setup keeps working unchanged.
+
+## Track outcomes with Signals
+
+Traces answer *what happened on this run*. **[Signals](/signals/introduction) answer the cross-trace question**: *how often does the agent skip a tool it should have called, when does it loop, which runs end without answering the user*. A Signal pairs a plain-language instruction with a JSON output schema. Laminar runs it live on new traces (Triggers) or backfills it across history (Jobs) and records a structured event every time it matches. From there you [query](/platform/sql-editor), [cluster](/signals/clusters), and [alert](/signals/alerts) on events across every trace.
+
+<Note>
+Every new project ships with an **Issues** Signal that records the errors your agent makes on any trace over 1000 tokens. Open it from the Signals section of the sidebar to see its clusters as soon as your bridged traces arrive.
+</Note>
+
+## Query across traces
+
+- **[SQL editor](/platform/sql-editor)** for ad-hoc queries across traces, spans, signals, and evals.
+- **SQL API** for programmatic access from scripts and pipelines.
+- **[CLI](/platform/cli)** (`lmnr-cli sql query`) for terminal-driven queries and piping JSON into shell tools or coding agents.
+- **[MCP server](/platform/mcp)** to query Laminar directly from Claude Code, Cursor, or Codex.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="I don't see any traces in Laminar">
+    - Confirm `LMNR_PROJECT_API_KEY` is set in the same process that runs the agent.
+    - The bridge is opt-in. Installing OpenInference doesn't enable it: pass `bridges=["openinference"]` (Python) or `bridges: ["openinference"]` (TypeScript) to `Laminar.initialize()`.
+    - In TypeScript, call `Laminar.initialize()` after `register()`, and keep the provider registered globally.
+    - Confirm the spans reach Phoenix or Arize. If the OpenInference instrumentation isn't recording, there is nothing for Laminar to copy. In TypeScript with ES modules, that usually means a missing `manuallyInstrument` call.
+    - A script that exits right after the agent finishes must flush, as shown in [the setup above](#getting-started).
+  </Accordion>
+  <Accordion title="The same call shows up twice in Laminar">
+    The bridge turns off Laminar's overlapping instrumentations only when you don't pass `instruments` (Python) or `instrumentModules` (TypeScript). If you pass them, remove the providers that OpenInference already instruments.
+  </Accordion>
+  <Accordion title="Spans from other libraries show up in Laminar">
+    Laminar records every span the Phoenix or Arize provider ends, the same spans Phoenix or Arize receive. To keep a library out of both, remove its instrumentation from that provider.
+  </Accordion>
+  <Accordion title="Without the Laminar SDK, messages show up only as llm.input_messages attributes">
+    OpenInference didn't write the GenAI conventions. Set `OPENINFERENCE_ENABLE_GENAI_SEMCONV=true` in the process that runs the agent, and upgrade to Python `openinference-instrumentation` 0.1.51 or TypeScript `@arizeai/openinference-core` 2.9.0 or later.
+  </Accordion>
+  <Accordion title="Self-hosting Laminar">
+    Set `base_url` and the ports of your instance when initializing. For a local OSS deployment:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["openinference"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Viewing traces" href="/platform/viewing-traces">
+    Read the transcript view, filter, and search across traces.
+  </Card>
+  <Card title="Signals" href="/signals/introduction">
+    Detect behaviors and failures across every run, then query, cluster, and alert on them.
+  </Card>
+  <Card title="SQL editor and MCP server" href="/platform/sql-editor">
+    Query traces programmatically from the UI, API, or your IDE.
+  </Card>
+  <Card title="Tracing structure" href="/tracing/structure/observe-decorator">
+    Use Laminar's own `observe`, sessions, metadata, and tags once you migrate off Phoenix or Arize.
+  </Card>
+</CardGroup>
+
+## Related integrations
+
+<CardGroup cols={2}>
+  <Card title="OpenTelemetry" href="/tracing/otel">
+    Send spans from any OpenTelemetry instrumentation to Laminar.
+  </Card>
+  <Card title="Langfuse" href="/integrations/langfuse">
+    Keep Langfuse and send the same spans to Laminar too.
+  </Card>
+  <Card title="LangSmith" href="/integrations/langsmith">
+    Keep LangSmith and record the same runs in Laminar too.
+  </Card>
+  <Card title="Braintrust" href="/integrations/braintrust">
+    Keep Braintrust and record the same spans in Laminar too.
+  </Card>
+  <Card title="OpenAI" href="/integrations/openai">
+    Trace the OpenAI SDK directly in TypeScript and Python.
+  </Card>
+  <Card title="All integrations" href="/integrations">
+    Browse every provider, framework, coding agent, and browser integration Laminar supports.
+  </Card>
+</CardGroup>
