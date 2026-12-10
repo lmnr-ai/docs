@@ -26,7 +26,9 @@ Supported versions: Python `openinference-instrumentation` 0.1.12 or later with 
 
 ## Getting started
 
-The example below uses Phoenix's `register()` and the OpenInference OpenAI instrumentation. With Arize AX, keep the setup from Arize's docs instead of `register()`: the bridge works the same way.
+The example below uses Phoenix's `register()` and the OpenInference OpenAI instrumentation. With Arize AX, keep the setup from Arize's docs instead of `register()`: the bridge works the same way. `"arize"` is another name for the bridge, so `bridges: ["arize"]` turns on the same thing.
+
+If you can't add the Laminar SDK to the app, see [Send spans without the Laminar SDK](#send-spans-without-the-laminar-sdk).
 
 <Tabs>
 <Tab title="TypeScript">
@@ -277,6 +279,105 @@ Laminar flushes its spans when the script exits. In a serverless function or any
 - **Python covers spans made through OpenInference.** That includes every OpenInference instrumentation and tracer, on any provider, global or not. Arize callbacks that don't go through OpenInference, such as LiteLLM's `arize` and `arize_phoenix` callbacks, aren't recorded.
 - **TypeScript covers the global provider.** A provider that is never registered globally, for example `register({ global: false })`, isn't picked up.
 
+## Send spans without the Laminar SDK
+
+OpenInference can also write the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) next to its own attributes, and Laminar reads those natively. So you can skip the Laminar SDK and add a second OpenTelemetry exporter that sends the spans to Laminar. The `bridges` option is still the recommended path: it records more of each trace, as the [comparison below](#what-each-option-records) shows.
+
+<Steps>
+<Step title="Turn on OpenInference's GenAI conventions">
+
+Set the environment variable in the process that runs your agent:
+
+```bash
+export OPENINFERENCE_ENABLE_GENAI_SEMCONV=true
+```
+
+The `TraceConfig` option `enable_genai_semconv=True` (Python) or `enableGenAISemconv: true` (TypeScript) does the same. It needs Python `openinference-instrumentation` 0.1.51 or later, or TypeScript `@arizeai/openinference-core` 2.9.0 or later, where the option is marked experimental.
+
+</Step>
+<Step title="Add an exporter that points at Laminar">
+
+Add the exporter as an extra span processor, so Phoenix or Arize keep receiving the spans through their own exporter.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript instrumentation.ts {3-5,10-13,19-23}
+import { OpenAIInstrumentation } from "@arizeai/openinference-instrumentation-openai";
+import {
+  BatchSpanProcessor,
+  getDefaultSpanProcessor,
+  OTLPTraceExporter,
+  register,
+} from "@arizeai/phoenix-otel";
+import OpenAI from "openai";
+
+const laminarExporter = new OTLPTraceExporter({
+  url: "https://api.lmnr.ai/v1/traces",
+  headers: { authorization: `Bearer ${process.env.LMNR_PROJECT_API_KEY}` },
+});
+
+const instrumentation = new OpenAIInstrumentation();
+export const provider = register({
+  projectName: "travel-agent",
+  instrumentations: [instrumentation],
+  // `spanProcessors` replaces Phoenix's default processor, so list it too.
+  spanProcessors: [
+    getDefaultSpanProcessor({}),
+    new BatchSpanProcessor({ exporter: laminarExporter }),
+  ],
+});
+instrumentation.manuallyInstrument(OpenAI);
+```
+
+Call `await provider.forceFlush()` before a script exits.
+
+</Tab>
+<Tab title="Python">
+
+```python {1,4-5,9-18}
+import os
+
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from phoenix.otel import register
+
+tracer_provider = register(project_name="travel-agent")
+tracer_provider.add_span_processor(
+    BatchSpanProcessor(
+        OTLPSpanExporter(
+            endpoint="https://api.lmnr.ai:8443",
+            headers={"authorization": f"Bearer {os.environ['LMNR_PROJECT_API_KEY']}"},
+        )
+    ),
+    # Keep Phoenix's own exporter next to Laminar's.
+    replace_default_processor=False,
+)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+```
+
+Install the gRPC exporter with `pip install opentelemetry-exporter-otlp-proto-grpc`, and call `tracer_provider.force_flush()` before a script exits.
+
+</Tab>
+</Tabs>
+
+With Arize AX, add the same exporter to the tracer provider from Arize's setup. For a self-hosted Laminar, and for the endpoint and header rules, see [OpenTelemetry](/tracing/otel).
+
+</Step>
+</Steps>
+
+### What each option records
+
+| | `bridges` option | GenAI conventions and an OTLP exporter |
+| --- | --- | --- |
+| Laminar SDK in your app | Required | Not needed |
+| LLM spans: messages, tool calls, model, tokens, cost | Yes | Yes |
+| Tool spans: arguments and result | Yes | Yes |
+| Agent and chain spans: input and output | Yes | No. They stay as `input.value` / `output.value` attributes |
+| Laminar `observe` spans in the same trace | Yes | No |
+| What Phoenix or Arize receive | Unchanged | Each span also carries the `gen_ai.*` copy of its messages |
+
 ## See what happened in a trace
 
 Open a bridged trace in Laminar and you land on the transcript view: the user prompt at the top, each model turn as a conversation line, and every tool call inline with its arguments and result. The bridge rewrites OpenInference's flattened `llm.input_messages.*` attributes into Laminar's message format, so an LLM turn with tool calls reads as a conversation rather than a list of attributes.
@@ -327,6 +428,9 @@ Every new project ships with an **Issues** Signal that records the errors your a
   </Accordion>
   <Accordion title="Spans from other libraries show up in Laminar">
     Laminar records every span the Phoenix or Arize provider ends, the same spans Phoenix or Arize receive. To keep a library out of both, remove its instrumentation from that provider.
+  </Accordion>
+  <Accordion title="Without the Laminar SDK, messages show up only as llm.input_messages attributes">
+    OpenInference didn't write the GenAI conventions. Set `OPENINFERENCE_ENABLE_GENAI_SEMCONV=true` in the process that runs the agent, and upgrade to Python `openinference-instrumentation` 0.1.51 or TypeScript `@arizeai/openinference-core` 2.9.0 or later.
   </Accordion>
   <Accordion title="Self-hosting Laminar">
     Set `base_url` and the ports of your instance when initializing. For a local OSS deployment:
