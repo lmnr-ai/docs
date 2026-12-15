@@ -16,11 +16,13 @@ Air-gapped deployments supported on request. [Contact us](mailto:founders@lmnr.a
 | [Signals on flow-1](#signals-on-flow-1) | `https://api.lmnr.ai` | Running Signals on the Laminar Cloud model | No. Off unless you add the profile | Don't point Signals at a Laminar Cloud LLM profile |
 | [Model prices](#model-prices) | `https://raw.githubusercontent.com` | Price list used to calculate LLM costs | No | Block outbound access to it |
 | [Laminar Agent docs and skills](#laminar-agent-docs-and-skills) | `https://laminar.sh` and `https://raw.githubusercontent.com` | Laminar docs and skills the agent reads while answering | No | Block outbound access to them |
-| [Shared trace previews](#shared-trace-previews) | `https://fonts.googleapis.com` | Font for the preview image of a shared trace link | No | Block outbound access to it |
+| [Shared trace previews](#shared-trace-previews) | `https://fonts.googleapis.com` and `https://fonts.gstatic.com` | Font for the preview image of a shared trace link | No | Block outbound access to them |
 | [TLS certificates](#tls-certificates) | `https://acme-v02.api.letsencrypt.org` | Let's Encrypt certificates through cert-manager | No. Helm only, when you use cert-manager | Use AWS ACM or your own certificate |
 | [Images and chart](#images-and-chart) | `ghcr.io`, Docker Hub, `https://lmnr-ai.github.io` | Pulling images and the Helm chart at install and upgrade | No | Mirror the images and chart into your own registry |
 
-Besides these, Laminar connects only to services you configure yourself: your [LLM provider](/self-hosting/configuration#ai-features-and-llm-provider) and [LLM profiles](/platform/llm-profiles), your [sign-in provider](/self-hosting/configuration#sign-in-providers), and your [object storage](/self-hosting/configuration#storage).
+Besides these, the deployment connects only to services you configure yourself: your [LLM provider](/self-hosting/configuration#ai-features-and-llm-provider) and [LLM profiles](/platform/llm-profiles), your [sign-in provider](/self-hosting/configuration#sign-in-providers), your [object storage](/self-hosting/configuration#storage), and any other integration you add credentials for, such as email or error reporting.
+
+The table lists connections that your Laminar servers make. Your users' browsers also load a few files from public hosts; see [From user browsers](#from-user-browsers).
 
 ## Usage heartbeat
 
@@ -35,7 +37,7 @@ Each heartbeat contains:
 - the Laminar version and the `ENVIRONMENT` value;
 - row counts for the main tables (spans, traces, Signal events and runs, clusters, evaluations, datasets, labeling queues, logs);
 - which optional features are on: Signals, the Laminar Agent, Slack, each sign-in provider, email sign-in, and outbound email (on or off only, with no settings or credentials);
-- the license status (trial, trial expired, active, or expired), with the trial start date and the install date;
+- the license status (trial, trial expired, active, or expired, or none on the open-source images), with the trial start date and the install date on the Enterprise Edition images;
 - up to 20 email domains of the instance's users, most users first (for example `example.com`, not full addresses);
 - the value of `LAMINAR_TELEMETRY_LABEL`, if you set it to name your deployment.
 
@@ -54,7 +56,7 @@ frontend:
 
 The [Slack integration](/self-hosting/configuration#slack-notifications) uses Laminar Cloud's official Slack app. When a workspace admin clicks **Connect Slack**, your instance calls the broker on Laminar Cloud (`https://laminar.sh`, set by `SLACK_BROKER_URL`) to run the OAuth flow, authenticating with your license key. The broker returns the Slack bot token to your instance, which stores it encrypted.
 
-After that, your instance posts alerts, reports, and Laminar Agent replies directly to Slack's API (`https://slack.com`). Message content doesn't pass through Laminar Cloud.
+After that, your instance posts alerts and reports directly to Slack's API (`https://slack.com`). The messages your instance sends don't pass through Laminar Cloud. The Laminar Agent in Slack isn't available on self-hosted deployments.
 
 The Slack integration is optional and needs a license key. To turn it off, don't connect Slack, or set `SLACK_BROKER_URL` to an empty value to hide the **Connect Slack** button.
 
@@ -78,9 +80,9 @@ This is optional. To turn it off, block outbound access to those hosts. The agen
 
 ## Shared trace previews
 
-When someone posts a link to a shared trace, chat apps and social sites ask your instance for a preview image. The frontend loads a font for that image from `https://fonts.googleapis.com`.
+When someone posts a link to a shared trace, chat apps and social sites ask your instance for a preview image. The frontend loads a font for that image from Google Fonts (`https://fonts.googleapis.com` and `https://fonts.gstatic.com`).
 
-This is optional. To turn it off, block outbound access to `fonts.googleapis.com`. The preview image then uses a system font.
+This is optional. To turn it off, block outbound access to those hosts. The preview image then uses a system font.
 
 ## TLS certificates
 
@@ -90,9 +92,19 @@ This is optional. To avoid it, terminate TLS with AWS ACM or import your own cer
 
 ## Images and chart
 
-Installing and upgrading pull the Laminar images from `ghcr.io/lmnr-ai`, the database and queue images (Postgres, ClickHouse, Redis, RabbitMQ, Quickwit) from Docker Hub, and the Helm chart from `https://lmnr-ai.github.io/lmnr-helm`. A running deployment makes no further pulls unless a pod restarts with `pullPolicy: Always`.
+Installing and upgrading pull the Laminar images from `ghcr.io/lmnr-ai`, the other images (Postgres, ClickHouse, Redis (Valkey), RabbitMQ, Quickwit, nginx, and curl) from Docker Hub, and the Helm chart from `https://lmnr-ai.github.io/lmnr-helm`.
 
-To avoid these, mirror the images into your own registry and install the chart from a local copy. See [Container images](/self-hosting/configuration#container-images).
+The Helm chart's defaults are `latest` tags with `pullPolicy: Always`, so every pod restart pulls the image again. To avoid that, pin image tags and set `images.pullPolicy: IfNotPresent`. To avoid the pulls entirely, mirror the images into your own registry and install the chart from a local copy. See [Container images](/self-hosting/configuration#container-images).
+
+## From user browsers
+
+These requests come from the browsers of people using Laminar, not from your servers:
+
+- **Custom render templates** load their runtime (Preact, Babel, and Twind) from `https://esm.sh` when a template renders.
+- **PDF previews** in span inputs and outputs load the PDF.js worker from `https://unpkg.com`.
+- **Profile pictures** of users who sign in with GitHub or Google load from that provider.
+
+To prevent them, block those hosts on your users' network. Custom render templates and PDF previews then don't render, and the rest of the app keeps working.
 
 ## What's next
 

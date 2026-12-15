@@ -36,6 +36,8 @@ Setting `AUTH_OKTA_SCIM_TOKEN` turns SCIM on for the whole deployment:
 - Okta groups decide which workspaces a user belongs to and with which role. See [Name your groups](#name-your-groups).
 - A workspace that a group names but that doesn't exist yet is created, with a `default` project, when its first member is provisioned.
 - Membership is managed in Okta only. In Laminar, invitations, role changes, removing members, transferring ownership, and creating, renaming, or deleting workspaces are turned off.
+- When Okta provisions a user, their groups decide their workspaces and roles, including memberships they had before SCIM was on. Turning SCIM on therefore removes existing owners: a former owner gets the role their groups grant, and loses access to workspaces their groups don't name.
+- Workspaces managed by SCIM have no owner, so nobody can add the license key in **Settings > License**. Set it with `LMNR_LICENSE_KEY` instead. See [Enterprise license](/self-hosting/configuration#enterprise-license).
 - A signed-in user whose groups grant no workspace sees a "no workspace access" page instead of onboarding.
 
 ## Set up SCIM provisioning
@@ -91,7 +93,7 @@ laminar:<env>:<workspace_name>:<role>
 ```
 
 - `<env>` is any non-empty label for the deployment, for example `prod` or `staging`. Laminar doesn't check it, so push only this deployment's groups to it (for example, a Push Groups rule that matches `laminar:prod:`). Otherwise, staging groups would grant access to production.
-- `<workspace_name>` is matched against workspace names, ignoring case. It can't contain `:`.
+- `<workspace_name>` is matched against workspace names, ignoring case. It can't contain `:`. If the name matches more than one workspace, the group grants nothing, so keep workspace names unique.
 - `<role>` is `member` or `admin`.
 
 For example, `laminar:prod:acme:admin` makes the group's members admins of the `acme` workspace.
