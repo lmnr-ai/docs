@@ -52,7 +52,20 @@ Initialize the SDK with the local app server's host and ports. `baseUrl` / `base
 
 ## Access control
 
-The Docker Compose stack signs users in with their email address. It doesn't pass sign-in provider settings (`AUTH_*` variables) to the frontend, so GitHub, Google, Microsoft (Entra ID), Okta, and Keycloak sign-in aren't available on it. Run it on a machine or network that only trusted users can reach. For sign-in with an identity provider, use the [Helm chart](/self-hosting/kubernetes) and see [Sign-in providers](/self-hosting/configuration#sign-in-providers).
+To set up GitHub sign-in, create a [GitHub OAuth app](https://github.com/settings/developers) with the callback URL `http://localhost:5667/api/auth/callback/github`. Add its client ID and secret to the `.env` file in the repository root:
+
+```bash
+AUTH_GITHUB_ID=your_github_oauth_app_id
+AUTH_GITHUB_SECRET=your_github_oauth_app_secret
+```
+
+Then recreate the frontend container:
+
+```bash
+docker compose up -d --force-recreate frontend
+```
+
+Google, Microsoft (Entra ID), Okta, and Keycloak are set up the same way, with the variables listed in [Sign-in providers](/self-hosting/configuration#sign-in-providers). For Okta SCIM provisioning, see [Okta SSO and SCIM](/self-hosting/okta-scim).
 
 ## AI features
 
