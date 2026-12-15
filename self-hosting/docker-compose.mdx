@@ -72,7 +72,7 @@ Then create an `allowed-emails.json` file in your project root:
 
 ## AI features
 
-Chat-with-trace, SQL-with-AI, and [Signals](/signals/introduction) need an LLM provider. Set the provider and key in your environment before bringing the stack up:
+AI features such as SQL-with-AI need an LLM provider. Set the provider and key in your environment before bringing the stack up:
 
 ```bash
 LLM_PROVIDER=gemini       # gemini (default), openai, or bedrock
@@ -81,6 +81,20 @@ LLM_API_KEY=your-llm-key
 
 The Helm chart exposes the same variables plus per-tier model overrides and OpenAI-compatible gateways. See the [configuration reference](/self-hosting/configuration#ai-features-and-llm-provider) for the full set.
 
+<Note>
+Docker Compose runs the open-source images, which don't include the enterprise features: [Signals](/signals/introduction), signal event clusters, alerts, the Slack integration, and the [Laminar Agent](/platform/laminar-agent), including chat with trace. The [Helm chart](/self-hosting/kubernetes) runs the Enterprise Edition images. See [Licensing and images](/self-hosting/overview#licensing-and-images).
+</Note>
+
+## Usage heartbeat
+
+Self-hosted Laminar sends a usage heartbeat to Laminar every 6 hours. It contains row counts, which features are on, the license status, and up to 20 email domains of the instance's users (for example `example.com`, not full addresses). It contains no trace content, and no IP address is stored. To turn it off, set `LAMINAR_TELEMETRY_DISABLED=true` in the `.env` file in the repository root, then recreate the frontend container:
+
+```bash
+docker compose up -d --force-recreate frontend
+```
+
+[Outbound connections](/self-hosting/outbound-connections) lists everything the heartbeat sends, along with every other connection a self-hosted deployment makes.
+
 ## What's next
 
 <CardGroup cols={2}>
@@ -88,7 +102,7 @@ The Helm chart exposes the same variables plus per-tier model overrides and Open
     Move to a production Kubernetes deployment when you outgrow a single node.
   </Card>
   <Card title="Configuration reference" icon="sliders" href="/self-hosting/configuration">
-    AI features, Signals, Slack, OAuth, storage, and TLS.
+    AI features, Signals, Slack, sign-in, storage, and TLS.
   </Card>
   <Card title="Start tracing" icon="play" href="/tracing/introduction">
     Send your first traces to the local instance.

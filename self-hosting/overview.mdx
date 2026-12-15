@@ -7,14 +7,16 @@ Laminar is [open-source](https://github.com/lmnr-ai/lmnr), so you can run the fu
 
 ## OSS, Helm, or Laminar Cloud
 
-There are four ways to run Laminar, and they differ only in how Signals and Slack are packaged and in the support that comes with them. Everything else (tracing, search, dashboards, evaluations, the debugger, AI features) is identical across all of them.
+There are four ways to run Laminar. They differ in which enterprise features they include, where your data lives, and the support that comes with them. Tracing, search, dashboards, evaluations, the debugger, and the other open-source features are the same in all of them.
 
-- **OSS**: the [open-source images](https://github.com/lmnr-ai/lmnr), run with [Docker Compose](/self-hosting/docker-compose). Signals and the Slack integration are not included.
-- **Helm**: the [Kubernetes Helm chart](/self-hosting/kubernetes). The same platform as OSS, packaged for production Kubernetes.
-- **Helm + license**: the same chart with an [enterprise license key](mailto:founders@lmnr.ai). Unlocks Signals, signal event clusters, and email and Slack alerts, plus priority support and the option to have the Laminar team run your deployment for you (see [Managed self-hosting](#managed-self-hosting)).
+- **OSS**: the [open-source images](https://github.com/lmnr-ai/lmnr), run with [Docker Compose](/self-hosting/docker-compose). The enterprise features aren't included.
+- **Helm**: the [Kubernetes Helm chart](/self-hosting/kubernetes), which runs the Enterprise Edition images. The enterprise features run for a 30-day trial.
+- **Helm + license**: the same chart with an [enterprise license key](#licensing-and-images). The enterprise features keep running after the trial, and you get priority support and the option to have the Laminar team run your deployment for you (see [Managed self-hosting](#managed-self-hosting)).
 - **Laminar Cloud**: the fully managed service at [laminar.sh](https://laminar.sh). Everything is included and kept up to date for you.
 
 ### Feature comparison
+
+"Trial" means the feature runs for the 30-day trial, then needs a license key.
 
 | Tracing & platform | OSS | Helm | Helm + license | Laminar Cloud |
 |---|:---:|:---:|:---:|:---:|
@@ -28,23 +30,25 @@ There are four ways to run Laminar, and they differ only in how Signals and Slac
 | Labeling queues | ✓ | ✓ | ✓ | ✓ |
 | Browser session recording | ✓ | ✓ | ✓ | ✓ |
 | Agent debugger | ✓ | ✓ | ✓ | ✓ |
-| MCP access | ✓ | ✓ | ✓ | ✓ |
+| [MCP server](/platform/mcp) (SQL and data tools) | ✓ | ✓ | ✓ | ✓ |
 
 | AI features | OSS | Helm | Helm + license | Laminar Cloud |
 |---|:---:|:---:|:---:|:---:|
-| Chat-with-trace | ✓ | ✓ | ✓ | ✓ |
 | SQL-with-AI | ✓ | ✓ | ✓ | ✓ |
-| [Signals](/signals/introduction) | - | - | ✓ | ✓ |
-| Signal event clusters | - | - | ✓ | ✓ |
+| [Laminar Agent](/platform/laminar-agent): chat with trace, the CLI, Slack, and the `ask_agent` and `get_trace_context` MCP tools | - | Trial | ✓ | ✓ |
+| [Signals](/signals/introduction) | - | Trial | ✓ | ✓ |
+| Signal event clusters | - | Trial | ✓ | ✓ |
 
 | Alerting & integrations | OSS | Helm | Helm + license | Laminar Cloud |
 |---|:---:|:---:|:---:|:---:|
-| Email alerts | - | - | ✓ | ✓ |
+| Email alerts | - | Trial | ✓ | ✓ |
 | [Slack](/signals/alerts) notifications and alerts | - | - | ✓ | ✓ |
 
 | Security & operations | OSS | Helm | Helm + license | Laminar Cloud |
 |---|:---:|:---:|:---:|:---:|
-| OAuth sign-in (GitHub, Google, Azure AD, Okta, Keycloak) | ✓ | ✓ | ✓ | ✓ |
+| Sign-in with GitHub, Google, and Microsoft (Entra ID) | ✓ | ✓ | ✓ | ✓ |
+| Sign-in with Okta and Keycloak (OIDC) | ✓ | ✓ | ✓ | - |
+| [Okta SCIM provisioning](/self-hosting/okta-scim) | ✓ | ✓ | ✓ | - |
 | [Server-side PII redaction](/self-hosting/configuration#pii-redaction) | ✓ | ✓ | ✓ | ✓ |
 | Data stays in your infrastructure | ✓ | ✓ | ✓ | - |
 | Managed upgrades | - | - | ✓ | ✓ |
@@ -55,11 +59,19 @@ There are four ways to run Laminar, and they differ only in how Signals and Slac
 | Priority support | - | - | ✓ | ✓ |
 | Operated for you by the Laminar team | - | - | ✓ | - |
 
-<Note>
-Signals, signal event clusters, and email and Slack alerts require an enterprise license key (`LMNR_LICENSE_KEY`). The Slack integration additionally uses Laminar Cloud's brokered OAuth flow. See the [configuration reference](/self-hosting/configuration#slack-notifications) for details.
+SAML sign-in isn't supported.
 
-AI features (chat-with-trace, SQL-with-AI, and Signals) need an LLM provider key on self-hosted deployments; on Laminar Cloud they are included. See [AI features and LLM provider](/self-hosting/configuration#ai-features-and-llm-provider).
+<Note>
+On a self-hosted deployment, SQL-with-AI, chat with trace, and the Laminar Agent need an LLM provider key, and Signals need an [LLM profile](/platform/llm-profiles). On Laminar Cloud they are included. See [AI features and LLM provider](/self-hosting/configuration#ai-features-and-llm-provider).
 </Note>
+
+## Licensing and images
+
+Docker Compose runs the open-source images (`frontend` and `app-server` on `ghcr.io/lmnr-ai`), which are licensed under Apache 2.0 and don't include the enterprise features. The Helm chart deploys the Enterprise Edition images (`frontend-ee`, `app-server-ee`, `frontend-ee-basepath`, and `pii-redactor-ee` on `ghcr.io/lmnr-ai`) by default. They are licensed under the [Laminar Enterprise License (Elastic License 2.0)](https://laminar.sh/policies/ee-license).
+
+The enterprise features are Signals, signal event clusters, alerts, the Slack integration, and the Laminar Agent (chat with trace, the agent on the CLI and in Slack, and the `ask_agent` and `get_trace_context` MCP tools). On the Enterprise Edition images, they run for a 30-day trial. The trial starts the first time you install, or upgrade to, a release that includes licensing. After the trial, they need a license key. The Slack integration needs a license key from the start. Tracing, search, dashboards, evaluations, and the other open-source features keep working without a key, and no data is deleted.
+
+To get a license key or a longer trial, contact [founders@lmnr.ai](mailto:founders@lmnr.ai). To add the key to your deployment, see [Enterprise license](/self-hosting/configuration#enterprise-license).
 
 ## Managed self-hosting
 
@@ -84,10 +96,12 @@ If you just want to start tracing, [Laminar Cloud](https://laminar.sh) is the fa
 
 The Helm chart exposes every paid and optional feature through values in `laminar.yaml`. See the [configuration reference](/self-hosting/configuration) for the full surface:
 
-- **[AI features](/self-hosting/configuration#ai-features-and-llm-provider)**: chat-with-trace, SQL-with-AI, and Signals all run through one LLM provider (Gemini, OpenAI, or Bedrock).
-- **[Signals](/self-hosting/configuration#signals)**: natural-language outcome and failure extraction, on by default once an LLM key is set.
+- **[AI features](/self-hosting/configuration#ai-features-and-llm-provider)**: chat-with-trace and SQL-with-AI run through one LLM provider (Gemini, OpenAI, or Bedrock).
+- **[Signals](/self-hosting/configuration#signals)**: natural-language outcome and failure extraction, run on the LLM profiles you add in the app.
+- **[Enterprise license](/self-hosting/configuration#enterprise-license)**: the license key that keeps the enterprise features running after the trial.
 - **[Slack notifications](/self-hosting/configuration#slack-notifications)**: brokered through Laminar Cloud with an enterprise license key.
-- **[OAuth login](/self-hosting/configuration#oauth-login)**: GitHub, Google, Azure AD, Okta, and Keycloak.
+- **[Sign-in providers](/self-hosting/configuration#sign-in-providers)**: GitHub, Google, Microsoft (Entra ID), Okta, and Keycloak, plus [Okta SCIM provisioning](/self-hosting/okta-scim).
+- **[Outbound connections](/self-hosting/outbound-connections)**: every connection the deployment makes outside your infrastructure, and how to turn each one off.
 - **[Storage](/self-hosting/configuration#storage)**, **[TLS and ingress](/self-hosting/configuration#tls-and-ingress)**, **[PII redaction](/self-hosting/configuration#pii-redaction)**, **[secrets management](/self-hosting/configuration#secrets-management)**, and **[image pinning](/self-hosting/configuration#container-images)**.
 
 ## What's next

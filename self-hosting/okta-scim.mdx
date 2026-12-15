@@ -1,0 +1,121 @@
+---
+title: Okta Sign-in and SCIM Provisioning for Self-hosted Laminar
+sidebarTitle: Okta SSO and SCIM
+---
+
+A self-hosted Laminar deployment can use Okta for sign-in (OIDC) and Okta SCIM provisioning to manage users and workspace membership. With SCIM on, Okta decides who can sign in to Laminar and which workspaces they belong to, based on their Okta groups.
+
+Okta sign-in and Okta SCIM are available on self-hosted deployments only. Laminar Cloud supports sign-in with GitHub, Google, and Microsoft (Entra ID). SAML isn't supported.
+
+The examples on this page use the Helm chart's `laminar.yaml`. On other deployments, set the same variables in the frontend's environment.
+
+## Set up Okta sign-in
+
+In the Okta Admin Console, create an app integration of type **OIDC - OpenID Connect** and **Web Application**, with:
+
+- **Sign-in redirect URI:** `https://app.yourdomain.com/api/auth/callback/okta`. If you serve Laminar under a sub-path, include it.
+- **Grant type:** Authorization Code.
+
+Copy the client ID, the client secret, and the issuer into `laminar.yaml`. The issuer is your Okta org URL (`https://your-org.okta.com`) or a custom authorization server (`https://your-org.okta.com/oauth2/default`). Use the full `https://` URL.
+
+```yaml
+secrets:
+  data:
+    AUTH_OKTA_CLIENT_ID: "your-okta-client-id"
+    AUTH_OKTA_CLIENT_SECRET: "your-okta-client-secret"
+    AUTH_OKTA_ISSUER: "https://your-org.okta.com/oauth2/default"
+```
+
+Without SCIM, any user that Okta authenticates can sign in. An existing Laminar user with the same email is linked to their Okta sign-in. New users go through the normal onboarding and join workspaces by invitation.
+
+## What changes with SCIM
+
+Setting `AUTH_OKTA_SCIM_TOKEN` turns SCIM on for the whole deployment:
+
+- Only users that Okta has provisioned through SCIM, and that are still active, can sign in with Okta. Unassigning or deactivating a user in Okta removes their workspace memberships and signs them out.
+- Okta groups decide which workspaces a user belongs to and with which role. See [Name your groups](#name-your-groups).
+- A workspace that a group names but that doesn't exist yet is created, with a `default` project, when its first member is provisioned.
+- Membership is managed in Okta only. In Laminar, invitations, role changes, removing members, transferring ownership, and creating, renaming, or deleting workspaces are turned off.
+- A signed-in user whose groups grant no workspace sees a "no workspace access" page instead of onboarding.
+
+## Set up SCIM provisioning
+
+SCIM works on top of the Okta sign-in setup above.
+
+<Steps>
+  <Step title="Generate a bearer token">
+    Okta sends this token with every SCIM request. It must not contain whitespace. Generate one:
+
+    ```bash
+    openssl rand -hex 32
+    ```
+
+    Add it to `laminar.yaml` and apply the change with `helm upgrade`:
+
+    ```yaml
+    secrets:
+      data:
+        AUTH_OKTA_SCIM_TOKEN: "your-generated-token"
+    ```
+  </Step>
+  <Step title="Add SCIM provisioning in Okta">
+    Enable SCIM on your OIDC app integration, or add a separate app from the Okta catalog (for example **SCIM 2.0 Test App (OAuth Bearer Token)**) next to the OIDC app. Under **Provisioning > Integration**, set:
+
+    | Setting | Value |
+    |---|---|
+    | SCIM connector base URL | `https://app.yourdomain.com/api/auth/scim/v2` (include the sub-path, if any) |
+    | Unique identifier field for users | `userName` |
+    | Supported provisioning actions | Push New Users, Push Profile Updates, Push Groups |
+    | Authentication mode | HTTP Header (Bearer), with the token from the previous step |
+
+    Okta must be able to reach the SCIM base URL over HTTPS. Keep Okta's default `externalId` mapping (the Okta user ID): Laminar uses it to match SCIM users to their Okta sign-ins.
+
+    Then, under **Provisioning > To App**, enable **Create Users**, **Update User Attributes**, and **Deactivate Users**.
+  </Step>
+  <Step title="Name your groups">
+    Name the Okta groups that grant access to Laminar as described in [Name your groups](#name-your-groups).
+  </Step>
+  <Step title="Assign users, then push groups">
+    In the SCIM app, assign the users or groups under **Assignments** first, so Okta creates the users in Laminar. Then push the `laminar:*` groups under **Push Groups**. Okta rejects a pushed group whose members it hasn't provisioned yet, with the error "One or more Group members are invalid".
+
+    Users who aren't assigned to the SCIM app see "Your Okta account doesn't have access to Laminar" when they sign in.
+  </Step>
+</Steps>
+
+## Name your groups
+
+Laminar reads workspace access from Okta group names with this pattern:
+
+```
+laminar:<env>:<workspace_name>:<role>
+```
+
+- `<env>` is any non-empty label for the deployment, for example `prod` or `staging`. Laminar doesn't check it, so push only this deployment's groups to it (for example, a Push Groups rule that matches `laminar:prod:`). Otherwise, staging groups would grant access to production.
+- `<workspace_name>` is matched against workspace names, ignoring case. It can't contain `:`.
+- `<role>` is `member` or `admin`.
+
+For example, `laminar:prod:acme:admin` makes the group's members admins of the `acme` workspace.
+
+### How groups map to workspace roles
+
+| Group role | Workspace role |
+|---|---|
+| `member` | Member |
+| `admin` | Admin |
+
+SCIM maps groups to the member and admin roles only. No group grants the owner role, so workspaces managed by SCIM have no owner, and actions that only an owner can take aren't available in them. If a user is in several groups for the same workspace, the highest role wins. Groups that don't match the pattern, including groups ending in `:owner`, are ignored.
+
+<Note>
+Renaming a group in Okta doesn't rename the workspace: a group with a new name creates a new workspace on the next push. Workspaces created by SCIM aren't deleted when their groups are removed.
+</Note>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Configuration reference" icon="sliders" href="/self-hosting/configuration#sign-in-providers">
+    Set up the other sign-in providers on the Helm chart.
+  </Card>
+  <Card title="Outbound connections" icon="network" href="/self-hosting/outbound-connections">
+    Every connection a self-hosted deployment makes outside your infrastructure.
+  </Card>
+</CardGroup>

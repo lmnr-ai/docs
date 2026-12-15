@@ -1,0 +1,106 @@
+---
+title: Outbound Connections from Self-hosted Laminar
+sidebarTitle: Outbound connections
+---
+
+A self-hosted Laminar deployment keeps your traces, Signal events, and other data in your own infrastructure. This page lists every connection the deployment makes to services outside it: what each one is for, whether it is required, and how to turn it off. It covers both the [Docker Compose](/self-hosting/docker-compose) stack and the [Helm chart](/self-hosting/kubernetes).
+
+Air-gapped deployments supported on request. [Contact us](mailto:founders@lmnr.ai) to discuss one.
+
+## Summary
+
+| Connection | Destination | What it's for | Required | How to turn it off |
+|---|---|---|---|---|
+| [Usage heartbeat](#usage-heartbeat) | `https://p.laminar.sh` | Usage statistics for Laminar | No. On by default | Set `LAMINAR_TELEMETRY_DISABLED=true` on the frontend |
+| [Slack integration](#slack-integration) | `https://laminar.sh` and `https://slack.com` | Connecting Slack, then posting alerts and reports | No | Don't connect Slack, or set `SLACK_BROKER_URL` to an empty value |
+| [Signals on flow-1](#signals-on-flow-1) | `https://api.lmnr.ai` | Running Signals on the Laminar Cloud model | No. Off unless you add the profile | Don't point Signals at a Laminar Cloud LLM profile |
+| [Model prices](#model-prices) | `https://raw.githubusercontent.com` | Price list used to calculate LLM costs | No | Block outbound access to it |
+| [Laminar Agent docs and skills](#laminar-agent-docs-and-skills) | `https://laminar.sh` and `https://raw.githubusercontent.com` | Laminar docs and skills the agent reads while answering | No | Block outbound access to them |
+| [Shared trace previews](#shared-trace-previews) | `https://fonts.googleapis.com` | Font for the preview image of a shared trace link | No | Block outbound access to it |
+| [TLS certificates](#tls-certificates) | `https://acme-v02.api.letsencrypt.org` | Let's Encrypt certificates through cert-manager | No. Helm only, when you use cert-manager | Use AWS ACM or your own certificate |
+| [Images and chart](#images-and-chart) | `ghcr.io`, Docker Hub, `https://lmnr-ai.github.io` | Pulling images and the Helm chart at install and upgrade | No | Mirror the images and chart into your own registry |
+
+Besides these, Laminar connects only to services you configure yourself: your [LLM provider](/self-hosting/configuration#ai-features-and-llm-provider) and [LLM profiles](/platform/llm-profiles), your [sign-in provider](/self-hosting/configuration#sign-in-providers), and your [object storage](/self-hosting/configuration#storage).
+
+## Usage heartbeat
+
+The frontend sends Laminar a usage heartbeat. It does this on both Docker Compose and Helm deployments.
+
+- **Destination:** `https://p.laminar.sh`, Laminar's product analytics endpoint (PostHog).
+- **When:** once when the frontend starts, then at most once every 6 hours per deployment, however many frontend replicas run. A heartbeat that fails to send is retried an hour later.
+
+Each heartbeat contains:
+
+- a random deployment ID, generated on first start and stored in your Postgres database;
+- the Laminar version and the `ENVIRONMENT` value;
+- row counts for the main tables (spans, traces, Signal events and runs, clusters, evaluations, datasets, labeling queues, logs);
+- which optional features are on: Signals, the Laminar Agent, Slack, each sign-in provider, email sign-in, and outbound email (on or off only, with no settings or credentials);
+- the license status (trial, trial expired, active, or expired), with the trial start date and the install date;
+- up to 20 email domains of the instance's users, most users first (for example `example.com`, not full addresses);
+- the value of `LAMINAR_TELEMETRY_LABEL`, if you set it to name your deployment.
+
+The heartbeat contains no trace content, prompts, or other data from your projects. It doesn't include the license key or the customer name on the license, and no IP address is stored.
+
+To turn the heartbeat off, set `LAMINAR_TELEMETRY_DISABLED=true` on the frontend. With Docker Compose, add it to the `.env` file in the repository root and recreate the frontend container. With Helm, add it through `extraEnv`:
+
+```yaml
+frontend:
+  extraEnv:
+    - name: LAMINAR_TELEMETRY_DISABLED
+      value: "true"
+```
+
+## Slack integration
+
+The [Slack integration](/self-hosting/configuration#slack-notifications) uses Laminar Cloud's official Slack app. When a workspace admin clicks **Connect Slack**, your instance calls the broker on Laminar Cloud (`https://laminar.sh`, set by `SLACK_BROKER_URL`) to run the OAuth flow, authenticating with your license key. The broker returns the Slack bot token to your instance, which stores it encrypted.
+
+After that, your instance posts alerts, reports, and Laminar Agent replies directly to Slack's API (`https://slack.com`). Message content doesn't pass through Laminar Cloud.
+
+The Slack integration is optional and needs a license key. To turn it off, don't connect Slack, or set `SLACK_BROKER_URL` to an empty value to hide the **Connect Slack** button.
+
+## Signals on flow-1
+
+You can run self-hosted Signals on [flow-1](https://laminar.sh/blog/flow-1), the model that Laminar Cloud Signals use, by adding an LLM profile that points at `https://api.lmnr.ai/v1`. Signal runs then send their model requests to Laminar Cloud. These requests include the parts of a trace that the Signal reads. Runs, events, and clusters stay on your deployment.
+
+This is optional and off until you add the profile. It needs a Laminar Cloud workspace on the Scale plan. See [Run self-hosted Signals on the Laminar Cloud model](/platform/llm-profiles#run-self-hosted-signals-on-the-laminar-cloud-model). To turn it off, point your Signals at a profile for another provider.
+
+## Model prices
+
+Each time the frontend starts, it downloads a public price list for LLM models from `https://raw.githubusercontent.com` (the LiteLLM project's model price file). Laminar uses it to calculate the cost of LLM calls in your traces.
+
+This is optional. To turn it off, block outbound access to `raw.githubusercontent.com`. If the download fails, Laminar starts normally and keeps the prices it already has. Costs for models that have no price aren't calculated. You can add prices for them as [custom model costs](/platform/custom-model-costs).
+
+## Laminar Agent docs and skills
+
+When the [Laminar Agent](/platform/laminar-agent) answers a question about how to use Laminar, it can read the Laminar documentation from `https://laminar.sh/docs` and Laminar skills from `https://raw.githubusercontent.com` (the public `lmnr-ai/lmnr-skills` repository). It sends only the page or skill name it wants to read.
+
+This is optional. To turn it off, block outbound access to those hosts. The agent then answers without the docs and skills, and the rest of the agent keeps working.
+
+## Shared trace previews
+
+When someone posts a link to a shared trace, chat apps and social sites ask your instance for a preview image. The frontend loads a font for that image from `https://fonts.googleapis.com`.
+
+This is optional. To turn it off, block outbound access to `fonts.googleapis.com`. The preview image then uses a system font.
+
+## TLS certificates
+
+If you use cert-manager with a Let's Encrypt issuer for [TLS on the Helm chart](/self-hosting/configuration#tls-and-ingress), cert-manager requests and renews certificates from `https://acme-v02.api.letsencrypt.org`. Let's Encrypt also needs to reach your hostname to complete the HTTP-01 challenge.
+
+This is optional. To avoid it, terminate TLS with AWS ACM or import your own certificate.
+
+## Images and chart
+
+Installing and upgrading pull the Laminar images from `ghcr.io/lmnr-ai`, the database and queue images (Postgres, ClickHouse, Redis, RabbitMQ, Quickwit) from Docker Hub, and the Helm chart from `https://lmnr-ai.github.io/lmnr-helm`. A running deployment makes no further pulls unless a pod restarts with `pullPolicy: Always`.
+
+To avoid these, mirror the images into your own registry and install the chart from a local copy. See [Container images](/self-hosting/configuration#container-images).
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Self-hosting overview" icon="layers" href="/self-hosting/overview">
+    Licensing, images, and what each deployment option includes.
+  </Card>
+  <Card title="Configuration reference" icon="sliders" href="/self-hosting/configuration">
+    Sign-in, Slack, AI features, storage, and TLS for the Helm chart.
+  </Card>
+</CardGroup>

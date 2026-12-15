@@ -5,7 +5,7 @@ sidebarTitle: Kubernetes (Helm)
 
 For production deployments, run Laminar on Kubernetes with the [Laminar Helm chart](https://github.com/lmnr-ai/lmnr-helm). The chart deploys the full stack: frontend, app server, PostgreSQL, ClickHouse, Redis, RabbitMQ, and Quickwit. EKS and GKE are the recommended clusters.
 
-This page covers a minimal install. For AI features, Signals, Slack, OAuth, storage, and TLS, see the [configuration reference](/self-hosting/configuration).
+This page covers a minimal install. For AI features, Signals, Slack, sign-in providers, storage, and TLS, see the [configuration reference](/self-hosting/configuration). The chart deploys the Enterprise Edition images, whose enterprise features run for a 30-day trial. See [Licensing and images](/self-hosting/overview#licensing-and-images).
 
 ## Prerequisites
 
@@ -33,7 +33,7 @@ Edit `laminar.yaml` and replace every placeholder value (`<region>`, `<bucket-na
 - Cloud credentials and the S3 bucket for ClickHouse storage.
 - `AEAD_SECRET_KEY`, generated with `openssl rand -hex 32`. This encrypts project API keys and model API keys.
 - `NEXTAUTH_SECRET`, any random string.
-- `LLM_API_KEY` if you want AI features (chat-with-trace, SQL-with-AI, Signals) active out of the box.
+- `LLM_API_KEY` if you want AI features (chat-with-trace, SQL-with-AI) active out of the box. Signals run on [LLM profiles](/platform/llm-profiles) that you add in the app.
 - ClickHouse and Quickwit S3 bucket endpoints and regions.
 - Availability zones (required for AWS EBS volumes).
 
@@ -127,7 +127,7 @@ The chart repo holds the canonical step-by-step references:
 
 <CardGroup cols={2}>
   <Card title="Configuration reference" icon="sliders" href="/self-hosting/configuration">
-    AI features, Signals, Slack, OAuth, storage, TLS, and PII redaction.
+    AI features, Signals, Slack, sign-in, storage, TLS, and PII redaction.
   </Card>
   <Card title="Start tracing" icon="play" href="/tracing/introduction">
     Point the SDK at your cluster and send traces.
