@@ -418,6 +418,16 @@ This is a Mintlify site. Pages are `.mdx`, navigation lives in `docs.json`, reus
 - Contract, verified against the local stack (LAM-2203): success is `200 {"data": [...]}` with 64-bit ints as JSON numbers; failures are `{"error": "<prefix>: <message>"}` with prefix `Query validation failed` or `Error executing query`, both 400; `401` for a bad key; `429` on the per-project rate limit.
 - `parameters` are ClickHouse server-side query params, so SQL references them as `{name:Type}` (e.g. `{span_type:String}`) and an unbound placeholder fails with `UNKNOWN_QUERY_PARAMETER`. Both SDKs wrap it as `client.sql.query(sql, parameters)` and return the `data` array.
 
+### `signal()` in SQL (`/platform/sql-signal`, LAM-2711)
+
+- Its own page right after `platform/sql-editor` in `docs.json`, with short pointers from the SQL editor page (Getting Started paragraph + the `signalAnalysis` row in the SQL API request table), `signals/introduction.mdx` ("Define your own trace analysis"), `platform/mcp.mdx` (`query_laminar_sql` + `get_sql_analysis` / `cancel_sql_analysis`) and `platform/cli.mdx` (Query data with SQL). Keep the four in step when the surface changes.
+- Laminar Cloud only, rolled out gradually: every pointer says "On Laminar Cloud". Don't add it to self-hosting pages.
+- Public-safe framing: describe answers as "saved" and "reused", the answer types, placement rules, limits, the `plan`/`run`/`skip` modes, the NDJSON events and the analysis object. Keep how answers are stored and keyed, queue names, and model internals off the page. Bool/category/score questions are "Laminar's fast decision model", string/number "an LLM".
+- `totalRuns` can exceed the number of traces: a trace asked both kinds of question is analyzed in two runs. The page says so because the progress counters are in runs.
+- Billing links to `/signals/introduction#how-signals-are-billed` (token-billed like other Signal runs, only answered runs billed). Don't invent per-trace prices.
+- The page shows request bodies with `curl -d @- <<'EOF'`, because the SQL inside needs single quotes and `'\''` escaping is unreadable.
+- `npx mint` can fail with `notarget No matching version found for @mintlify/cli@<x>` when `mint` is published before its CLI dependency; pin the previous version (`npx mint@4.3.204 broken-links` worked on 2026-12-22).
+
 ## Table views (`/platform/table-views`, LAM-2553)
 
 - **Project default view** (lmnr #2758): `config.isDefault` on one view row per `resource`, set from the picker's hover-only bookmark (**Set as project default view**); a filled bookmark after the name marks it. Which view opens: `?v=` in the URL, then the browser's last pick (localStorage `table-views`; picking **Default view** counts as a pick), then the project default, then the built-in **Default view**. Making the built-in view the default again = its own bookmark, or deleting the default view. No role check: any project member can change it. Source: `frontend/components/ui/infinite-datatable/views/` and `lib/actions/view/index.ts`; notes in lmnr `docs/internal/frontend-tables.md`.

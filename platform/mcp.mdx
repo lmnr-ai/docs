@@ -166,7 +166,11 @@ For self-hosted deployments, replace the base URL with your instance (for exampl
 ### Query
 
 - `query_laminar_sql`  
-  Run read-only ClickHouse SQL across Laminar data and get JSON back. Use this to find trace IDs, filter by time/session/status, or pull raw span fields (`input`, `output`, `attributes`).
+  Run read-only ClickHouse SQL across Laminar data and get JSON back. Use this to find trace IDs, filter by time/session/status, or pull raw span fields (`input`, `output`, `attributes`). On Laminar Cloud, queries can call [`signal()`](/platform/sql-signal) to ask a question about each trace; the `signalAnalysis` argument (`plan` by default, `run`, or `skip`) decides whether traces without a saved answer get analyzed.
+- `get_sql_analysis`  
+  Get the progress of a `signal()` analysis that `query_laminar_sql` started with `signalAnalysis: "run"`. Once it is done, read the results by running the query again with `signalAnalysis: "skip"`.
+- `cancel_sql_analysis`  
+  Cancel a running `signal()` analysis.
 - `list_projects`  
   List the Laminar projects you can access, with their workspaces. When you sign in with OAuth, the agent calls this first and passes a project's `id` as `projectId` to every other tool.
 

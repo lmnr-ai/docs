@@ -1,0 +1,282 @@
+---
+title: "Ask Questions About Traces with signal() in SQL"
+sidebarTitle: "signal() in SQL"
+description: "Add an AI-generated answer column to any SQL query over traces, then filter, group, and chart on it like any other column."
+---
+
+`signal()` is a SQL function that answers a question about each trace your query selects. Write the question in plain language and pick an answer type, and Laminar reads each trace and returns the answer as a column. There is no [Signal](/signals/introduction) to create and no backfill to run first: the question lives in the query.
+
+```sql
+SELECT id, start_time, signal('Did the agent finish the task the user asked for?', 'bool') AS finished
+FROM traces
+WHERE start_time > now() - INTERVAL 1 DAY
+LIMIT 100
+```
+
+Laminar analyzes each selected trace once and saves the answer. The next query that asks the same question about that trace reads the saved answer, so a query whose answers are all saved runs instantly and costs nothing.
+
+<Note>
+  `signal()` is available on Laminar Cloud only, and it is being turned on for workspaces gradually. It works in the [SQL editor](/platform/sql-editor), the [SQL API](#run-it-from-the-sql-api), the [CLI](#run-it-from-the-cli), and the [MCP server](#run-it-from-an-mcp-client). Dashboards and other saved views can't call it.
+</Note>
+
+## Pick an answer type
+
+The second argument sets the type of the answer column:
+
+| Write | Returns | Use it for |
+|---|---|---|
+| `'bool'` | `Nullable(Bool)` | Yes/no questions: *Is the user frustrated?* |
+| `['timeout', 'tool_error', 'none']` | `Nullable(String)` | A category from a fixed list of 2 to 16 distinct strings |
+| `[0, max]` | `Nullable(UInt8)` | A score from 0 to `max`, where `max` is 1 to 5 |
+| `'string'` | `Nullable(String)` | Free text: a summary, a quote, a name |
+| `'number'` | `Nullable(Float64)` | A number read from the trace: an amount, a count |
+
+For a score, say what the values mean in the question itself: `signal('How urgent is the request? 0 not urgent, 3 very urgent', [0, 3])`.
+
+Laminar answers bool, category, and score questions with its fast decision model. String and number questions use an LLM, which is slower and costs more, so prefer a category or a score when the set of answers is known in advance.
+
+The question can be 1 to 2,000 characters long. An answer is saved per trace, question text, and answer type, so changing either the wording or the type makes it a new question that is analyzed again.
+
+### When an answer is NULL
+
+An answer column reads `NULL` when:
+
+- The trace hasn't been analyzed yet.
+- The analysis of that trace failed. Laminar tries it again the next time you run the query.
+- The trace can't answer the question, for example because it has no LLM calls. This answer is saved, so the trace isn't analyzed again.
+
+## Where signal() goes in a query
+
+The query that asks the questions decides which traces get analyzed, so `signal()` has a fixed place:
+
+- Exactly one `SELECT` in the query calls `signal()`, and only in its `SELECT` list.
+- That `SELECT` reads `FROM traces` with no joins and returns one row per trace: no `GROUP BY`, aggregate functions, `DISTINCT`, or `HAVING`.
+- It can be the whole query, a top-level CTE, or a subquery in the top-level `FROM`.
+- Its `WHERE` and `LIMIT` pick exactly the traces that get analyzed. Its other clauses can't use the answers, not even through an alias.
+
+To filter, sort, group, or join on the answers, ask the questions in a CTE and work with the answers in the query around it:
+
+```sql
+WITH asked AS (
+    SELECT id, start_time,
+        signal('Is the user frustrated?', 'bool') AS frustrated,
+        signal('What is the topic?', ['billing', 'delivery', 'technical', 'other']) AS topic,
+        signal('How urgent is it? 0 not at all, 3 very', [0, 3]) AS urgency
+    FROM traces
+    WHERE start_time > now() - INTERVAL 1 WEEK AND total_tokens > 1000
+    ORDER BY start_time DESC
+    LIMIT 500
+)
+SELECT topic, count() AS n, avg(urgency) AS urgency
+FROM asked
+WHERE frustrated
+GROUP BY topic
+```
+
+The CTE analyzes the 500 most recent traces from the past week with more than 1,000 tokens. The outer query then keeps the frustrated users and counts them by topic. Filtering on `frustrated` inside the CTE instead would be rejected, since that `WHERE` decides which traces are analyzed.
+
+Two smaller rules: don't call `signal()` inside a lambda (such as `arrayMap(x -> ...)`), and if you give `traces` an alias, don't reuse that name for anything else in the query.
+
+### Analyze finished traces
+
+An answer is saved once and isn't refreshed when a trace gets more spans. A trace that is still running is analyzed as it is at that moment, so filter on traces that have finished:
+
+```sql
+WHERE end_time < now() - INTERVAL 5 MINUTE
+```
+
+## Run it in the SQL editor
+
+Write the query in the [SQL editor](/platform/sql-editor) and run it.
+
+1. When some selected traces have no saved answer, the editor asks you to confirm and shows how many traces will be analyzed. Click **Analyze** to start.
+2. The editor shows the progress as runs finish. Once the first answers arrive, it shows a preview of the results that fills in as the analysis goes, with unanswered questions as `null`. Charts are drawn when the analysis finishes.
+3. When the analysis is done, the editor shows the final results.
+
+Click **Cancel analysis** to stop it. Runs already in progress finish and keep their answers.
+
+Closing the tab doesn't stop the analysis. Run the same query again and confirm to reattach to it: Laminar doesn't start a second analysis of the same query while one is running. Once it has finished, running the query reads the saved answers right away.
+
+## Run it from the SQL API
+
+`signal()` works in [`POST /v1/sql/query`](/platform/sql-editor#sql-api) with your project API key. The request takes one more field, `signalAnalysis`, which says what to do with traces that have no saved answer:
+
+| `signalAnalysis` | What happens |
+|---|---|
+| `plan` (default) | If any traces need analyzing, the request fails with `409` and tells you how many. Nothing is analyzed. |
+| `run` | Starts the analysis, or attaches to the running analysis of the same query, and streams its progress and then the rows. |
+| `skip` | Runs the query with the saved answers only. Unanswered questions read `NULL`. |
+
+When the query doesn't call `signal()`, or every answer is already saved, all three modes return the normal JSON response: `{"data": [...]}`.
+
+### Check what a query would analyze
+
+With the default `plan`, a query that needs analysis returns `409`, so a script never gets `NULL`s it didn't ask for:
+
+```bash
+curl -X POST https://api.lmnr.ai/v1/sql/query \
+  -H "Authorization: Bearer $LMNR_PROJECT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d @- <<'EOF'
+{
+  "query": "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces WHERE start_time > now() - INTERVAL 1 DAY LIMIT 200"
+}
+EOF
+```
+
+```json wrap
+{
+  "error": "This query analyzes 180 of the 200 traces it selects with Flow. Run it again with signalAnalysis \"run\" to start, or \"skip\" to read only saved answers.",
+  "code": "analysis_required",
+  "traces": 200,
+  "tracesToAnalyze": 180,
+  "questions": 1
+}
+```
+
+`traces` is how many traces the query selects, `tracesToAnalyze` how many of them have at least one question without a saved answer, and `questions` how many distinct questions the query asks.
+
+### Start the analysis
+
+Send the same request with `"signalAnalysis": "run"`. The response is a stream of newline-delimited JSON (`Content-Type: application/x-ndjson`), one event per line. Use `curl -N` to see the events as they arrive:
+
+```bash
+curl -N -X POST https://api.lmnr.ai/v1/sql/query \
+  -H "Authorization: Bearer $LMNR_PROJECT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d @- <<'EOF'
+{
+  "query": "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces WHERE start_time > now() - INTERVAL 1 DAY LIMIT 200",
+  "signalAnalysis": "run"
+}
+EOF
+```
+
+```jsonl
+{"type":"analysis","id":"6f1c2b4e-8a3d-4f5e-9b7a-2c1d0e9f8a7b","totalRuns":180}
+{"type":"progress","doneRuns":0,"failedRuns":0,"unanswerableRuns":0,"totalRuns":180}
+{"type":"progress","doneRuns":42,"failedRuns":0,"unanswerableRuns":1,"totalRuns":180}
+{"type":"preview","data":[{"id":"01234567-1234-4def-8234-426614174000","frustrated":true},{"id":"11234567-1234-4def-8234-426614174000","frustrated":null}]}
+{"type":"progress","doneRuns":180,"failedRuns":0,"unanswerableRuns":3,"totalRuns":180}
+{"type":"rows","data":[{"id":"01234567-1234-4def-8234-426614174000","frustrated":true},{"id":"11234567-1234-4def-8234-426614174000","frustrated":false}]}
+{"type":"done","id":"6f1c2b4e-8a3d-4f5e-9b7a-2c1d0e9f8a7b","status":"completed","unanswerableRuns":3}
+```
+
+The events, in order:
+
+1. `analysis`: the analysis id and its total number of runs.
+2. `progress`: how many runs are done, failed, or found nothing to analyze (`unanswerableRuns` are also counted in `doneRuns`). Sent as the numbers change, and at least every 15 seconds.
+3. `preview`: the query's rows so far, with unanswered questions as `null`. A preview is partial, so don't treat it as the result.
+4. `rows` with the final result, or `error` with an `error` message if the final query failed.
+5. `done`: the analysis id, its final `status`, and `unanswerableRuns`.
+
+When some runs fail, their questions read `null` in `rows`. Run the query again to retry them.
+
+A trace asked both kinds of question (bool, category, or score, and string or number) is analyzed in two runs, one per model, so `totalRuns` can be larger than the number of traces.
+
+If the connection drops, the analysis keeps running. Send the same request again to attach to it, or check it with the analyses endpoints below.
+
+### Manage analyses
+
+| Endpoint | What it does |
+|---|---|
+| `GET /v1/sql/analyses` | Lists the project's 50 most recent analyses, newest first |
+| `GET /v1/sql/analyses/{id}` | Gets one analysis |
+| `POST /v1/sql/analyses/{id}/cancel` | Cancels a running analysis and returns it |
+
+All three use the same project API key. An analysis looks like this:
+
+```json
+{
+  "id": "6f1c2b4e-8a3d-4f5e-9b7a-2c1d0e9f8a7b",
+  "projectId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+  "query": "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces WHERE start_time > now() - INTERVAL 1 DAY LIMIT 200",
+  "status": "running",
+  "totalRuns": 180,
+  "doneRuns": 42,
+  "failedRuns": 0,
+  "unanswerableRuns": 1,
+  "deadline": "2026-12-23T10:15:00Z",
+  "createdAt": "2026-12-22T10:15:00Z",
+  "updatedAt": "2026-12-22T10:16:12Z",
+  "finishedAt": null
+}
+```
+
+`status` is `running`, `completed`, `cancelled`, or `expired`. An analysis expires 24 hours after it starts (its `deadline`). Cancelling stops the runs that haven't started yet; runs already in progress finish and keep their answers.
+
+### Errors
+
+On top of the [SQL API errors](/platform/sql-editor#errors), a query that calls `signal()` can return:
+
+| Status | Meaning |
+|--------|---------|
+| 400 | `signal()` is in a place it can't go, a type is invalid, or the query needs more than 10,000 traces analyzed or asks more than 20 questions. The `error` message says which. |
+| 403 | The workspace has reached its Signals [usage limit](/platform/usage-limits), or its plan doesn't include Signals. |
+| 409 | `code: "analysis_required"`: traces need analyzing and `signalAnalysis` is `plan`. |
+| 429 | `code: "analysis_limit"`: the workspace already has too many runs in progress. The body has `runs` (this analysis), `runsInProgress`, and `maxRunsInProgress`. |
+
+## Run it from the CLI
+
+[`lmnr-cli sql query`](/platform/cli#query-data-with-sql) takes the same three modes with `--signal-analysis`. The default is `plan`, which reports how many traces need analyzing instead of analyzing them:
+
+```bash
+lmnr-cli sql query "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces WHERE start_time > now() - INTERVAL 1 DAY LIMIT 200"
+```
+
+Add `--signal-analysis run` to start the analysis. The progress goes to stderr and the rows to stdout, so `--json` output still pipes cleanly:
+
+```bash
+lmnr-cli sql query "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces WHERE start_time > now() - INTERVAL 1 DAY LIMIT 200" \
+  --signal-analysis run --json
+```
+
+Use `--signal-analysis skip` to read only the saved answers. To check on or stop analyses:
+
+```bash
+lmnr-cli sql analyses list
+lmnr-cli sql analyses get <id>
+lmnr-cli sql analyses cancel <id>
+```
+
+## Run it from an MCP client
+
+The [MCP server](/platform/mcp)'s `query_laminar_sql` tool takes a `signalAnalysis` argument with the same values: `plan` (the default), `run`, or `skip`. Coding assistants are told to confirm the number of traces with you before they start an analysis, so expect a question like *this analyzes 180 traces, go ahead?* first.
+
+With `run`, the tool waits up to about 30 seconds. If the analysis finishes in that time, it returns the rows. Otherwise it returns the analysis and its progress, and the assistant checks on it with the `get_sql_analysis` tool, then reads the results with `signalAnalysis: "skip"` once it is done. `cancel_sql_analysis` cancels an analysis.
+
+Ask in plain language, for example:
+
+- "Of yesterday's traces, which ones show a frustrated user? Group them by topic."
+- "Score the last 200 support conversations for urgency from 0 to 3 and show me the urgent ones."
+
+## Limits
+
+- One query analyzes at most **10,000 traces** and asks at most **20 distinct questions**. A query whose answers are all saved can read any number of traces and questions.
+- A workspace can have a fixed number of runs in progress across all its analyses (20,000 by default). A new analysis that would go over it is refused with `429` until running analyses finish or are cancelled. Attaching to a running analysis is never refused.
+- The workspace's Signals [usage limits](/platform/usage-limits) apply: a Signals hard limit stops new analyses.
+
+## How analyses are billed
+
+Each run is a Signal run on your workspace's Signals usage, billed by tokens like other Signal runs. See [How Signals are billed](/signals/introduction#how-signals-are-billed) for plans and rates.
+
+- A run is billed only when it produces an answer. Failed and cancelled runs aren't billed.
+- Saved answers are free to read, so running the same query again only pays for traces that weren't answered before.
+- Narrow the `WHERE` clause and add a `LIMIT` to control how many traces a query analyzes. The `plan` mode and the editor's confirmation show the count before anything is billed.
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="SQL editor" icon="database" href="/platform/sql-editor">
+    The tables and columns you can query, including the `traces` columns to filter on.
+  </Card>
+  <Card title="Signals" icon="radar" href="/signals/introduction">
+    Run a question on every new trace automatically, with clusters and alerts on the results.
+  </Card>
+  <Card title="MCP server" icon="plug" href="/platform/mcp">
+    Connect Claude Code, Cursor, or Codex and ask questions about your traces.
+  </Card>
+  <Card title="Usage limits" icon="gauge" href="/platform/usage-limits">
+    Set warnings and hard limits on Signals usage.
+  </Card>
+</CardGroup>
