@@ -97,7 +97,7 @@ Write the query in the [SQL editor](/platform/sql-editor) and run it.
 
 Click **Cancel analysis** to stop it. Runs already in progress finish and keep their answers.
 
-Closing the tab doesn't stop the analysis. Run the same query again and confirm to reattach to it: Laminar doesn't start a second analysis of the same query while one is running. Once it has finished, running the query reads the saved answers right away.
+Closing the tab doesn't stop the analysis. When you open the query again while it's still running, the editor picks it back up and shows its progress. Running the same query also attaches to it: Laminar doesn't start a second analysis of the same query while one is running. Once it has finished, running the query reads the saved answers right away.
 
 ## Run it from the SQL API
 
@@ -105,7 +105,7 @@ Closing the tab doesn't stop the analysis. Run the same query again and confirm 
 
 | `signalAnalysis` | What happens |
 |---|---|
-| `plan` (default) | If any traces need analyzing, the request fails with `409` and tells you how many. Nothing is analyzed. |
+| `plan` (default) | If any traces need analyzing, the request fails with `409` and tells you how many. Nothing is analyzed. If an analysis of the same query is already running, it attaches to it and streams like `run`. |
 | `run` | Starts the analysis, or attaches to the running analysis of the same query, and streams its progress and then the rows. |
 | `skip` | Runs the query with the saved answers only. Unanswered questions read `NULL`. |
 
@@ -243,7 +243,7 @@ lmnr-cli sql analyses cancel <id>
 
 ## Run it from an MCP client
 
-The [MCP server](/platform/mcp)'s `query_laminar_sql` tool only reads. Its `signalAnalysis` argument is `plan` (the default) or `skip`. With `plan`, a query that still has traces to analyze reports how many instead of running. Starting the analysis is a separate tool, `run_sql_analysis`, which MCP clients treat as an action that needs your approval. Coding assistants are also told to confirm the number of traces with you first, so expect a question like *this analyzes 180 traces, go ahead?*.
+The [MCP server](/platform/mcp)'s `query_laminar_sql` tool only reads. Its `signalAnalysis` argument is `plan` (the default) or `skip`. With `plan`, a query that still has traces to analyze reports how many instead of running. If an analysis of the same query is already running, it waits up to about 30 seconds for it, then returns the rows or the analysis' progress. Starting the analysis is a separate tool, `run_sql_analysis`, which MCP clients treat as an action that needs your approval. Coding assistants are also told to confirm the number of traces with you first, so expect a question like *this analyzes 180 traces, go ahead?*.
 
 `run_sql_analysis` takes the same query and waits up to about 30 seconds. If the analysis finishes in that time, it returns the rows. Otherwise it returns the analysis and its progress, and the assistant checks on it with the `get_sql_analysis` tool, then reads the results with `query_laminar_sql` and `signalAnalysis: "skip"` once it is done. `cancel_sql_analysis` cancels an analysis.
 
