@@ -241,9 +241,9 @@ lmnr-cli sql analyses cancel <id>
 
 ## Run it from an MCP client
 
-The [MCP server](/platform/mcp)'s `query_laminar_sql` tool takes a `signalAnalysis` argument with the same values: `plan` (the default), `run`, or `skip`. Coding assistants are told to confirm the number of traces with you before they start an analysis, so expect a question like *this analyzes 180 traces, go ahead?* first.
+The [MCP server](/platform/mcp)'s `query_laminar_sql` tool only reads. Its `signalAnalysis` argument is `plan` (the default) or `skip`. With `plan`, a query that still has traces to analyze reports how many instead of running. Starting the analysis is a separate tool, `run_sql_analysis`, which MCP clients treat as an action that needs your approval. Coding assistants are also told to confirm the number of traces with you first, so expect a question like *this analyzes 180 traces, go ahead?*.
 
-With `run`, the tool waits up to about 30 seconds. If the analysis finishes in that time, it returns the rows. Otherwise it returns the analysis and its progress, and the assistant checks on it with the `get_sql_analysis` tool, then reads the results with `signalAnalysis: "skip"` once it is done. `cancel_sql_analysis` cancels an analysis.
+`run_sql_analysis` takes the same query and waits up to about 30 seconds. If the analysis finishes in that time, it returns the rows. Otherwise it returns the analysis and its progress, and the assistant checks on it with the `get_sql_analysis` tool, then reads the results with `query_laminar_sql` and `signalAnalysis: "skip"` once it is done. `cancel_sql_analysis` cancels an analysis.
 
 Ask in plain language, for example:
 
