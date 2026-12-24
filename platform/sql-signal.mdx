@@ -4,7 +4,7 @@ sidebarTitle: "signal() in SQL"
 description: "Add an AI-generated answer column to any SQL query over traces, then filter, group, and chart on it like any other column."
 ---
 
-`signal()` is a SQL function that answers a question about each trace your query selects. Write the question in plain language and pick an answer type, and Laminar reads each trace and returns the answer as a column. There is no [Signal](/signals/introduction) to create and no backfill to run first: the question lives in the query.
+`signal()` is a SQL function that answers a question about each trace your query selects. Write the question in plain language and pick an answer type, and Laminar reads each trace and returns the answer as a column. Under the hood it's the same analysis as the [Signals](/signals/introduction) you create to analyze traces in real time or in backfills. `signal()` is a simpler, more flexible way to use it: there is no Signal to create and no backfill to run first, because the question lives in the query.
 
 ```sql
 SELECT id, start_time, signal('Did the agent finish the task the user asked for?', 'bool') AS finished
@@ -16,7 +16,7 @@ LIMIT 100
 Laminar analyzes each selected trace once and saves the answer. The next query that asks the same question about that trace reads the saved answer, so a query whose answers are all saved runs instantly and costs nothing.
 
 <Note>
-  `signal()` is available on Laminar Cloud only, and it is being turned on for workspaces gradually. It works in the [SQL editor](/platform/sql-editor), the [SQL API](#run-it-from-the-sql-api), the [CLI](#run-it-from-the-cli), and the [MCP server](#run-it-from-an-mcp-client). Dashboards and other saved views can't call it.
+  `signal()` is available on Laminar Cloud only. It works in the [SQL editor](/platform/sql-editor), the [SQL API](#run-it-from-the-sql-api), the [CLI](#run-it-from-the-cli), and the [MCP server](#run-it-from-an-mcp-client). Dashboards and other saved views can't call it.
 </Note>
 
 ## Pick an answer type

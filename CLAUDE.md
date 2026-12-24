@@ -422,7 +422,8 @@ This is a Mintlify site. Pages are `.mdx`, navigation lives in `docs.json`, reus
 
 - Its own page right after `platform/sql-editor` in `docs.json`, with short pointers from the SQL editor page (Getting Started paragraph + the `signalAnalysis` row in the SQL API request table), `signals/introduction.mdx` ("Define your own trace analysis"), `platform/mcp.mdx` (`query_laminar_sql` + `run_sql_analysis` / `get_sql_analysis` / `cancel_sql_analysis`) and `platform/cli.mdx` (Query data with SQL). Keep the four in step when the surface changes.
 - On MCP, `query_laminar_sql`'s `signalAnalysis` is only `plan` | `skip`: the tool is marked read-only, so starting an analysis is the separate `run_sql_analysis` tool. Don't document `run` on `query_laminar_sql`.
-- Laminar Cloud only, rolled out gradually: every pointer says "On Laminar Cloud". Don't add it to self-hosting pages.
+- Laminar Cloud only: every pointer says "On Laminar Cloud". Don't add it to self-hosting pages.
+- Framing: the same analysis as the Signals users create (real-time or backfill), only simpler and more flexible since the question lives in the query. Don't mention a gradual rollout.
 - Public-safe framing: describe answers as "saved" and "reused", the answer types, placement rules, limits, the `plan`/`run`/`skip` modes, the NDJSON events and the analysis object. Keep how answers are stored and keyed, queue names, and model internals off the page. Bool/category/score questions are "Laminar's fast decision model", string/number "an LLM".
 - `totalRuns` can exceed the number of traces: a trace asked both kinds of question is analyzed in two runs. The page says so because the progress counters are in runs.
 - Billing links to `/signals/introduction#how-signals-are-billed` (token-billed like other Signal runs, only answered runs billed). Don't invent per-trace prices.
