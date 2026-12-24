@@ -48,6 +48,8 @@ You can also query from outside the UI:
 - **CLI**: `lmnr-cli sql query "<query>" --json`. See [CLI](/platform/cli).
 - **MCP**: connect an MCP client (Claude Code, Cursor, Codex) and call `query_laminar_sql`. See [MCP Server](/platform/mcp).
 
+On Laminar Cloud, to ask a question the columns can't answer, such as *was the user frustrated?*, call [`signal()`](/platform/sql-signal) in a query over `traces`. Laminar reads each selected trace, answers the question, and saves the answer, so you can filter and group on it like any other column.
+
 ## Writing Queries
 
 Laminar uses ClickHouse, a columnar analytics database. The basics work like standard SQL (`SELECT`, `FROM`, `WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`), with a few differences.
@@ -1138,6 +1140,7 @@ Self-hosting: replace the base URL with your app-server HTTP origin, including t
 |-------|------|----------|-------------|
 | `query` | string | Yes | A single `SELECT` statement, same syntax as the editor |
 | `parameters` | object | No | Values for the `{name:Type}` placeholders in `query`. Defaults to `{}` |
+| `signalAnalysis` | string | No | What to do with traces that a [`signal()`](/platform/sql-signal) question hasn't answered yet: `plan` (default), `run`, or `skip`. Laminar Cloud only. See [Run it from the SQL API](/platform/sql-signal#run-it-from-the-sql-api) |
 
 ```bash
 curl -X POST https://api.lmnr.ai/v1/sql/query \

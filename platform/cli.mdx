@@ -141,6 +141,13 @@ lmnr-cli sql schema
 
 For the full schema and query guide, see [SQL Editor](/platform/sql-editor).
 
+On Laminar Cloud, a query can call [`signal()`](/platform/sql-signal) to ask a question about each trace. `--signal-analysis plan|run|skip` decides what happens to traces without a saved answer (the default, `plan`, only reports how many need analyzing), and `lmnr-cli sql analyses list|get|cancel` manages running analyses:
+
+```bash
+lmnr-cli sql query "SELECT id, signal('Is the user frustrated?', 'bool') AS frustrated FROM traces LIMIT 100" \
+  --signal-analysis run
+```
+
 <Note>
 Only `SELECT` queries are allowed. The query runs scoped to your project automatically; no tenant filter is needed in your WHERE clause.
 </Note>
