@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: Laminar API
   version: 1.0.0
-  description: Public HTTP API for ingesting and managing data in a Laminar project.
+  description: |
+    Public HTTP API for ingesting and managing data in a Laminar project.
+
+    Authenticate with a project API key, or with the user token `lmnr-cli` signs in with. A user token works in any project its user is a member of, so send the project ID in the `x-lmnr-project-id` header.
   license:
     name: Apache 2.0
     identifier: Apache-2.0
@@ -11,6 +14,8 @@ servers:
     description: Laminar Cloud
 security:
   - projectApiKey: []
+  - userToken: []
+    projectId: []
 tags:
   - name: Ingestion
     description: Send telemetry data to Laminar.
@@ -28,6 +33,12 @@ tags:
     description: Add items to labeling queues.
   - name: Signals
     description: Manage automated evaluations of project traces.
+  - name: Alerts
+    description: Notify workspace members and Slack channels about Signal events.
+  - name: Dashboards
+    description: Create dashboards and the charts on them.
+  - name: Table views
+    description: Save column layouts, filters, and sorting for the tables in a project.
   - name: LLM profiles
     description: Configure the workspace LLM credentials and models the playground and self-hosted Signals run on.
 paths:
@@ -140,11 +151,24 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { description: SQL query rate limit exceeded. }
+  /v1/sql/schema:
+    get:
+      tags: [SQL]
+      summary: Get the SQL schema
+      description: Lists the tables, columns, and enum values you can use in a query.
+      operationId: getSqlSchema
+      responses:
+        "200":
+          description: Queryable tables and enums.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SqlSchema" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/project:
     get:
       tags: [Projects]
       summary: Get the current project
-      description: Returns the project ID associated with the supplied API key.
+      description: Returns the ID of the project the request acts on. This is the API key's project, or the project in the `x-lmnr-project-id` header when you use a user token.
       operationId: getCurrentProject
       responses:
         "200":
@@ -157,6 +181,27 @@ paths:
                 properties:
                   projectId: { $ref: "#/components/schemas/Uuid" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/projects:
+    get:
+      tags: [Projects]
+      summary: List your projects
+      description: Lists the projects the user is a member of. This endpoint needs a user token, because a project API key belongs to one project.
+      operationId: listProjects
+      security: [{ userToken: [] }]
+      responses:
+        "200":
+          description: Projects in all of the user's workspaces.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProjectSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: The request used a project API key. }
   /v1/datasets:
     get:
       tags: [Datasets]
@@ -281,7 +326,9 @@ paths:
       tags: [Signals]
       summary: Create a Signal
       description: |
-        Creates a Signal with the first server-managed configuration version.
+        Creates a Signal with the first server-managed configuration version, along with its default alerts.
+
+        The alerts notify the workspace members in `emails` and the channels in `slackChannels`. With a project API key, a Signal that names no recipients sends no emails or Slack messages. With a user token, the user is notified by email unless the request has `emails` or sets `notifyMe` to `false`.
 
         <Note>
           `llmProfileId` and `model` are available only on self-hosted deployments. Provide both fields together. Laminar Cloud rejects them.
@@ -374,6 +421,227 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Signal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/alerts:
+    post:
+      tags: [Alerts]
+      summary: Create an alert
+      description: |
+        Creates an alert on a Signal. The alert notifies the workspace members in `emails` and the channels in `slackChannels`.
+
+        With a project API key, an alert that names no recipients sends no emails or Slack messages. With a user token, the user is notified by email unless the request has `emails` or sets `notifyMe` to `false`.
+
+        To list alerts, query the `alerts` table with the [SQL API](/api-reference/sql/query-project-data).
+      operationId: createAlert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAlertRequest" }
+      responses:
+        "200":
+          description: Alert created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Alert" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/alerts/{alert_id}:
+    parameters:
+      - { $ref: "#/components/parameters/AlertId" }
+    patch:
+      tags: [Alerts]
+      summary: Update an alert
+      description: |
+        Updates the fields you send and keeps the rest. `emails`, `slackChannels`, and `filters` each replace the whole stored list, so an empty list removes all of its entries.
+      operationId: updateAlert
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateAlertRequest" }
+      responses:
+        "200":
+          description: Alert updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Alert" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Alerts]
+      summary: Delete an alert
+      description: Deletes an alert. To pause it instead, set `disabled` to `true` with [Update an alert](/api-reference/alerts/update-an-alert).
+      operationId: deleteAlert
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/dashboards:
+    post:
+      tags: [Dashboards]
+      summary: Create a dashboard
+      description: |
+        Creates an empty dashboard. Add charts to it with [Create or update charts](/api-reference/dashboards/create-or-update-charts).
+
+        To list dashboards and their charts, query the `dashboards` and `dashboard_charts` tables with the [SQL API](/api-reference/sql/query-project-data).
+      operationId: createDashboard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DashboardNameRequest" }
+      responses:
+        "200":
+          description: Dashboard created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dashboard" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/dashboards/{dashboard_id}:
+    parameters:
+      - { $ref: "#/components/parameters/DashboardId" }
+    patch:
+      tags: [Dashboards]
+      summary: Rename a dashboard
+      operationId: renameDashboard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DashboardNameRequest" }
+      responses:
+        "200":
+          description: Dashboard renamed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dashboard" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Dashboards]
+      summary: Delete a dashboard
+      description: Deletes a dashboard and its charts. A project keeps at least one dashboard, so deleting the last one returns 409.
+      operationId: deleteDashboard
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: This is the project's last dashboard.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/dashboards/{dashboard_id}/charts:
+    parameters:
+      - { $ref: "#/components/parameters/DashboardId" }
+    put:
+      tags: [Dashboards]
+      summary: Create or update charts
+      description: |
+        Creates the charts without an `id` and updates the ones with an `id`. Other charts on the dashboard keep their content, and move down only when a chart needs their place.
+
+        Laminar runs each new query over the last 24 hours before saving. If one chart is invalid, no chart in the request is saved.
+      operationId: upsertCharts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpsertChartsRequest" }
+      responses:
+        "200":
+          description: Charts saved, in the order of the request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpsertChartsResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Dashboards]
+      summary: Delete charts
+      description: Deletes charts from a dashboard. The remaining charts keep their positions. IDs that are not on the dashboard are skipped.
+      operationId: deleteCharts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chartIds]
+              properties:
+                chartIds: { type: array, items: { $ref: "#/components/schemas/Uuid" } }
+      responses:
+        "200":
+          description: Charts deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, requested]
+                properties:
+                  deleted: { type: integer, description: Number of charts deleted. }
+                  requested: { type: integer, description: Number of IDs in the request. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/views:
+    post:
+      tags: [Table views]
+      summary: Create a table view
+      description: |
+        Saves a view of one table for everyone in the project.
+
+        To list views, query the `table_views` table with the [SQL API](/api-reference/sql/query-project-data).
+      operationId: createTableView
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTableViewRequest" }
+      responses:
+        "200":
+          description: View created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TableView" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/views/{view_id}:
+    parameters:
+      - { $ref: "#/components/parameters/ViewId" }
+    patch:
+      tags: [Table views]
+      summary: Update a table view
+      description: Updates the fields you send. In `config`, each top-level key you send replaces the stored one, and the others are kept.
+      operationId: updateTableView
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTableViewRequest" }
+      responses:
+        "200":
+          description: View updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TableView" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Table views]
+      summary: Delete a table view
+      operationId: deleteTableView
+      responses:
+        "200": { $ref: "#/components/responses/Deleted" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
   /v1/llm-profiles:
@@ -573,6 +841,16 @@ components:
       scheme: bearer
       bearerFormat: Ingest-only API key
       description: A project API key restricted to ingestion operations.
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The access token `lmnr-cli login` gets for the signed-in user. It is short-lived, and `lmnr-cli` refreshes it. For your own scripts and services, use a project API key.
+    projectId:
+      type: apiKey
+      in: header
+      name: x-lmnr-project-id
+      description: The project to act on. Required with a user token. With an API key the project is the key's own, and this header is ignored.
   parameters:
     DatasetId:
       name: dataset_id
@@ -599,6 +877,21 @@ components:
       in: path
       required: true
       schema: { $ref: "#/components/schemas/Uuid" }
+    AlertId:
+      name: alert_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    DashboardId:
+      name: dashboard_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    ViewId:
+      name: view_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
     LlmProfileId:
       name: profile_id
       in: path
@@ -612,7 +905,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unauthorized:
-      description: Missing or invalid API key.
+      description: Missing or invalid API key or user token.
     NotFound:
       description: The requested resource was not found in this project.
       content:
@@ -624,6 +917,16 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    Deleted:
+      description: Deleted.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, deleted]
+            properties:
+              id: { $ref: "#/components/schemas/Uuid" }
+              deleted: { type: boolean, const: true }
     DatapointsCreated:
       description: Datapoints created; status 201 means the dataset was also created.
       content:
@@ -692,6 +995,44 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/JsonValue" } }
+    SqlSchema:
+      type: object
+      required: [tables, enums]
+      properties:
+        tables:
+          type: array
+          items:
+            type: object
+            required: [name, description, columns]
+            properties:
+              name: { type: string }
+              description: "{ type: string }"
+              columns:
+                type: array
+                items:
+                  type: object
+                  required: [name, type, description]
+                  properties:
+                    name: { type: string }
+                    type: { type: string }
+                    description: "{ type: string }"
+        enums:
+          type: array
+          items: { $ref: "#/components/schemas/SqlEnum" }
+    SqlEnum:
+      type: object
+      required: [name, values]
+      properties:
+        name: { type: string }
+        values: { type: array, items: { type: string } }
+    ProjectSummary:
+      type: object
+      required: [id, name, workspaceId, workspaceName]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        workspaceId: { $ref: "#/components/schemas/Uuid" }
+        workspaceName: { type: string }
     DatasetNameRequest:
       type: object
       required: [name]
@@ -817,6 +1158,7 @@ components:
     CreateSignalRequest:
       allOf:
         - { $ref: "#/components/schemas/SignalDefinitionFields" }
+        - { $ref: "#/components/schemas/AlertRecipients" }
         - type: object
           required: [name, prompt, structuredOutput]
     UpdateSignalRequest:
@@ -864,6 +1206,229 @@ components:
         signals:
           type: array
           items: { $ref: "#/components/schemas/Signal" }
+    AlertRecipients:
+      type: object
+      properties:
+        emails:
+          type: array
+          items: { type: string, format: email }
+          description: Workspace members to email. Each address must belong to a member of the project's workspace, otherwise the request returns 400.
+        slackChannels:
+          type: array
+          items: { type: string }
+          description: Slack channels to post to, each as a channel ID or a `#name`. The workspace must be connected to Slack.
+        notifyMe:
+          type: boolean
+          description: Whether to email the user who sends the request. Works with a user token only. A project API key has no user, so sending this field with a key returns 400.
+    AlertFields:
+      type: object
+      properties:
+        name: { type: string, description: "Defaults to the Signal's name followed by `alert`." }
+        severities:
+          type: array
+          items: { type: string, enum: [info, warning, critical] }
+          description: Event severities that notify. Applies to `SIGNAL_EVENT` alerts, and defaults to `critical`.
+        skipSimilar:
+          type: boolean
+          description: Skip events that are similar to ones the alert has already notified about. Applies to `SIGNAL_EVENT` alerts.
+        disabled: { type: boolean, description: Pauses the alert. }
+        filters:
+          type: array
+          items:
+            type: array
+            items: { $ref: "#/components/schemas/AlertFilter" }
+          description: Conditions on the Signal's output. An event must match all conditions in at least one of the groups. Applies to `SIGNAL_EVENT` alerts.
+    AlertFilter:
+      type: object
+      required: [column, operator, value]
+      properties:
+        column: { type: string, description: Name of an output field of the Signal. }
+        operator: { type: string, enum: [eq, ne, lt, gt, lte, gte] }
+        value: { type: string }
+    CreateAlertRequest:
+      allOf:
+        - type: object
+          required: [signalId]
+          properties:
+            signalId: { $ref: "#/components/schemas/Uuid" }
+            type:
+              type: string
+              enum: [SIGNAL_EVENT, NEW_CLUSTER]
+              default: SIGNAL_EVENT
+              description: Notify on new Signal events, or when events form a new cluster.
+        - { $ref: "#/components/schemas/AlertFields" }
+        - { $ref: "#/components/schemas/AlertRecipients" }
+    UpdateAlertRequest:
+      allOf:
+        - { $ref: "#/components/schemas/AlertFields" }
+        - { $ref: "#/components/schemas/AlertRecipients" }
+    Alert:
+      type: object
+      required: [id, name, type, signalId, signalName, severities, skipSimilar, disabled, notifyMe, slackChannels, filters, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        type: { type: string, enum: [SIGNAL_EVENT, NEW_CLUSTER] }
+        signalId: { $ref: "#/components/schemas/Uuid" }
+        signalName: { type: [string, "null"] }
+        severities:
+          type: array
+          items: { type: string, enum: [info, warning, critical] }
+          description: Empty for `NEW_CLUSTER` alerts.
+        skipSimilar: { type: boolean }
+        disabled: { type: boolean }
+        notifyMe: { type: boolean, description: Whether the alert emails the user who sent the request. Always false with a project API key. }
+        emails:
+          type: array
+          items: { type: string }
+          description: Everyone the alert emails. Returned with a project API key, and with a user token when the request has `emails`.
+        slackChannels:
+          type: array
+          items:
+            type: object
+            required: [channelId, channelName]
+            properties:
+              channelId: { type: string }
+              channelName: { type: [string, "null"] }
+        filters:
+          type: array
+          items: { type: array, items: { $ref: "#/components/schemas/AlertFilter" } }
+        createdAt: { type: string }
+    DashboardNameRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+    Dashboard:
+      type: object
+      required: [id, projectId, name, createdAt, dashboardUrl]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        projectId: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        createdAt: { type: string }
+        dashboardUrl: { type: string, format: uri }
+    ChartConfig:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [line, bar, horizontalBar, table, value] }
+        x: { type: string, description: "Result column for the x axis. Required for `line`, `bar`, and `horizontalBar`." }
+        y: { type: string, description: "Result column for the y axis, or the column a `value` chart shows. Required for `line`, `bar`, and `horizontalBar`." }
+        breakdown: { type: string, description: Result column that splits the rows into one series per value. }
+        displayMode: { type: string, enum: [total, average, none], description: "Summary number on `line` and `bar` charts." }
+    ChartLayout:
+      type: object
+      required: [x, y, w, h]
+      description: Position on a grid of 12 columns, so `x + w` is at most 12.
+      properties:
+        x: { type: integer, minimum: 0 }
+        y: { type: integer, minimum: 0 }
+        w: { type: integer, minimum: 1, maximum: 12 }
+        h: { type: integer, minimum: 1 }
+    UpsertChartsRequest:
+      type: object
+      required: [charts]
+      properties:
+        charts:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            type: object
+            properties:
+              id:
+                $ref: "#/components/schemas/Uuid"
+                description: An existing chart to update. Fields you leave out are kept. Leave out `id` to create a chart, which needs `name`, `query`, and `config`.
+              name: { type: string }
+              query:
+                type: string
+                description: |
+                  A SQL query that filters on `{start_time:DateTime64}` and `{end_time:DateTime64}`, which the dashboard sets from its time range. `line` and `bar` charts over `time` also bucket by `{interval_unit:String}`. Send `query` and `config` together.
+              config: { $ref: "#/components/schemas/ChartConfig" }
+              layout:
+                $ref: "#/components/schemas/ChartLayout"
+                description: Leave out to place a new chart automatically, or to keep an existing chart's position.
+      example:
+        charts:
+          - name: Traces
+            query: "SELECT toStartOfInterval(start_time, toInterval(1, {interval_unit:String})) AS time, count() AS traces FROM traces WHERE start_time >= {start_time:DateTime64} AND start_time <= {end_time:DateTime64} GROUP BY time ORDER BY time"
+            config: { type: line, x: time, y: traces }
+    UpsertChartsResponse:
+      type: object
+      required: [charts, warnings, dashboardUrl]
+      properties:
+        charts:
+          type: array
+          items:
+            type: object
+            required: [id, name, config, layout]
+            properties:
+              id: { $ref: "#/components/schemas/Uuid" }
+              name: { type: string }
+              config: { $ref: "#/components/schemas/ChartConfig" }
+              layout: { $ref: "#/components/schemas/ChartLayout" }
+        warnings:
+          type: array
+          items: { type: string }
+          description: Problems that did not stop the charts from being saved, such as a query that returned no rows.
+        dashboardUrl: { type: string, format: uri }
+    TableViewConfig:
+      type: object
+      properties:
+        columnOrder: { type: array, items: { type: string }, description: Column IDs in display order. }
+        columnVisibility: { type: object, additionalProperties: { type: boolean }, description: Column IDs mapped to whether the column is shown. }
+        columnSizing: { type: object, additionalProperties: { type: number }, description: Column IDs mapped to a width in pixels. }
+        customColumns:
+          type: array
+          items:
+            type: object
+            required: [name, sql, dataType]
+            properties:
+              name: { type: string }
+              sql: { type: string }
+              dataType: { type: string, enum: [string, number] }
+        filters:
+          type: array
+          items:
+            type: object
+            required: [column, operator, value]
+            properties:
+              column: { type: string }
+              operator: { type: string }
+              value: { $ref: "#/components/schemas/JsonValue" }
+        search: { type: string }
+        sortBy: { type: string }
+        sortDirection: { type: string, enum: [asc, desc] }
+    CreateTableViewRequest:
+      type: object
+      required: [resource, name]
+      properties:
+        resource:
+          type: string
+          description: The table the view belongs to, such as `traces`, `spans`, `sessions`, `evaluations`, or `signal-events:<signal ID>` for the events of a Signal.
+        name: { type: string, minLength: 1, maxLength: 120 }
+        config: { $ref: "#/components/schemas/TableViewConfig" }
+        isDefault: { type: boolean, const: true, description: Makes this the view the table opens with for people who haven't picked one. }
+    UpdateTableViewRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        config: { $ref: "#/components/schemas/TableViewConfig" }
+        isDefault: { type: boolean, description: "`false` makes the built-in Default view the table's default again." }
+    TableView:
+      type: object
+      required: [id, projectId, resource, name, config, createdAt, updatedAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        projectId: { $ref: "#/components/schemas/Uuid" }
+        resource: { type: string }
+        name: { type: string }
+        config:
+          $ref: "#/components/schemas/TableViewConfig"
+          description: Includes `isDefault` when the view is the table's default.
+        createdAt: { type: string }
+        updatedAt: { type: string }
     LlmProfileProvider:
       type: string
       enum:
