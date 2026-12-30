@@ -1,0 +1,94 @@
+---
+title: Değişiklikler ve trace veri erişimi için çalışma alanı denetim günlüğü
+sidebarTitle: Denetim günlüğü
+---
+
+**Denetim günlüğü**, bir Laminar çalışma alanında kimin neyi değiştirdiğini ve trace verisini kimin, nasıl okuduğunu kaydeder. Her olay; işlemi yapan kişiyi veya API anahtarını, üzerinde işlem yapılan kaynağı, isteğin nereden geldiğini (arayüz, API, CLI, MCP sunucusu veya Laminar Agent) ve başarılı olup olmadığını adlandırır. "Bu veri kümesini kim sildi?", "Bu SQL sorgusunu hangi API anahtarı çalıştırdı?" veya "Geçen hafta bu projedeki trace'leri kim açtı?" gibi soruları yanıtlamak için kullanın.
+
+**Settings > Audit log** üzerinden, **Workspace settings** altından açın. Günlük, çalışma alanındaki her projeyi kapsar.
+
+<Frame caption="Settings > Audit log: arayüzde ve bir proje API anahtarıyla yapılan değişiklikler, en yeniden eskiye">
+  <img src="/images/platform/audit-log.png" alt="Time, Actor, Resource, Action ve Resource name sütunları olan denetim günlüğü tablosu; agent@lmnr.ai ve eval-runner API anahtarı tarafından yapılan veri kümesi oluşturma, güncelleme ve silme, API anahtarı oluşturma, dashboard oluşturma, üye daveti ve çalışma alanı oluşturma olaylarını listeler" />
+</Frame>
+
+<Note>
+  Denetim günlüğü çalışma alanı sahipleri ve yöneticileri tarafından kullanılabilir. Laminar Cloud'da Scale ve Enterprise planlarına dahildir. Kendi sunucunda barındırılan dağıtımlarda her çalışma alanında vardır.
+</Note>
+
+## Günlüğü okuma
+
+Tablo, varsayılan olarak son bir haftanın olaylarını en yeniden eskiye listeler. Üstten farklı bir zaman aralığı seçin, herhangi bir sütuna göre filtreleyin ve göstermek, gizlemek veya yeniden sıralamak için **Columns** kullanın:
+
+| Sütun | Ne gösterir |
+|---|---|
+| **Time** | İsteğin ne zaman yapıldığı. |
+| **Project** | Olayın gerçekleştiği proje. Üye daveti gibi çalışma alanı düzeyindeki olayların projesi yoktur. |
+| **Actor** | Kullanıcının e-postası veya API anahtarının adı ve kısaltılmış değeri. |
+| **Actor role** | Kullanıcının işlem yaptığı andaki çalışma alanı rolü: owner, admin veya member. |
+| **Resource** ve **Action** | Üzerinde ne işlem yapıldığı ve nasıl; örneğin `dataset` / `delete` veya `trace` / `view`. |
+| **Resource name** ve **Resource ID** | Olayın ilgili olduğu kaynak. |
+| **Source** | İsteğin nereden geldiği: UI, API, CLI, MCP veya Laminar Agent. |
+| **Outcome** | `success`, `denied` (işlemi yapanın izni yoktu) veya `error`. |
+
+Adlar olay kaydedildiği anda yakalanır; bu yüzden bir olay, yeniden adlandırıldıktan veya silindikten sonra da bir veri kümesinin ya da projenin adını gösterir.
+
+Tam olayı görmek için bir satıra tıklayın. Yukarıdaki sütunların yanı sıra bildirilen IP adresini, kullanıcı ajanını, API anahtarını kimin oluşturduğunu (API anahtarıyla yapılan olaylar için) ve olayın meta verisini gösterir. Meta veri, eylemin ayrıntılarını tutar: bir SQL sorgusunun metni ve tabloları, değiştirilen ayarlar veya toplu silmedeki her öğenin kimlikleri gibi.
+
+<Frame caption="Bir proje API anahtarıyla yapılan olay; anahtarı oluşturan, kaynak ve istek ayrıntılarıyla">
+  <img src="/images/platform/audit-log-event.png" alt="eval-runner API anahtarıyla yapılan dataset.create olayının ayrıntıları: anahtarı agent@lmnr.ai oluşturmuş, kaynak API, sonuç success, kaynak adı nightly-regressions, bildirilen IP, kullanıcı ajanı ve olay kimliği" />
+</Frame>
+
+### CSV'ye dışa aktarma
+
+Geçerli filtreler ve zaman aralığıyla eşleşen olayları, en fazla 100.000 satır olacak şekilde bir CSV dosyası olarak indirmek için **Export CSV**'ye tıklayın. Dışa aktarmanın kendisi de günlüğe kaydedilir.
+
+## Neler kaydedilir
+
+### Değişiklikler
+
+Arayüz, API, CLI veya MCP sunucusundan yapılan her oluşturma, güncelleme ve silme kaydedilir; reddedilen veya başarısız olan istekler de dahil:
+
+| Alan | Örnekler |
+|---|---|
+| **Workspace** | Çalışma alanı oluşturma, yeniden adlandırma ve silme, çalışma alanı ayarları, kullanım uyarıları ve kesin limitler, lisans, faturalama ve plan değişiklikleri, Slack kanal ayarları ve Slack bağlantısını kesme, LLM profilleri ve Signal rapor abonelikleri. |
+| **Members** | Gönderilen ve iptal edilen davetler, katılan üyeler, rol değişiklikleri, çıkarmalar ve sahiplik devirleri. |
+| **Projects** | Proje oluşturma, yeniden adlandırma ve silme, proje ayarları, proje API anahtarları, özel model maliyetleri, render şablonları ve etiket sınıfları. |
+| **Project data** | Veri kümeleri ve veri noktaları, değerlendirmeler, Signals (tetikleyiciler ve backfill dahil), uyarılar, dashboard'lar ve grafikler, etiketleme kuyrukları, playground'lar, SQL şablonları, kayıtlı tablo görünümleri ve debugger oturumları. Trace silme ile bir trace'i paylaşma veya paylaşımı kaldırma da kaydedilir. |
+
+### Trace verisinin okunması
+
+Okumalar, trace verisini gösterdiklerinde veya dışa aktardıklarında kaydedilir:
+
+- Bir trace'i açmak ve traces veya sessions tablosunu yüklemek. Ne kadar kaydırırsanız kaydırın bir tablo yüklemesi tek olaydır.
+- [SQL editor](/tr/platform/sql-editor), dashboard'lar, SQL API, CLI, [MCP server](/tr/platform/mcp) ve [Laminar Agent](/tr/platform/laminar-agent) üzerinden yapılan SQL sorguları; sorgu metni ve okuduğu tablolarla birlikte.
+- Dışa aktarmalar: bir veri kümesini veya değerlendirmeyi indirme ve SQL sonuçlarını bir veri kümesine aktarma.
+- Bir Laminar Agent sohbeti başlatma.
+- Denetim günlüğünü görüntüleme, kullanıcı başına saatte en fazla bir kez.
+
+## Neler kaydedilmez
+
+- **Trace alımı.** SDK'lardan span, günlük ve tarayıcı oturum kaydı göndermek kaydedilmez. Bir çalıştırmanın tek tek adımları da kaydedilmez: bir değerlendirme veya debugger oturumu, başladığında bir kez kaydedilir.
+- **Diğer kaynakları açma veya listeleme**, örneğin bir veri kümesi veya Signals listesi. Bunları indirme veya dışa aktarma kaydedilir.
+- **Laminar'ın yerleşik sayfaları göstermek için çalıştırdığı sorgular**, örneğin trace görünümünün kendi aramaları. Yazdığınız SQL ve dashboard grafikleri kaydedilir.
+- **Oturum açma ve üyelik eşitleme.** Oturum açma ve kapatma ile SSO veya SCIM tarafından eklenen ya da çıkarılan üyeler henüz kaydedilmez.
+- **Slack'teki eylemler**, örneğin bir uyarı iletisiyle etkileşim.
+- **Laminar'ın ilişkilendiremediği istekler**, örneğin geçersiz API anahtarlı bir istek veya Laminar hangi proje için olduğunu bilmeden reddedilen bir istek.
+
+Denetim günlüğü bir SQL tablosu olarak sunulmaz; bu yüzden SQL editor, SQL API veya MCP sunucusu üzerinden okunamaz.
+
+## İlgili
+
+<CardGroup cols={2}>
+  <Card title="Projeler ve API anahtarları" icon="key" href="/tr/projects/introduction#projeler-api-anahtarları-ve-ayrım">
+    Anahtarlar günlükte adlarıyla ve onları oluşturan kullanıcıyla görünür.
+  </Card>
+  <Card title="SQL editor" icon="database" href="/tr/platform/sql-editor">
+    Çalıştırdığınız her sorgu, metni ve tablolarıyla kaydedilir.
+  </Card>
+  <Card title="PII redaksiyonu" icon="shield" href="/tr/platform/pii-redaction">
+    Hassas span içeriğini hangi okuyucuların göreceğini denetleyin.
+  </Card>
+  <Card title="Kullanım limitleri" icon="gauge" href="/tr/platform/usage-limits">
+    Değişiklikleri günlükte görünen çalışma alanı düzeyindeki ayarlar.
+  </Card>
+</CardGroup>

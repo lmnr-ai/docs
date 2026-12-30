@@ -1,0 +1,158 @@
+---
+title: Ajan değerlendirmelerinde iç servisleri ve fonksiyonları mock'layın
+sidebarTitle: Mock'lar
+---
+
+Bir mock, denemenin konteynerinde çalışamayan bir bağımlılığın yerine yanıt verir. Örnekler özel bir iç servis veya simülatörü olmayan bir SaaS API'sidir.
+
+Bir [ajan değerlendirmesinde](/tr/agent-evaluations/introduction) mock'lar son çaredir. Önce gerçek servisi [servislerden](/tr/agent-evaluations/services) biri olarak çalıştırın. Bir simülatör varsa onu kullanın. Yalnızca geriye kalanı mock'layın. Bir mock yalnızca yazdığınız şeyi söyler; bu yüzden değerlendirme uygulamanızın o kısmını ölçmez. Neyi neden mock'ladığınızın bir listesini tutun.
+
+İki tür vardır:
+
+- **HTTP mock'ları**, uygulamanızın bir base-URL ayarı üzerinden ulaştığı bir API'ye yanıt verir. Uygulamanın kendi HTTP kodu yine çalışır.
+- **Fonksiyon mock'ları**, uygulamanızın Laminar SDK'sı ile zaten gözlemlediği bir fonksiyonun yerine yanıt verir. Fonksiyon çalışmaz. Bağımlılığın bir mock'a yönlendirilecek base URL'si yoksa fonksiyon mock'u kullanın. Örnekler bir SDK istemcisi, bir gRPC çağrısı veya birkaç çağrı yapan bir fonksiyondur.
+
+Örneğin, uydurma bir destek uygulaması için mock'lar şöyledir. Uygulama müşterileri iç bir CRM'de arar ve yanıtları bir helpdesk API'sine gönderir:
+
+```python Example: evals/support/agent/eval.py
+from lmnr.evals import EvalRunner, mock
+
+def get_customer(call, ctx):              # function mock: the app's observed crm.get_customer(email)
+    email = call.args[0]
+    customer = ctx.case.fixture_json("crm.json").get(email)
+    if customer is None:
+        raise mock.Error("CustomerNotFound", f"no customer {email}")
+    return customer
+
+def helpdesk(req, ctx):                   # HTTP mock
+    if req.method == "POST" and req.path.endswith("/replies"):
+        return mock.Response(201, json={"id": f"reply-{req.index}"})
+    return None                           # anything else: 501, logged as unmatched
+
+class SupportEval(EvalRunner):
+    mocks = {
+        "crm.get_customer": get_customer,
+        "https://helpdesk.example.com/api": mock.http(helpdesk, base_url_env="HELPDESK_API_URL"),
+    }
+
+    async def verify(self, ctx):
+        posts = [c for c in ctx.mocks.calls("https://helpdesk.example.com/api")
+                 if c["request"]["method"] == "POST"]
+        return {"posted": len(posts) == 1}
+```
+
+Modeli gerçek tutun. Uygulamanın LLM çağrıları test edilen modele gitmelidir. Hazır bir yanıt yalnızca harness'i test eder.
+
+## HTTP mock'ları
+
+Anahtar, API'nin base URL'sidir: isteğe bağlı bir yol içeren bir host. `mock.http(handler, base_url_env="HELPDESK_API_URL")` her denemede o ortam değişkenini mock'un URL'sine ayarlar. Uygulamanızın mevcut base-URL ayarını ona yönlendirin. Uygulama satıcının URL'sini sabit kodluyorsa önce uygulamayı URL'yi yapılandırmadan okuyacak şekilde değiştirin.
+
+Handler `req` ve `ctx` alır. `req` şunları içerir:
+
+- `method`, `headers` ve `body`;
+- `path`: host'tan sonraki her şey;
+- `query`: listelerden oluşan bir dict;
+- `text()` ve `json()`;
+- `index`: bu mock'un bu çağrıdan önce kaç çağrı aldığı.
+
+Handler şunlardan birini yapar:
+
+- Durum `200` ile gönderilen bir JSON değeri döndürür.
+- `mock.Response(status, json=..., text=..., body=..., headers=...)` döndürür.
+- İşlemediği bir istek için `None` döndürür veya `mock.Unmatched` fırlatır. Uygulama `501` alır ve istek eşleşmemiş olarak günlüğe yazılır.
+- O hatayla `500` yanıtı vermek için `mock.Error(type, message)` fırlatır.
+
+## Fonksiyon mock'ları
+
+Uygulamanız, anahtarı bir mock olan gözlemlenen bir fonksiyonu çağırabilir. O zaman uygulamanın Laminar SDK'sı yanıtı mock sunucusundan ister. Handler ne derse onu döndürür veya fırlatır. Fonksiyonun kendisi çalışmaz. Trace'te fonksiyonun span'i mock'lanmış olarak işaretlenir.
+
+Anahtar, gözlemlenen fonksiyonun mock anahtarıdır. Mock anahtarı yoksa span adıdır; o da yoksa fonksiyon adıdır. Örneğin:
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript Example: src/incidents.ts
+    import { observe } from "@lmnr-ai/lmnr";
+
+    // The span name is the mock key: "incidents.list_recent".
+    export const listRecentIncidents = async (days: number) =>
+      observe({ name: "incidents.list_recent", spanType: "TOOL" }, async (sinceDays: number) => {
+        const response = await fetch(`${process.env.INCIDENTS_API_URL}/v1/incidents?since_days=${sinceDays}`);
+        return response.json();
+      }, days);
+    ```
+
+    `observe({ mockKey: "..." })` başka bir anahtar ayarlar. `mockable: false` bir fonksiyonun her zaman çalışmasını sağlar.
+  </Tab>
+  <Tab title="Python">
+    ```python Example: app/crm.py
+    from lmnr import observe
+
+    @observe(name="crm.get_customer")  # the mock key
+    def get_customer(email: str) -> Customer: ...
+    ```
+
+    `@observe(mock_key="...")` başka bir anahtar ayarlar. `mockable=False` bir fonksiyonun her zaman çalışmasını sağlar.
+  </Tab>
+</Tabs>
+
+Handler `call` ve `ctx` alır. `call.args`, konumsal argümanların sırayla listesidir:
+
+- TypeScript'te bunlar geçirildiği haliyle argümanlardır.
+- Python'da bunlar tüm konumsal parametrelerdir; varsayılanlar doldurulmuş ve `self` çıkarılmıştır. Python'un yalnızca anahtar sözcüklü argümanları `call.kwargs` içindedir.
+
+Handler:
+
+- Fonksiyonun dönüş değerini döndürür. Python'da değer, uyuyorsa fonksiyonun dönüş anotasyonuna dönüştürülür; örneğin bir pydantic modeli veya bir dataclass.
+- Fonksiyonun hata fırlatması için `mock.Error(type, message)` fırlatır. Uygulamada hata, o `type` ve `message` ile bir `MockedError` olur. `lmnr` ve `@lmnr-ai/lmnr` `MockedError` dışa aktarır.
+- Gerçek fonksiyonu çalıştırmak için `mock.PASSTHROUGH` döndürür.
+
+Fonksiyon mock'ları bir TypeScript uygulamasında `@lmnr-ai/lmnr` 0.9.8 veya sonrası, bir Python uygulamasında `lmnr` 0.9.3 veya sonrası ister. Daha eski bir SDK ile gerçek fonksiyon çalışır. TypeScript'te yalnızca `async` olarak bildirilen fonksiyonları mock'layın. Her iki SDK'da da generator'lar mock'lanamaz.
+
+Bir fonksiyon mock'u gerçek çağrıya geri düşmez. Mock sunucusuna ulaşılamazsa veya handler çökerse fonksiyon `MockFailure` türünde bir `MockedError` fırlatır. Handler'ın traceback'i denemenin `agent/mocks.log` dosyasındadır.
+
+## Handler'lar ne alır
+
+Her iki tür handler da aynı `ctx` nesnesini alır:
+
+- `ctx.case.fixture_json(path)`, `fixture_text(path)` ve `fixture_bytes(path)`, `verify()` içindeki gibi vakanın `tests/fixtures/` klasörünü okur. Her vakanın mock verisini oraya, `expected.json` yanına koyun. `environment/` içine koymayın, çünkü ajan oradaki dosyaları okuyabilir.
+- `ctx.case.name` ve `ctx.case.metadata` vakayı tanımlar.
+- `ctx.state`, tüm handler'ların paylaştığı, deneme başına bir dict'tir. Önceki çağrıları hatırlaması gereken mock'larda kullanın.
+- `ctx.calls` bu anahtarın önceki çağrılarını listeler.
+- `ctx.env` denemenin ortamıdır.
+
+Çağrılar birer birer işlenir. Bu yüzden `index`, `calls` ve `state` bir vakanın her çalıştırmasında aynıdır.
+
+## Handler'lar nerede çalışır
+
+Handler'lar denemenin konteynerinde, bir mock sunucusunda çalışır. Sunucu servislerden sonra ve `setup()` öncesinde başlar. Handler'lar üst düzey fonksiyonlar olmalıdır; senkron veya asenkron. Bunları `eval.py` içine veya `evals/` altındaki bir modüle, örneğin `evals/_shared/mocks.py` içine koyun. Lambda'lar ve metotlar çalışmaz.
+
+Mock sunucusu `eval.py` dosyasını konteynerde içe aktarır. Bu yüzden `eval.py` dosyasının üstte içe aktardığı paketlerin orada da kurulu olması gerekir. Varsayılan olarak sunucu, host üzerindeki `eval.py` ile aynı paketleri alır: `evals/pyproject.toml` içindekiler ve `eval.py` dosyasının PEP 723 bloğundakiler. Bunlar uygulamanızın ortamına değil, `/opt/lmnr` altındaki Laminar katmanına gider.
+
+Farklı bir liste kurmak için runner üzerinde `mock_dependencies` ayarlayın. Varsayılan listeye eklemek için onu `[mock.PROJECT_DEPENDENCIES, "extra-package"]` olarak ayarlayın.
+
+Sunucu başladıktan sonra handler'lar ve vakanın fixture'ları yalnızca belleğinde bulunur. Bu yüzden ajan onları konteynerden okuyamaz.
+
+## Çağrı günlüğüyle notlayın
+
+`verify()` içinde `ctx.mocks.calls(key)` bir mock'un çağrılarını sırayla listeler. Her çağrının `request`, `outcome`, `response`, `index` ve `ts` alanları vardır. `ctx.mocks.all()` tüm çağrıları listeler. `ctx.mocks.unmatched()` hiçbir handler'ın yanıtlamadığı HTTP isteklerini listeler. Bu tür istekler genellikle mock'un uygulamanızın kullandığı bir rotayı kaçırdığı anlamına gelir.
+
+Günlük `/logs/artifacts/mocks.jsonl` olarak kaydedilir; bu yüzden [ayrı bir doğrulayıcıyla](/tr/agent-evaluations/eval-runner#ayrı-bir-konteynerde-notlayın) da çalışır. Yerel bir çalıştırmada her denemenin `artifacts/logs/artifacts/` klasöründedir.
+
+Runner, her komutun ortamında `LMNR_MOCK_URL` ve her `base_url_env` değerini ayarlar. Uygulamanız `env -i` gibi açık bir ortamla başlatılıyorsa bu değişkenleri, servislerin URL'leri gibi geçirin.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Servisler" href="/tr/agent-evaluations/services" icon="database">
+    Bir mock yerine gerçek veritabanını veya simüle edilmiş bir SaaS API'sini çalıştırın.
+  </Card>
+  <Card title="Üretimle eşleştirin" href="/tr/agent-evaluations/production-harness" icon="server">
+    Neyi gerçek çalıştıracağınız, neyi simüle edeceğiniz ve neyi mock'layacağınız.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Trajectory'yi yakalayın" href="/tr/agent-evaluations/trajectories" icon="route">
+    Uygulamanın LLM ve araç çağrılarını her denemenin trace'ine alın.
+  </Card>
+</CardGroup>

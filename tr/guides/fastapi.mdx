@@ -1,0 +1,211 @@
+---
+title: Laminar ile FastAPI'de LLM çağrılarını izleme
+sidebarTitle: FastAPI'de LLM çağrılarını izleme
+---
+
+## Genel bakış
+
+Şunları yapan bir FastAPI uygulaması oluşturacağız:
+1. Destek talebi gönderimlerini kabul eder
+2. Talebi sınıflandırmak için bir LLM kullanır
+3. Sınıflandırma sonucunu döndürür
+4. Tüm süreci Laminar ile izler
+
+## Kurulum
+
+GitHub [deposundaki](https://github.com/lmnr-ai/lmnr-python/tree/main/examples/fastapi-app) örnek uygulamayı da kullanabilirsiniz.
+
+Alternatif olarak, temiz bir kurulum için aşağıdaki adımları izleyin:
+
+<Steps>
+<Step title="Bağımlılıkları yükleyin">
+
+Önce gerekli paketleri yükleyelim:
+
+<CodeGroup>
+```bash uv
+uv add fastapi uvicorn openai lmnr python-dotenv
+```
+```bash pip
+pip install -U fastapi uvicorn openai lmnr python-dotenv
+```
+</CodeGroup>
+
+</Step>
+
+<Step title="Ortam kurulumu">
+
+API anahtarlarınızla bir `.env` dosyası oluşturun:
+
+```bash
+LMNR_PROJECT_API_KEY="your-laminar-project-api-key"
+OPENAI_API_KEY="your-openai-api-key"
+```
+
+</Step>
+
+<Step title="Proje yapısı">
+
+Aşağıdaki proje yapısını oluşturun:
+
+```
+fastapi-app/
+├── .env
+├── requirements.txt
+└── src/
+    ├── main.py
+    ├── llm.py
+    └── schemas.py
+```
+
+</Step>
+</Steps>
+
+## Uygulama
+
+Laminar izlemesiyle FastAPI uygulamamızı oluşturalım. Kodu üç dosyaya böleceğiz:
+
+### 1. schemas.py
+
+Bu dosya, istek ve yanıt için Pydantic modellerini içerecek.
+
+```python schemas.py
+from enum import Enum
+from pydantic import BaseModel
+
+class TicketCategory(str, Enum):
+    REFUND = "REFUND"
+    BUG = "BUG"
+    QUESTION = "QUESTION"
+    OTHER = "OTHER"
+
+class Ticket(BaseModel):
+    title: str
+    description: str
+    customer_email: str
+
+class TicketClassification(BaseModel):
+    category: TicketCategory
+    reasoning: str
+```
+
+### 2. llm.py
+
+Bu dosya, LLM'yi işleyen mantığı içerecek. Üretimdeki bir uygulamada bu, sınıflar, yönlendirme vb. içeren çok daha büyük bir modül olacaktır.
+
+Şimdilik yalnızca bir OpenAI çağrısını işleyen bir fonksiyonumuz olacak.
+
+```python llm.py
+from dotenv import load_dotenv
+from lmnr import observe
+from openai import OpenAI
+from schemas import Ticket, TicketCategory, TicketClassification
+
+import os
+
+load_dotenv(override=True)
+
+client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+@observe()
+def model_classify_ticket(ticket: Ticket) -> TicketClassification:
+    response = client.beta.chat.completions.parse(
+        model="gpt-5.6-luna",
+        response_format=TicketClassification,
+        messages=[
+            {
+                "role": "system",
+                "content": """You are a support ticket classifier.
+Classify the ticket that a user sends you""",
+            },
+            {
+                "role": "user",
+                "content": f"""Title: {ticket.title}
+Description: {ticket.description}
+Customer Email: {ticket.customer_email}""",
+            },
+        ],
+    )
+    
+    return response.choices[0].message.parsed or TicketClassification(
+        category=TicketCategory.OTHER,
+        reasoning=response.choices[0].message.content,
+    )
+```
+
+### 3. main.py
+
+Bu dosya, FastAPI uygulamasını işleyen mantığı içerecek.
+
+<Note>
+Laminar, uygulamanın giriş noktasında bir kez başlatılmalıdır.
+FastAPI için bu genellikle `main.py` dosyasıdır, `app` oluşturulmadan hemen önce.
+</Note>
+
+```python main.py {4,9,10}
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from llm import model_classify_ticket
+from lmnr import Laminar
+from schemas import Ticket, TicketClassification
+
+load_dotenv(override=True)
+
+# Laminar must be initialized once, preferably at the entry point of the application
+Laminar.initialize()
+
+app = FastAPI()
+
+@app.post("/api/v1/tickets/classify", response_model=TicketClassification)
+async def classify_ticket(ticket: Ticket):
+    try:
+        classification = model_classify_ticket(ticket)
+        print(classification)
+        return classification
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+```
+
+## Uygulamayı çalıştırma
+
+FastAPI sunucusunu başlatın:
+
+```bash
+uvicorn src.main:app --reload --port 8011
+```
+
+## API'yi test etme
+
+API'yi curl ile test edebilirsiniz:
+
+```bash
+curl --location 'localhost:8011/api/v1/tickets/classify' \
+--header 'Content-Type: application/json' \
+--data-raw '{
+    "title": "Can'\''t access my account",
+    "description": "I'\''ve been trying to log in for the past hour but keep getting an error message",
+    "customer_email": "user@example.com"
+}'
+```
+
+## Trace'leri görüntüleme
+
+Bir istek yaptıktan sonra trace'leri Laminar dashboard'unuzda https://laminar.sh adresinde görüntüleyebilirsiniz. Trace şunları gösterir:
+
+1. Talep sınıflandırma fonksiyonunun yürütülmesi
+1. OpenAI API çağrısı
+
+## Gösterilen temel özellikler
+
+1. **Otomatik izleme**: Laminar, OpenAI çağrılarını ve `@observe` ile işaretlenmiş fonksiyonları otomatik olarak izler
+1. **Token kullanımı**: Laminar, her OpenAI çağrısı için kullanılan token'ları otomatik olarak hesaplar
+1. **Maliyet tahmini**: Laminar, her OpenAI çağrısının maliyetini otomatik olarak tahmin eder
+
+## Sorun giderme
+
+Sorunlarla karşılaşırsanız:
+
+- API anahtarlarınızın `.env` dosyasında doğru ayarlandığını ve dosyanın doğru yüklendiğini kontrol edin
+- Laminar'ın düzgün başlatıldığını doğrulayın
+- Tüm bağımlılıkların yüklü olduğundan emin olun
+- Uygulama hataları için FastAPI günlüklerini inceleyin

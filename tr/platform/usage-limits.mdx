@@ -1,0 +1,130 @@
+---
+title: Veri ve Signals için kullanım uyarıları ve kesin limitler
+sidebarTitle: Kullanım limitleri
+---
+
+Laminar, çalışma alanı başına iki şeyi ölçer: **veri alımı**, projelerinizin gönderdiği trace verisi, GB cinsinden, ve **Signals kullanımı**, [Signal](/tr/signals/introduction) çalıştırmalarının token maliyeti, USD cinsinden. **Kullanım limitleri ikisini de denetlemenizi sağlar**: e-posta uyarıları, kullanım bir eşiğe ulaştığında çalışma alanı sahiplerine haber verir; kesin limitler ise kullanım bir tavana ulaştığında yeni veriyi veya Signal çalıştırmalarını durdurur. İkisi de çalışma alanındaki her projenin kullanımını sayar ve her fatura döneminin başında sıfırlanır.
+
+İkisini de **Workspace settings** altındaki **Settings > Usage** üzerinden yapılandırın. Sayfanın üstü, geçerli fatura dönemi için tahmini faturayı, sıfırlanmasına kalan gün sayısını ve ölçer başına günlük bir grafiği gösterir. **Email warnings** ve **Hard limits** aşağıdadır.
+
+<Note>
+  Kullanım uyarıları ve kesin limitler, Laminar Cloud'da Pro, Scale ve Enterprise planlarındaki çalışma alanı sahipleri için kullanılabilir. Free planın değiştiremeyeceğiniz sabit limitleri vardır: bkz. [Free plan limitleri](#free-plan-limitleri).
+</Note>
+
+## Kullanıma neler sayılır
+
+| Ölçer | Birim | Ne sayılır | Dahil olan |
+|---|---|---|---|
+| **Data ingestion** | GB | Bu fatura döneminde çalışma alanındaki her projenin aldığı trace verisi. | Free'de 1 GB, Pro'da 3 GB, Scale'de 100 GB; sıkıştırmadan sonra ölçülür. Ücretli planlar bunun üzerindeki kullanımı aşım tarifesiyle faturalandırır: Pro'da GB başına \$2, Scale'de GB başına \$1. |
+| **Signals usage** | USD | Bu fatura dönemindeki her Signal çalıştırmasının token maliyeti: canlı tetikleyiciler ve backfill'ler. | Scale'de her fatura döneminde \$50. Pro, Signals'ı ilk token'dan itibaren token başına faturalandırır; Free, Signals içermez. Token tarifeleri [fiyatlandırma sayfasındadır](https://laminar.sh/pricing). |
+
+Usage sayfasındaki tahmini fatura, dahil edilen verinin ne kadarının kaldığını ve Scale'de dahil edilen Signals kullanımının ne kadarının kaldığını gösterir.
+
+Eşikler ve limitler, fatura dönemi için her zaman **sıfırdan toplam kullanımı** sayar. Dahil edilen kullanım onları kaydırmaz: Scale'de 50 GB'lık bir uyarı, dahil edilen miktarın 50 GB ötesinde değil, toplam 50 GB alımda tetiklenir.
+
+14 günlük Pro denemesinde veri alımı ve Signals kullanımı sınırlanmaz ve faturalandırılmaz. Kullanımı yalnızca sizin ayarladığınız kesin limitler durdurur.
+
+## E-posta uyarıları
+
+Bir e-posta uyarısı, fatura dönemi için toplam kullanım bir eşiğe ulaştığında tüm çalışma alanı sahiplerine e-posta gönderir. Her eşik, fatura dönemi başına en fazla bir kez tetiklenir. Ölçer başına birkaç eşik ekleyebilirsiniz, örneğin bir bütçenin %50, %80 ve %100'ü.
+
+<Frame caption="Settings > Usage > Email warnings: iki veri eşiği ve iki Signals eşiği, her biri X ile kaldırılabilir">
+  <img src="/images/usage/email-warnings.png" alt="8 GB ve 9,5 GB veri alımı eşikleri ile 25 USD ve 50 USD Signals kullanımı eşikleri olan, her birinde Add düğmesi bulunan Email warnings bölümü" />
+</Frame>
+
+### Uyarı ekleme
+
+<Steps>
+  <Step title="Settings > Usage sayfasını açın">
+    Proje kenar çubuğunda **Settings**'e gidin ve **Workspace settings** altında **Usage**'ı seçin.
+  </Step>
+  <Step title="Ölçerde Add'e tıklayın">
+    **Email warnings** içinde **Data ingestion** veya **Signals usage** üzerinde **+ Add**'e tıklayın.
+  </Step>
+  <Step title="Eşiği girin">
+    Veri için GB, Signals için USD cinsinden bir eşik yazın ve **Add threshold**'a tıklayın. Eşik, diğerlerinin yanında bir çip olarak görünür.
+
+    <Frame caption="75 USD'lik bir Signals uyarısı ekleme">
+      <img src="/images/usage/add-warning.png" alt="Threshold (USD) 75 olarak ayarlanmış ve Add threshold düğmesi olan Signals usage üzerindeki eşik ekleme penceresi" />
+    </Frame>
+  </Step>
+</Steps>
+
+Bir ölçerdeki her eşik benzersiz olmalıdır. Bir uyarıyı kaldırmak için çipindeki **X**'e tıklayın.
+
+### E-posta ne söyler
+
+Kullanım bir eşiği aştığında her çalışma alanı sahibi, **Usage warning: Signals cost reached \$50.00 – Acme** veya **Usage warning: Data ingestion reached 8.00 GB – Acme** gibi bir konuyla e-posta alır. E-posta eşiği, geçerli kullanımı ve planı gösterir ve **View usage** ile Usage sayfasına bağlanır.
+
+Pro veya Scale'e yükselttiğinizde Laminar, planın dahil ettiği miktarlarda uyarılar ekler: Pro'da 3 GB veri, Scale'de 100 GB veri ve \$50 Signals kullanımı. Bu e-postalar, çalışma alanının planın dahil ettiği her şeyi kullandığını ve ek kullanımın artık aşım tarifesiyle faturalandırıldığını söyler. Pro çalışma alanları ayrıca 40 GB veri ve \$25 Signals kullanımında uyarı alır; böylece büyük bir aşım fark edilmeden birikmez. Bunların herhangi birini diğer uyarılar gibi kaldırabilir veya değiştirebilirsiniz.
+
+Bir uyarı yalnızca bildirir. Kullanımı durdurmak için bir kesin limit ayarlayın.
+
+## Kesin limitler
+
+Bir kesin limit, fatura dönemi için kullanımı sınırlar. **Kullanım limite ulaştığında Laminar, bir sonraki fatura dönemi başlayana veya limiti yükseltip kaldırana kadar yeni veri alımını ya da yeni Signal çalıştırmalarını reddeder.**
+
+<Frame caption="Settings > Usage > Hard limits: Scale çalışma alanında 25 GB veri tavanı ve 100 USD Signals tavanı">
+  <img src="/images/usage/hard-limits.png" alt="Data ingestion 25 GB olarak ayarlanmış, Included: 10 GB etiketli ve Signals usage 100 USD olarak ayarlanmış, kaldırma düğmesi olan Hard limits bölümü" />
+</Frame>
+
+Ücretli planların varsayılan olarak kesin limiti yoktur. Limit olmadan, dahil edilen miktarın üzerindeki kullanım aşım tarifesiyle faturalandırılır.
+
+### Limit ayarlama
+
+1. **Settings > Usage > Hard limits** içinde **Data ingestion** (GB) veya **Signals usage** (USD) alanına bir değer yazın. Boş bir alan **No limit** gösterir.
+2. **Save**'e tıklayın.
+
+Bir limiti kaldırmak için alanın yanındaki kırmızı **X**'e tıklayın. Değişiklikler kısa sürede geçerli olur; limiti yükseltmek veya kaldırmak kullanımın hemen devam etmesini sağlar.
+
+### Dahil edilen verinizin altındaki limitler
+
+Bir kesin limit, uyarı gibi sıfırdan sayar. Planınızın dahil ettiği miktarın altında bir veri limiti ayarlarsanız, planınızın kapsadığı tüm veriyi kullanmadan alım durur. Form, durum buysa bunu size söyler:
+
+<Frame caption="Planın dahil ettiği verinin altındaki bir veri limiti: form, kapsanan kullanımın engelleneceğini belirtir">
+  <img src="/images/usage/hard-limit-below-included.png" alt="5 GB olarak ayarlanmış Data ingestion kesin limit alanı, Save düğmesi ve limitin planda dahil edilen 10 GB'ın altında olduğunu belirten bir not" />
+</Frame>
+
+### Bir limite ulaşıldığında ne olur
+
+**Veri alımı.** Laminar, çalışma alanındaki her projeden gelen yeni trace dışa aktarmalarını reddeder. HTTP üzerinden OTLP `403`, gRPC ise `RESOURCE_EXHAUSTED` döndürür; ikisi de `Workspace data limit exceeded` iletisiyle. Limit etkinken gönderilen span'ler saklanmaz.
+
+**Signals kullanımı.** Signals yeni trace'leri değerlendirmeyi bırakır; canlı tetikleyiciler yeni çalıştırma veya olay üretmez. Kuyruğa alınmış ama başlamamış çalıştırmalar, Signal'in **Overview** sekmesinin **Runs** bölümünde **Failed** olarak görünür. Zaten süren çalıştırmalar biter, bu yüzden kullanım limitin biraz üzerine çıkabilir. Bir [backfill](/tr/signals/quickstart#geriye-dönük-çalıştırma-geçmiş) başlatmak şu hatayla başarısız olur:
+
+```
+Signal cost limit exceeded. Your workspace has used $100.00 of the $100.00 signal budget allowed this billing period.
+```
+
+Zaten saklanmış trace'ler ve oluşturulmuş olaylar etkilenmez. Onları açmaya, aramaya ve sorgulamaya devam edebilirsiniz.
+
+Bir limite ulaşıldığında her çalışma alanı sahibi, **Usage limit reached: Data ingestion – Acme** veya **Usage limit reached: Signals cost – Acme** konulu bir e-posta alır. Limiti, geçerli kullanımı ve **Paused** durumunu gösterir ve **Manage limit** ile Usage sayfasına bağlanır. Laminar bu e-postayı her ölçer için fatura dönemi başına bir kez gönderir. Limiti geçerli kullanımın üzerine çıkarırsanız ve çalışma alanı dönem içinde yeni limite sonra ulaşırsa başka bir e-posta alırsınız.
+
+### Kullanımı sürdürme
+
+Bir sonraki fatura dönemi başladığında kullanım kendiliğinden devam eder. Daha erken sürdürmek için limiti geçerli kullanımın üzerine çıkarın veya **Settings > Usage** içinde kaldırın. Limit etkinken reddedilen veri geri getirilmez; o penceredeki trace'ler eksik kalır.
+
+## Free plan limitleri
+
+Free plan hiç faturalandırılmaz, bu yüzden yapılandırılabilir limitler yerine sabit kesin limitleri vardır:
+
+- **Veri alımı**, çalışma alanı fatura dönemi için dahil edilen 1 GB'a ulaştığında durur; ücretli plan limitiyle aynı `403` ve `RESOURCE_EXHAUSTED` hatalarıyla.
+- **Signals** dahil değildir. Signals yeni trace'lerde çalışmaz ve bir backfill başlatmak `Signals aren't included in the Free plan. Upgrade to Pro or Scale to use Signals.` ile başarısız olur.
+
+1 GB'dan fazla almak veya Signals çalıştırmak için çalışma alanını [fiyatlandırma sayfasından](https://laminar.sh/pricing) yükseltin. Ücretli planlar kendi uyarılarınızı ve limitlerinizi ayarlamanıza izin verir.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her trace'ten çıkarılacak sonuçları ve hataları tanımlayın.
+  </Card>
+  <Card title="Signals hızlı başlangıç" href="/tr/signals/quickstart">
+    Bir Signal oluşturun, canlı trafikte çalıştırın ve geçmiş trace'leri backfill edin.
+  </Card>
+  <Card title="Uyarılar" href="/tr/signals/alerts">
+    Bir Signal bir olay algıladığında Slack'te veya e-postayla bildirim alın.
+  </Card>
+  <Card title="Fiyatlandırma" href="https://laminar.sh/pricing">
+    Plan başına dahil edilen veri, aşım tarifeleri ve Signals token fiyatlandırması.
+  </Card>
+</CardGroup>

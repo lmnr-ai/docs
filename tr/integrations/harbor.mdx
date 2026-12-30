@@ -1,0 +1,183 @@
+---
+title: Harbor ajan değerlendirmeleri
+sidebarTitle: Harbor
+description: "harbor run komutuna tek bir bayrak ekleyin ve her denemeyi, Claude Code, Codex veya kendi ajanınız için tam bir ajan transcript'i olan skorlanmış bir veri noktası olarak okuyun."
+---
+
+Laminar'ın [Harbor](https://www.harborframework.com) için bir eklentisi vardır, böylece `harbor run` ile zaten başlattığınız çalıştırmalar Laminar'da [değerlendirme](/tr/evaluations/introduction) olarak görünür. Her deneme, ajanın LLM çağrıları ve araç çağrılarıyla kendi trace'ini alır, doğrulayıcının ödülleri skor olur ve aynı veri kümesindeki çalıştırmalar birlikte grafiklenir. Böylece yeni bir ajanın veya modelin skoru değiştirip değiştirmediğini görebilirsiniz.
+
+Harbor, ajanları sandbox ortamlarda değerlendirmek için bir framework'tür: Claude Code, Codex veya kendi ajanınız gibi bir ajanı Terminal-Bench gibi bir veri kümesinde çalıştırır, ardından sonucu skorlamak için her görevin doğrulayıcısını çalıştırır. Laminar eklentisi Harbor'ın iş ve deneme olaylarına bağlanır. Ajanınızı veya görevlerinizi değiştirmezsiniz.
+
+<Tip>
+Kendi ürününüzü değerlendirmek için [Ajan değerlendirmeleri](/tr/agent-evaluations/introduction) sayfasına bakın. Orada gerçek uygulamanız ve servisleri bir container içinde çalışır ve her vaka kendi verisiyle tohumlanır. Her veri kümesini tek bir `eval.py` içinde tanımlarsınız. `lmnr-cli eval run` imajı oluşturur ve Harbor'ı bu eklentiyle çalıştırır. Denemeleri Laminar'ın bulut sandbox'larında da çalıştırabilir.
+</Tip>
+
+## Başlarken
+
+<Steps>
+  <Step title="Laminar SDK'yı Harbor'ın yanına yükleyin">
+    `lmnr` paketini `harbor` ile aynı Python ortamına yükleyin:
+
+    <CodeGroup>
+    ```bash uv
+    uv add lmnr
+    ```
+    ```bash pip
+    pip install lmnr
+    ```
+    </CodeGroup>
+
+    Harbor'ı `uv tool install harbor` ile yüklediyseniz, bunun yerine `lmnr` paketini o araç ortamına ekleyin:
+
+    ```bash
+    uv tool install harbor --with lmnr
+    ```
+
+    Harbor'ın eklentiyi aldığını kontrol edin:
+
+    ```bash
+    harbor plugins list
+    ```
+
+    Çıktı, `laminar` öğesini `lmnr.integrations.harbor:LaminarPlugin` içe aktarma yoluyla listeler.
+  </Step>
+  <Step title="Proje API anahtarınızı ayarlayın">
+    ```bash
+    export LMNR_PROJECT_API_KEY=your-project-api-key
+    ```
+
+    Anahtarı Laminar'da **Project Settings → Project API keys** bölümünden alın.
+  </Step>
+  <Step title="Harbor'ı eklentiyle çalıştırın">
+    Her zamanki komutunuza `--plugin laminar` ekleyin:
+
+    ```bash
+    harbor run --dataset terminal-bench@2.0 \
+      --agent claude-code \
+      --model anthropic/claude-sonnet-5 \
+      --plugin laminar
+    ```
+
+    Eklenti, iş başladığında değerlendirmeye bir bağlantı günlüğe yazar. Denemeler bittikçe Laminar'da görünür.
+  </Step>
+</Steps>
+
+## TypeScript veya başka herhangi bir dilde yazılmış ajanlar
+
+Harbor eklentileri Python'dan yükler, bu yüzden Laminar eklentisi `@lmnr-ai/lmnr` içinde değil, Python SDK'sında (`lmnr`) gelir. Bu, hangi ajanları değerlendirebileceğinizi sınırlamaz. Eklenti, ajan sürecini değil, Harbor'ın deneme sonuçlarını ve ajanın [ATIF](https://docs.harborframework.com/agents/atif) yörüngesini okur, böylece Harbor'ın çalıştırabildiği her ajanı raporlar:
+
+- Claude Code, Gemini CLI, OpenCode ve Harbor'ın Node çalışma zamanındaki `langgraph` ajanı gibi Node.js ve TypeScript ajanları.
+- Python ajanları ve Harbor'ın sandbox'larında çalıştırabildiği başka herhangi bir dildeki ajanlar.
+
+Bir TypeScript ajanı için yine `lmnr` paketini `harbor` yanında `pip` ile yüklersiniz. Sandbox içine hiçbir şey yüklenmez.
+
+## Laminar'da gördükleriniz
+
+Her Harbor işi bir değerlendirme olur ve her deneme onun içinde bir veri noktası olur.
+
+| Harbor | Laminar |
+| --- | --- |
+| İş | İşin adını taşıyan değerlendirme. İş kimliği, iş adı ve ajanlar metadata'sında saklanır. |
+| Veri kümesi, ör. `terminal-bench@2.0` | Değerlendirme [grubu](/tr/evaluations/comparing-runs#çalıştırmaları-karşılaştırmak-için-gruplayın), böylece aynı veri kümesindeki çalıştırmalar birlikte grafiklenir. |
+| Deneme | Veri noktası. `data`, görev adını ve talimatı tutar. |
+| Doğrulayıcı ödülleri | Skorlar, her ödül anahtarı için bir tane (örneğin `reward`). |
+| Ajanın son mesajı | Executor çıktısı. |
+| Ajan, model, deneme URI'si, istisna türü | Veri noktası metadata'sı. |
+
+Her deneme kendi trace'idir. Kök `EVALUATION` span'i denemenin ödüllerini ve deneme başarısız olduysa istisnayı tutar. Altında, Harbor'ın kendi zamanlamalarıyla denemenin aşamaları için dört span vardır:
+
+- `environment_setup`
+- `agent_setup`
+- `agent`, ajanın toplam token'ları ve maliyetiyle bir `EXECUTOR` span'i.
+- `verifier`, çıktısı ödüller olan bir `EVALUATOR` span'i.
+
+Ajan bir ATIF yörüngesi yazdığında (deneme dizininde `agent/trajectory.json`), eklenti onu `agent` span'inin altında yeniden oynatır. Her model turu, model, sağlayıcı, mesajlar, token'lar ve maliyetle bir LLM span'i olur. Her araç çağrısı, argümanları ve sonucuyla bir TOOL span'i olur. Alt ajan yörüngeleri, onları başlatan araç çağrısının altında iç içe geçer. Bir veri noktasını açtığınızda ajanın çalıştırmasını span adları listesi olarak değil, bir [transcript](/tr/platform/viewing-traces) olarak okursunuz.
+
+<Frame caption="Laminar'da başarısız bir Harbor denemesi: ajanın model çağrıları ve komutları ile başarısızlığı açıklayan doğrulayıcı çıktısı.">
+<img src="/images/integrations/harbor-evaluation.png" alt="Başarısız bir denemenin trace'i ve doğrulayıcı çıktısı açık olan Laminar'daki Harbor değerlendirmesi" />
+</Frame>
+
+Sonuçların nasıl sayıldığına dair birkaç ayrıntı:
+
+- **Yeniden denemeler** aynı veri noktasının üzerine yazar, böylece Harbor'ın yeniden denediği bir deneme son denemeyi gösterir.
+- **Ödülsüz denemeler** (örneğin ajan doğrulayıcı çalışmadan önce çöktüyse) `0` skor alır. Harbor'ın ortalaması bunları aynı şekilde sayar, bu yüzden Laminar'daki ortalamalar Harbor'ınkilerle eşleşir.
+- **İptal edilen denemeler** skor almaz ve metadata'da `cancelled` olarak işaretlenir.
+- **Laminar ile konuşurken oluşan hatalar** günlüğe yazılır ve `fail_fast` ayarlamadığınız sürece Harbor çalıştırmasını durdurmaz.
+
+## Seçenekler
+
+Seçenekleri `harbor run` üzerinde `--pk key=value` ile geçirin. Çoğu seçenek bir ortam değişkeniyle de ayarlanabilir.
+
+| Seçenek | Ortam değişkeni | Varsayılan |
+| --- | --- | --- |
+| `project_api_key` | `LMNR_PROJECT_API_KEY` | Yok. Zorunlu. |
+| `evaluation_name` | `HARBOR_LAMINAR_EVALUATION` | Harbor iş adı |
+| `group_name` | `HARBOR_LAMINAR_GROUP` | Veri kümesi adı veya işin yoksa `harbor` |
+| `trajectory_spans` | | `true`. ATIF yörüngelerini yeniden oynatmayı atlamak için `false` ayarlayın. |
+| `fail_fast` | `HARBOR_LAMINAR_FAIL_FAST` | `false`. Laminar bir hata döndürdüğünde Harbor işini başarısız kılmak için `true` ayarlayın. |
+| `base_url` | `LMNR_BASE_URL` | Laminar Cloud |
+| `http_port`, `grpc_port` | | SDK varsayılanları |
+
+Örneğin, iki ajanı tek bir grupta karşılaştırmak için:
+
+```bash
+harbor run --dataset terminal-bench@2.0 --agent codex --model openai/gpt-5.6-sol \
+  --plugin laminar \
+  --pk evaluation_name=codex-gpt-5.6-sol \
+  --pk group_name=terminal-bench-agents
+```
+
+Birden fazla `--plugin` geçirirseniz, Laminar eklentisini `--pk laminar.group_name=terminal-bench-agents` ile hedefleyin.
+
+### Kendi sunucunuzda barındırılan Laminar
+
+Eklentiyi `base_url`, `http_port` ve `grpc_port` ile örneğinize yönlendirin. Bunlar [kendi sunucunuzda barındırılan değerlendirmeler](/tr/evaluations/self-hosted) ile aynı ayarlardır:
+
+```bash
+harbor run --dataset terminal-bench@2.0 --agent claude-code \
+  --model anthropic/claude-sonnet-5 \
+  --plugin laminar \
+  --pk base_url=http://localhost \
+  --pk http_port=8000 \
+  --pk grpc_port=8001
+```
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Başarısız bir denemeyi okuyun" href="/tr/platform/viewing-traces" icon="scroll-text">
+    Düşük skorlu bir veri noktasını açın ve nerede yanlış gittiğini görmek için ajanın çalıştırmasını transcript görünümünde okuyun.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırın" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Aynı gruptaki çalıştırmalar bir ilerleme grafiğini paylaşır ve iki çalıştırmayı yan yana karşılaştırabilirsiniz.
+  </Card>
+  <Card title="Hata kalıplarını izleyin" href="/tr/signals/introduction" icon="radar">
+    "ajan testleri çalıştırmadan vazgeçti" gibi bir sinyal tanımlayın ve her denemede sayın.
+  </Card>
+  <Card title="Denemeler arasında sorgulayın" href="/tr/platform/sql-editor" icon="database">
+    SQL düzenleyiciden, SQL API'den veya MCP sunucusundan hangi görevlerin her ajan için başarısız olduğunu sorun.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Claude Code" href="/tr/integrations/claude-code">
+    Claude Code oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="Codex" href="/tr/integrations/codex">
+    Codex CLI oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="OpenCode" href="/tr/integrations/opencode">
+    OpenCode kodlama ajanı oturumlarını izleyin.
+  </Card>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

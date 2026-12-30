@@ -1,0 +1,117 @@
+---
+title: Laminar'ı kendi sunucunda barındırma
+sidebarTitle: Genel bakış
+---
+
+Laminar [açık kaynaklıdır](https://github.com/lmnr-ai/lmnr), bu yüzden gözlemlenebilirlik ve hata ayıklama yığınının tamamını kendi altyapınızda çalıştırabilirsiniz. Yerel ve tek düğümlü kurulumlar için [Docker Compose](/tr/self-hosting/docker-compose) ile, üretim için [Kubernetes Helm chart](/tr/self-hosting/kubernetes) ile kendi sunucunuzda barındırın. Docker Compose hafif bir yığın çalıştırır (frontend, uygulama sunucusu, PostgreSQL, ClickHouse ve Quickwit); Helm chart tam üretim yığınını çalıştırır ve RabbitMQ, Redis ile ayrı bir işleme tüketicisi ekler.
+
+## OSS, Helm veya Laminar Cloud
+
+Laminar'ı çalıştırmanın dört yolu vardır. Kurumsal özelliklerin hangilerini içerdikleri, verilerinizin nerede durduğu ve birlikte gelen destek bakımından ayrılırlar. İzleme, arama, dashboard'lar, değerlendirmeler, debugger ve diğer açık kaynak özellikler hepsinde aynıdır.
+
+- **OSS**: [açık kaynak imajlar](https://github.com/lmnr-ai/lmnr), [Docker Compose](/tr/self-hosting/docker-compose) ile çalıştırılır. Kurumsal özellikler dahil değildir.
+- **Helm**: Enterprise Edition imajlarını çalıştıran [Kubernetes Helm chart](/tr/self-hosting/kubernetes). Kurumsal özellikler 30 günlük deneme süresince çalışır.
+- **Helm + lisans**: aynı chart, bir [kurumsal lisans anahtarı](#lisanslama-ve-imajlar) ile. Kurumsal özellikler deneme süresinden sonra da çalışmaya devam eder; öncelikli destek ve Laminar ekibinin kurulumu sizin yerinize işletmesi seçeneğini alırsınız (bkz. [Yönetilen kendi sunucunda barındırma](#yönetilen-kendi-sunucunda-barındırma)).
+- **Laminar Cloud**: [laminar.sh](https://laminar.sh) adresindeki tam yönetilen hizmet. Her şey dahildir ve sizin için güncel tutulur.
+
+### Özellik karşılaştırması
+
+"Deneme", özelliğin 30 günlük deneme süresince çalıştığı, ardından lisans anahtarı gerektiği anlamına gelir.
+
+| İzleme ve platform | OSS | Helm | Helm + lisans | Laminar Cloud |
+|---|:---:|:---:|:---:|:---:|
+| Trace alma (OTLP) | ✓ | ✓ | ✓ | ✓ |
+| Tam metin trace araması | ✓ | ✓ | ✓ | ✓ |
+| Özel dashboard'lar | ✓ | ✓ | ✓ | ✓ |
+| SQL düzenleyici | ✓ | ✓ | ✓ | ✓ |
+| CLI | ✓ | ✓ | ✓ | ✓ |
+| Değerlendirmeler | ✓ | ✓ | ✓ | ✓ |
+| Veri kümeleri | ✓ | ✓ | ✓ | ✓ |
+| Etiketleme kuyrukları | ✓ | ✓ | ✓ | ✓ |
+| Tarayıcı oturumu kaydı | ✓ | ✓ | ✓ | ✓ |
+| Ajan debugger | ✓ | ✓ | ✓ | ✓ |
+| [MCP sunucusu](/tr/platform/mcp) (SQL ve veri araçları) | ✓ | ✓ | ✓ | ✓ |
+
+| Yapay zeka özellikleri | OSS | Helm | Helm + lisans | Laminar Cloud |
+|---|:---:|:---:|:---:|:---:|
+| SQL-with-AI | ✓ | ✓ | ✓ | ✓ |
+| [Laminar Agent](/tr/platform/laminar-agent): trace ile sohbet, CLI ve `ask_agent` ile `get_trace_context` MCP araçları | - | Deneme | ✓ | ✓ |
+| Slack'te Laminar Agent | - | - | - | ✓ |
+| [Sinyaller](/tr/signals/introduction) | - | Deneme | ✓ | ✓ |
+| Sinyal olay kümeleri | - | Deneme | ✓ | ✓ |
+
+| Uyarılar ve entegrasyonlar | OSS | Helm | Helm + lisans | Laminar Cloud |
+|---|:---:|:---:|:---:|:---:|
+| E-posta uyarıları | - | Deneme | ✓ | ✓ |
+| [Slack](/tr/signals/alerts) uyarıları ve raporları | - | - | ✓ | ✓ |
+
+| Güvenlik ve işletim | OSS | Helm | Helm + lisans | Laminar Cloud |
+|---|:---:|:---:|:---:|:---:|
+| GitHub, Google ve Microsoft (Entra ID) ile oturum açma | ✓ | ✓ | ✓ | ✓ |
+| Okta ve Keycloak (OIDC) ile oturum açma | ✓ | ✓ | ✓ | - |
+| [Okta SCIM sağlama](/tr/self-hosting/okta-scim) | ✓ | ✓ | ✓ | - |
+| [Sunucu tarafı PII redaksiyonu](/tr/self-hosting/configuration#pii-redaksiyonu) | ✓ | ✓ | ✓ | ✓ |
+| Veriler sizin altyapınızda kalır | ✓ | ✓ | ✓ | - |
+| Yönetilen yükseltmeler | - | - | ✓ | ✓ |
+
+| Destek | OSS | Helm | Helm + lisans | Laminar Cloud |
+|---|:---:|:---:|:---:|:---:|
+| Topluluk (Discord) | ✓ | ✓ | ✓ | ✓ |
+| Öncelikli destek | - | - | ✓ | ✓ |
+| Laminar ekibi tarafından sizin için işletilir | - | - | ✓ | - |
+
+SAML ile oturum açma desteklenmez.
+
+<Note>
+Kendi sunucunda barındırılan bir kurulumda SQL-with-AI, trace ile sohbet ve Laminar Agent bir LLM sağlayıcı anahtarı ister; Sinyaller ise bir [LLM profili](/tr/platform/llm-profiles) ister. Laminar Cloud'da bunlar dahildir. Bkz. [Yapay zeka özellikleri ve LLM sağlayıcısı](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı).
+</Note>
+
+## Lisanslama ve imajlar
+
+Docker Compose, Apache 2.0 altında lisanslanan ve kurumsal özellikleri içermeyen açık kaynak imajları (`ghcr.io/lmnr-ai` üzerindeki `frontend` ve `app-server`) çalıştırır. Helm chart varsayılan olarak Enterprise Edition imajlarını (`ghcr.io/lmnr-ai` üzerindeki `frontend-ee`, `app-server-ee`, `frontend-ee-basepath` ve `pii-redactor-ee`) dağıtır. Bunlar [Laminar Enterprise License (Elastic License 2.0)](https://laminar.sh/policies/ee-license) altında lisanslanır.
+
+Kurumsal özellikler Sinyaller, sinyal olay kümeleri, uyarılar, Slack entegrasyonu ve Laminar Agent'tır (trace ile sohbet, CLI'daki ajan ve `ask_agent` ile `get_trace_context` MCP araçları). Enterprise Edition imajlarında bunlar 30 günlük deneme süresince çalışır. Deneme, lisanslama içeren bir sürümü ilk kez kurduğunuzda veya ona yükselttiğinizde başlar. Denemeden sonra lisans anahtarı gerekir. Slack entegrasyonu baştan lisans anahtarı ister. İzleme, arama, dashboard'lar, değerlendirmeler ve diğer açık kaynak özellikler anahtar olmadan çalışmaya devam eder ve hiçbir veri silinmez.
+
+Lisans anahtarı veya daha uzun bir deneme için [founders@lmnr.ai](mailto:founders@lmnr.ai) adresine yazın. Anahtarı kurulumunuza eklemek için [Kurumsal lisans](/tr/self-hosting/configuration#kurumsal-lisans) bölümüne bakın.
+
+## Yönetilen kendi sunucunda barındırma
+
+Kurumsal lisans anahtarıyla Laminar ekibi, kendi sunucunuzda barındırdığınız kurulumu sizin yerinize işletebilir. Bunu kendi AWS veya GCP hesabınızın içinde, ileri konuşlandırılmış bir modele yakın biçimde yaparız: verileriniz ve yığının tamamı sizin altyapınızda kalır; biz ortamınıza kapsamı sınırlı erişimle sağlama, ölçekleme, yükseltme ve günlük işletimi üstleniriz.
+
+Bu, platformu kendileri kurup bakımını yapmak istemeden kendi sunucunda barındırmanın veri yerleşimi ve uyumluluk avantajlarını isteyen ekipler içindir. Kurulumu ayarlamak için [bize yazın](mailto:founders@lmnr.ai).
+
+Yalnızca izlemeye başlamak istiyorsanız en hızlı yol [Laminar Cloud](https://laminar.sh)'dur: kaydolun, bir proje oluşturun, proje API anahtarını kopyalayın ve `LMNR_PROJECT_API_KEY` değerini ayarlayın. Bu bölümün geri kalanı Laminar'ı kendiniz çalıştırmayı anlatır.
+
+## Bir kurulum seçin
+
+<CardGroup cols={2}>
+  <Card title="Docker Compose" icon="container" href="/tr/self-hosting/docker-compose">
+    Yerel geliştirme ve küçük kurulumlar için tek düğümlü kurulum. Tek bir komut yığının tamamını ayağa kaldırır.
+  </Card>
+  <Card title="Kubernetes (Helm)" icon="server" href="/tr/self-hosting/kubernetes">
+    EKS veya GKE üzerinde üretim kurulumları. Kalıcı depolama, S3 destekli ClickHouse, yük dengeleyiciler ve TLS.
+  </Card>
+</CardGroup>
+
+## Kurulumunuzu yapılandırın
+
+Helm chart, ücretli ve isteğe bağlı her özelliği `laminar.yaml` içindeki değerlerle sunar. Tam yüzey için [yapılandırma referansına](/tr/self-hosting/configuration) bakın:
+
+- **[Yapay zeka özellikleri](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı)**: trace ile sohbet ve SQL-with-AI tek bir LLM sağlayıcısı üzerinden çalışır (Gemini, OpenAI veya Bedrock).
+- **[Sinyaller](/tr/self-hosting/configuration#sinyaller)**: doğal dilde sonuç ve hata çıkarımı; uygulamada eklediğiniz LLM profilleri üzerinde çalışır.
+- **[Kurumsal lisans](/tr/self-hosting/configuration#kurumsal-lisans)**: deneme süresinden sonra kurumsal özelliklerin çalışmaya devam etmesini sağlayan lisans anahtarı.
+- **[Slack bildirimleri](/tr/self-hosting/configuration#slack-bildirimleri)**: uyarılar ve raporlar; kurumsal lisans anahtarıyla Laminar Cloud üzerinden aracılık edilir.
+- **[Oturum açma sağlayıcıları](/tr/self-hosting/configuration#oturum-açma-sağlayıcıları)**: GitHub, Google, Microsoft (Entra ID), Okta ve Keycloak, ayrıca [Okta SCIM sağlama](/tr/self-hosting/okta-scim).
+- **[Giden bağlantılar](/tr/self-hosting/outbound-connections)**: kurulumun altyapınızın dışına yaptığı her bağlantı ve her birinin nasıl kapatılacağı.
+- **[Depolama](/tr/self-hosting/configuration#depolama)**, **[TLS ve ingress](/tr/self-hosting/configuration#tls-ve-ingress)**, **[PII redaksiyonu](/tr/self-hosting/configuration#pii-redaksiyonu)**, **[gizli bilgi yönetimi](/tr/self-hosting/configuration#gizli-bilgi-yönetimi)** ve **[imaj sabitleme](/tr/self-hosting/configuration#konteyner-imajları)**.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="İzlemeye başlayın" icon="play" href="/tr/tracing/introduction">
+    SDK'yı örneğinize yönlendirin ve ilk trace'lerinizi gönderin.
+  </Card>
+  <Card title="Trace'leri görüntüleyin" icon="eye" href="/tr/platform/viewing-traces">
+    Span adlarından oluşan bir ağaç yerine Transcript görünümünü okuyun.
+  </Card>
+</CardGroup>

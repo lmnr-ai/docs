@@ -1,0 +1,201 @@
+---
+title: Ajan değerlendirmelerinde Postgres, ClickHouse ve simüle API'ler çalıştırın
+sidebarTitle: Servisler
+---
+
+Servisler, uygulamanızın konuştuğu veritabanları, önbellekler ve üçüncü taraf API'lerdir. Her denemenin konteynerinde, uygulamanın yanında çalışırlar. Onları [runner](/tr/agent-evaluations/eval-runner) üzerinde bildirirsiniz. Bir [ajan değerlendirmesinin](/tr/agent-evaluations/introduction) her denemesinde `lmnr-cli` servisleri kodunuz çalışmadan önce başlatır. Migration'larını çalıştırır ve onları vakanın verisiyle tohumlar.
+
+Yerleşik servisler Postgres, ClickHouse ve Valkey'i kapsar. Slack, Linear ve GitHub gibi simüle SaaS API'leri [Rystic](https://www.rystic.ai) üzerinden gelir.
+
+Örneğin Postgres, ClickHouse, Valkey ve Slack kullanan bir uygulama aşağıdaki servisleri bildirir. Yalnızca kendi uygulamanızın kullandığı servisleri, çalıştırdığı sürümlerde bildirin.
+
+```python Example: evals/support/agent/eval.py
+from lmnr.evals import ClickHouse, EvalRunner, Postgres, Rystic, Valkey, case_fixture
+
+class SupportEval(EvalRunner):
+    services = [
+        Postgres("16", database="support", migrations="../../../migrations",
+                 seed=case_fixture("accounts.sql")),        # DATABASE_URL
+        ClickHouse("25.8", database="analytics",
+                   migrations="../../../clickhouse/migrations"),  # CLICKHOUSE_URL
+        Valkey("8"),                                         # REDIS_URL
+        Rystic("slack", version="0.0.31", seed=case_fixture("slack.json"),
+               env={"SLACK_API_URL": "{url}/api/"}),
+    ]
+```
+
+## Servisler nasıl çalışır
+
+- **İmaj oluşturulurken** `lmnr-cli` her servisin ikililerini, sabitlediğiniz sürümde satıcının resmi imajından kopyalar. Servisin migration'larını da imaja kopyalar. Uygulamanızdaki değişiklikler servisleri yeniden kurmaz.
+- **Her denemede, `setup()` öncesinde** tüm servisler paralel başlar. Her biri `127.0.0.1` üzerinde kendi işletim sistemi kullanıcısı olarak çalışır ve `/logs/agent/<name>.log` dosyasına günlük yazar. Her servis hazır olana kadar bekler, migration'larını çalıştırır ve vakanın tohumunu yükler. Bkz. [bir denemenin yaşamı](/tr/agent-evaluations/concepts#bir-denemenin-yaşamı). Ardından `DATABASE_URL` gibi bağlantı ortamı, uygulamanızınki dahil sonraki tüm komutlara eklenir.
+- Bir servis başlamazsa veya migrate olmazsa deneme başarısız olur. Hata, servisin günlüğünün sonunu gösterir.
+
+**Üretimin çalıştırdığı sürümü sabitleyin.** Sürüm zorunludur. `"latest"` çalışır ama her çalıştırmada bir uyarı yazdırır.
+
+**Uygulamayı servise uygulamanın kendi yapılandırması üzerinden yönlendirin.** Her servis şablonlardan ortam değişkenleri ayarlar. Varsayılanlar Postgres için `{"DATABASE_URL": "{url}"}`, ClickHouse için `CLICKHOUSE_URL` ve Valkey için `REDIS_URL` değerleridir. Uygulamanızın yapılandırmasına uyacak şekilde yeniden adlandırın, örneğin:
+
+```python Example
+Postgres("16", env={"PGHOST": "{host}", "PGPORT": "{port}", "APP_DB": "{url}"})
+```
+
+Şablonlar `{url}`, `{host}`, `{port}`, `{database}`, `{user}` ve `{password}` değerleridir. Bir servisin ayarladığı bir değişken aynı zamanda runner'ın `env` alanında olamaz.
+
+## Migration'lar
+
+`migrations=`, uygulamanızın şemasını tuttuğu klasörü alır. Repo içinde herhangi bir yerde olabilir. Yol, servisi bildiren dosyaya göredir. `lmnr-cli` klasörü imaja kopyalar; böylece `--remote` denemeleri de ona sahiptir. Bir migration'ı düzenlemek küçük bir son katmanı yeniden oluşturur.
+
+Uygulamanın kendi başlangıcının yaptığını aynı sırayla yeniden üretin:
+
+1. Ek roller ve veritabanları.
+2. Migration'lar.
+3. Uygulamanın migration'lardan sonra kodda oluşturduğu her şey. Bu `setup()` içine gider.
+
+Uygulamanızın migration'ı olmayabilir; örneğin şemasını başka bir servis yönettiği için. O zaman yalnızca test edilen kod yolunun ihtiyaç duyduğu tabloları ve sütunları oluşturun. Bunları `eval.py` yanındaki bir SQL klasörüne koyun.
+
+## Tohum verisi
+
+`seed=`, bir servise migration'larından sonra ve `setup()` öncesinde veri yükler:
+
+- `seed=case_fixture("accounts.sql")` her vakanın kendi `tests/fixtures/accounts.sql` dosyasını yükler. Ajan `tests/` klasörünü dosya olarak görmez ve tohum yüklendikten sonra konteynerden silinir. Dosyası olmayan bir vaka boş tablolarla başlar. Eksik bir dosyayı hata yapmak için `required=True` geçirin.
+- Düz bir yol, `seed="baseline.sql"`, tüm vakalarda aynı dosyayı yükler. Onu `evals/` klasörünün içinde tutun (bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır)).
+
+Bazı verilerin hesaplanması gerekir veya birkaç dosyadan gelir. Onu bunun yerine `setup()` içinde, servisin yardımcılarıyla veya `ctx.container.run_file` ile çalıştırılan bir betikle tohumlayın.
+
+## Postgres
+
+```python Example
+Postgres(
+    "16",
+    database="support",                       # default "app"
+    user="postgres", password="postgres",     # the defaults; both are in the URL
+    migrations="../../../migrations",         # *.sql in natural order, subfolders skipped
+    extensions=["pg_trgm"],                   # created before the migrations
+    init_sql=["CREATE ROLE readonly"],        # run before the migrations
+    seed=case_fixture("accounts.sql"),
+)
+```
+
+- `migrate="cd /srv/app && alembic upgrade head"` bir SQL klasörü yerine uygulamanızın kendi migration komutunu çalıştırır. Konteynerde servisin ortamıyla çalışır.
+- `migrate_at="build"` düz SQL migration'larını imaj oluşturulurken çalıştırır; böylece her deneme migrate edilmiş bir veritabanından başlar.
+- `source="pgvector/pgvector:pg16-bookworm"` ikilileri, ekleri olan uyumlu bir imajdan alır. Burada ek pgvector'dır ve `extensions=["vector"]` ile etkinleştirilir.
+- Yardımcılar:
+  - `await self.service(Postgres).query(ctx, sql)` satırları dict olarak döndürür.
+  - `.execute(ctx, sql)` SQL çalıştırır.
+  - `.insert(ctx, "users", rows)` bir dict listesi ekler.
+
+## ClickHouse
+
+```python Example
+ClickHouse(
+    "25.8",
+    database="analytics",
+    migrations="../../../clickhouse/migrations",
+    config="../../../clickhouse/config.xml",  # merged over the server's defaults
+    users="../../../clickhouse/users.xml",
+    seed=case_fixture("events.sql"),
+)
+```
+
+- Varsayılan olarak migration'lar [`clickhouse-migrations`](https://www.npmjs.com/package/clickhouse-migrations) CLI ile çalışır. `1_init.sql` gibi adlandırılmış dosyaları alır ve uyguladığı sürümleri `_migrations` içinde kaydeder. Uygulamanız migration'ları başka bir yolla uyguluyorsa `migrator="clickhouse-client"` kullanın. Tüm `*.sql` dosyalarını doğal sırada çalıştırır.
+- `config=` ve `users=`, üretimin sunucu ve kullanıcı ayarlarını varsayılanların üzerine birleştirir. Bu dosyalardaki portları `http_port` ve `tcp_port` ile aynı tutun. `default` kullanıcıyı parolasız bırakın.
+- Yardımcılar: `.query(ctx, sql)`, `.execute(ctx, sql)` ve `.insert(ctx, table, rows)`.
+
+## Valkey
+
+`Valkey("8")` Redis uyumlu bir sunucu çalıştırır ve `REDIS_URL` ayarlar. Yardımcısı tek bir komut gönderir: `await self.service(Valkey).cmd(ctx, "SET", "k", "v")`.
+
+## Diğer servisler
+
+Konteynerde çalıştırabileceğiniz başka her şey için özel bir servis bildirin. Örneğin üretimin uygulamanızı nginx arkasında sunduğunu varsayın. O zaman konteynerde uygulamanın önünde nginx çalıştırabilirsiniz. Bu örnek nginx'i Debian paketlerinden, uygulamaya proxy yapan bir yapılandırmayla kurar:
+
+```python Example: evals/support/agent/eval.py
+from lmnr.evals import Service, port
+
+# Proxies port 8000 to your app on 8080, which setup() starts.
+NGINX_CONF = """\
+server {
+    listen 127.0.0.1:8000;
+    location / { proxy_pass http://127.0.0.1:8080; }
+}
+"""
+
+Service.custom(
+    "nginx",
+    "1.26",
+    install=[
+        "RUN apt-get update && apt-get install -y --no-install-recommends nginx"
+        " && rm -rf /var/lib/apt/lists/*",
+        f"COPY <<'EOF' /etc/nginx/sites-enabled/default\n{NGINX_CONF}EOF",
+    ],
+    start="nginx -g 'daemon off;'",
+    ready=port(8000),
+    port=8000,
+    env={"APP_PUBLIC_URL": "{url}"},
+)
+```
+
+- `install=[...]` son imaja Dockerfile satırları ekler. Burada paketi kurar ve yapılandırma dosyasını yazar. Bunun yerine başka bir imajdan bir ikili kopyalamak için o imajı `source=` olarak ve yolları `bundle=[paths]` olarak geçirin. `lmnr-cli` o yolları ve ihtiyaç duydukları paylaşılan kütüphaneleri kopyalar.
+- `start` ön planda kalmalıdır. Bu yüzden nginx `daemon off;` alır. Çıkan bir süreç çökmüş sayılır.
+- `ready` ve `port`, runner'a servisin ne zaman ayakta olduğunu ve `{url}` değerinin ne olduğunu söyler.
+
+Uygulamanızın bir kuyruk veya önbellek için bellek içi veya yerel disk yedeği olabilir. Üretim de o yedeği destekliyorsa kuyruğun veya önbelleğin URL'sini ayarlamadan değerlendirmelerde kullanabilirsiniz.
+
+## Rystic ile simüle SaaS API'leri
+
+Bir simülatör, Slack, Linear veya GitHub gibi üçüncü taraf bir API'nin yerine yanıt verir. Uygulama ona olağan base-URL ayarı üzerinden konuşur. Her vaka simülatörü kendi verisiyle tohumlar. `verify()` uygulamanın ona ne yaptığını okur. Rystic simülatörleri, diğer herhangi bir servis gibi denemenin konteynerinde çalışır. Örneğin [hızlı başlangıcın örneği](/tr/agent-evaluations/quickstart#servisler) her vaka için bir Slack çalışma alanı tohumlar:
+
+```python Example: evals/billing/agent/eval.py
+from lmnr.evals import Rystic, case_fixture
+
+Rystic(
+    "slack",
+    version="0.0.31",
+    seed=case_fixture("slack.json", required=True),
+    env={"SLACK_API_URL": "{url}/api/"},
+)
+```
+
+- `version` simülatörü sabitler. Her deneme başlamadan önce o sürümü indirir.
+- `seed=case_fixture("slack.json")` vakanın çalışma alanını yükler: kullanıcıları, kanalları ve mesajları. Dosyası olmayan bir vaka boş bir çalışma alanıyla başlar.
+- `env` şablonları `{url}` ve `{port}` alır. Uygulamanızın mevcut base-URL ayarını simülatöre yönlendirin. Örnek, resmi Slack SDK'yı ona yönlendirmek için `SLACK_API_URL` kullanır.
+
+`verify()` içinde uygulamanın ne yaptığını okuyun. Örneğin:
+
+```python Example
+slack = self.service(Rystic)
+calls = await slack.calls(ctx)       # every API call the app made, in order
+state = await slack.state(ctx)       # the simulated workspace after the run
+history = await slack.get(ctx, "/api/conversations.history", channel="C0BILLING")
+```
+
+`run()` içinde `await slack.settle(ctx)`, uygulama simülatörü çağırmayı bırakana kadar bekler. [Ayrı bir doğrulayıcıyla](/tr/agent-evaluations/eval-runner#ayrı-bir-konteynerde-notlayın) `snapshot=True` ayarlayın; böylece durum ve çağrılar çalıştırmadan sonra kaydedilir.
+
+### Rystic erişimi
+
+- **Yerel çalıştırmalar** kendi Rystic API anahtarınızı kullanır. [rystic.ai](https://www.rystic.ai/account/api-keys) adresinde bir tane oluşturun. Slack, Linear ve GitHub ücretsiz plandadır. Anahtarı `.env` içine `RYSTIC_TOKEN` olarak koyun. `lmnr-cli eval run` onu Rystic simülatörü olan veri kümelerinin denemelerine geçirir. Anahtar olmadan herhangi bir şey oluşturmadan önce `19` çıkış koduyla durur.
+- **`--remote` çalıştırmaları** anahtarınızı istemez. Laminar her denemeye Rystic'e kendi erişimini verir.
+
+`RYSTIC_TOKEN` değerini runner'ın `env` veya `secrets` alanına koymayın. Bir `--remote` çalıştırmasında denemenin kendi erişiminin yerini alırdı.
+
+## Taban imaj uyumluluğu
+
+Servisler imajda glibc 2.36 veya daha yenisini ister: Debian bookworm veya trixie, ya da Ubuntu 24.04. `Image` oluşturucusunun tabanları hep trixie'dir. Daha eski bir tabanda, daha eski bir dağıtım üzerine kurulmuş resmi bir imajı `source=` olarak geçirin; örneğin `Postgres("16", source="postgres:16-bullseye")`. Alpine imajları servisleri çalıştıramaz.
+
+ClickHouse'un varsayılan migrator'ı glibc 2.38 ister (trixie, Ubuntu 24.04). Bir bookworm tabanında `migrator="clickhouse-client"` geçirin. Aksi halde oluşturma o ipucuyla durur.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Mock'lar" href="/tr/agent-evaluations/mocks" icon="replace">
+    Bir iç servis veya gözlemlenen bir fonksiyon için yanıt verin.
+  </Card>
+  <Card title="Üretimle eşleştirin" href="/tr/agent-evaluations/production-harness" icon="server">
+    Neyi gerçek çalıştıracağınız, neyi simüle edeceğiniz ve neyi mock'layacağınız.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="İmajı oluşturun" href="/tr/agent-evaluations/image" icon="package">
+    Tabanlar, bağımlılıklar ve kaynak veya mevcut bir Dockerfile.
+  </Card>
+</CardGroup>

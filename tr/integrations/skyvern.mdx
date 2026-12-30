@@ -1,0 +1,87 @@
+---
+title: Skyvern gözlemlenebilirliği
+sidebarTitle: Skyvern
+description: "Skyvern iş akışlarını izleyin ve tarayıcı oturum kaydını Laminar'daki her adım, prompt ve ekran görüntüsüyle senkronize izleyin."
+---
+
+## Genel bakış
+
+[Skyvern](https://skyvern.com), tarayıcı tabanlı iş akışlarını otomatikleştirmek için LLM'ler ve bilgisayarlı görü kullanan açık kaynaklı bir tarayıcı otomasyonu framework'üdür.
+
+Laminar, tüm çekirdek fonksiyonlar otomatik olarak izlenecek şekilde Skyvern için kapsamlı enstrümantasyon sağlar. Buna her etkileşimi yakalayan tam tarayıcı oturum kayıtları dahildir; bu, başarısız iş akışlarını ayıklamak ve otomasyon performansını değerlendirmek için son derece değerlidir.
+
+<Note>
+  Laminar, LLM karar süreçlerine, tarayıcı etkileşim sonuçlarına ve yürütme adımlarıyla senkronize tam oturum kayıtlarına görünürlük sağlayarak yapay zeka destekli tarayıcı otomasyonunu izlemede öne çıkar.
+</Note>
+
+## Hızlı başlangıç
+
+Skyvern iş akışlarını Laminar ile izlemek için **projenizin en üstünde Laminar'ı başlatın**. Bu, LLM çağrılarını, tarayıcı oturum kayıtlarını ve iş akışı yürütme ayrıntılarını otomatik olarak yakalar.
+
+```python {3-4} {8-12} {14-15}
+from skyvern import Skyvern
+import asyncio
+from lmnr import Laminar
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Initialize Laminar
+# This will automatically trace all Skyvern functions
+Laminar.initialize()
+
+skyvern = Skyvern()
+
+async def main():
+    task = await skyvern.run_task(
+        prompt="go to laminar.sh, summarize the pricing page."
+    )
+    print(task)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Note>
+`LaminarLiteLLMCallback` kullanımdan kaldırılmıştır ve gerekli değildir. Laminar, LiteLLM'i doğrudan enstrümante eder.
+</Note>
+
+## Skyvern trace'ini görüntüleyin
+
+Skyvern trace'lerini Laminar UI'da, projenizdeki traces sekmesine giderek görüntüleyebilirsiniz. Bir trace seçtiğinizde şunları görebilirsiniz:
+
+- **Tarayıcı oturum kaydı**: Yürütme adımlarıyla senkronize tarayıcı penceresinin tam video kaydı; başarısız iş akışlarını ayıklamak ve otomasyon kalitesini değerlendirmek için son derece değerlidir
+- **LLM etkileşimleri**: Dil modeline gönderilen tüm prompt'lar ve yanıtları
+- **İş akışı adımları**: Görevlerin sıralı yürütülmesi ve sonuçları
+- **Performans metrikleri**: Gecikme, token kullanımı ve maliyet
+- **Görüntü izleme**: Analiz için LLM'e gönderilen tarayıcı ekran görüntüleri
+- **Hata işleme**: Yürütme sırasında oluşan istisnalar ve hatalar
+
+Trace zaman çizelgesi, senkronize tarayıcı kayıtlarıyla birlikte iş akışının tam yürütülmesini gösterir; böylece sorunları ayıklamak, hata noktalarını anlamak ve performansı optimize etmek kolaylaşır. Bu, otomasyonun amaçlanan sonucu elde edip etmediğini görsel olarak doğrulayabildiğiniz değerlendirmeler için özellikle önemlidir.
+
+<div style={{ border: '1px solid #2B2B30', borderRadius: '8px', overflow: 'hidden' }}>
+  <img src="/images/traces/skyvern.png" alt="Skyvern trace'i" style={{ margin: '0px' }}/>
+</div>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Browser Use" href="/tr/integrations/browser-use">
+    Browser Use ajanlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Stagehand" href="/tr/integrations/stagehand">
+    Stagehand çalıştırmalarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Playwright" href="/tr/integrations/playwright">
+    Playwright tarayıcı oturumlarını trace'lerinizin yanında kaydedin.
+  </Card>
+  <Card title="Kernel" href="/tr/integrations/kernel">
+    Kernel tarayıcılarında çalışan bilgisayar kullanan ajanları izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'sını TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

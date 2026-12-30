@@ -1,0 +1,71 @@
+---
+title: Browser Use gözlemlenebilirliği
+sidebarTitle: Browser Use
+description: "Browser Use ajanlarını izleyin ve tarayıcı oturum kaydını ajanın adımları, LLM çağrıları ve ekran görüntüleriyle senkronize izleyin."
+---
+
+## Genel bakış
+
+[Browser Use](https://browser-use.com/), yapay zekanın tarayıcınızı kontrol etmesini sağlayan bir Python kütüphanesidir.
+
+Laminar, Browser Use ajanı ve altındaki Playwright tarayıcısıyla yerel bir izleme entegrasyonuna sahiptir. Hem ajan yürütme adımlarını hem de tarayıcı oturum kayıtlarını izlemenizi sağlar.
+
+<Note>
+  Laminar, hem tarayıcı oturum kayıtlarına hem de ajan yürütme adımlarına birleşik görünürlük sağlayarak tarayıcı ajanlarını izlemede öne çıkar.
+</Note>
+
+## Kullanım
+
+Projenizin en üstünde Laminar'ı başlatmanız yeterlidir; Browser Use ajanının adımları ve oturum kayıtları otomatik olarak izlenir ve senkronize edilir.
+
+```python {5-8}
+from langchain_anthropic import ChatAnthropic
+from browser_use import Agent
+import asyncio
+
+from lmnr import Laminar
+# this line instruments Browser Use and playwright browser
+Laminar.initialize(project_api_key="...")
+
+async def main():
+    agent = Agent(
+        task="go to ycombinator.com, describe 5 companies from the latest batch of startups.",
+        llm=ChatAnthropic(model="claude-3-7-sonnet-20250219")
+    )
+    result = await agent.run()
+    print(result)
+
+asyncio.run(main())
+```
+
+## Browser Use trace'ini görüntüleyin
+
+Browser Use trace'lerini Laminar UI'da, projenizdeki traces sekmesine giderek görüntüleyebilirsiniz.
+Bir trace seçtiğinizde hem tarayıcı oturum kaydını hem de ajan yürütme adımlarını görebilirsiniz.
+
+Tarayıcı oturumunun zaman çizelgesi ajan yürütme adımlarıyla senkronizedir; zaman çizelgesindeki vurgular, tarayıcı oturumuyla senkronize olan ajanın geçerli adımını gösterir.
+
+<video src="/images/browser.mp4" controls loop muted playsInline className="block w-full" />
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Stagehand" href="/tr/integrations/stagehand">
+    Stagehand çalıştırmalarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Skyvern" href="/tr/integrations/skyvern">
+    Skyvern iş akışlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Playwright" href="/tr/integrations/playwright">
+    Playwright tarayıcı oturumlarını trace'lerinizin yanında kaydedin.
+  </Card>
+  <Card title="Kernel" href="/tr/integrations/kernel">
+    Kernel tarayıcılarında çalışan bilgisayar kullanan ajanları izleyin.
+  </Card>
+  <Card title="OpenHands SDK" href="/tr/integrations/openhands-sdk">
+    OpenHands yazılım ajanlarını uçtan uca izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

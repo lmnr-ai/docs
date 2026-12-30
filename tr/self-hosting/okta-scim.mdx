@@ -1,0 +1,123 @@
+---
+title: Kendi sunucunda barındırılan Laminar için Okta ile oturum açma ve SCIM sağlama
+sidebarTitle: Okta SSO ve SCIM
+---
+
+Kendi sunucunda barındırılan bir Laminar kurulumu, oturum açma (OIDC) için Okta'yı ve kullanıcılar ile çalışma alanı üyeliğini yönetmek için Okta SCIM sağlamayı kullanabilir. SCIM açıkken Okta, Okta gruplarına göre kimin Laminar'da oturum açabileceğine ve hangi çalışma alanlarına ait olduklarına karar verir.
+
+Okta ile oturum açma ve Okta SCIM yalnızca kendi sunucunda barındırılan kurulumlarda kullanılabilir. Laminar Cloud, GitHub, Google ve Microsoft (Entra ID) ile oturum açmayı destekler. SAML desteklenmez.
+
+Bu sayfadaki örnekler Helm chart'ın `laminar.yaml` dosyasını kullanır. Diğer kurulumlarda aynı değişkenleri frontend ortamında ayarlayın.
+
+## Okta ile oturum açmayı kurun
+
+Okta Admin Console'da türü **OIDC - OpenID Connect** ve **Web Application** olan bir uygulama entegrasyonu oluşturun:
+
+- **Sign-in redirect URI:** `https://app.yourdomain.com/api/auth/callback/okta`. Laminar'ı bir alt yol altında sunuyorsanız bunu da ekleyin.
+- **Grant type:** Authorization Code.
+
+İstemci kimliğini, istemci gizli anahtarını ve issuer'ı `laminar.yaml` içine kopyalayın. Issuer, Okta kuruluş URL'niz (`https://your-org.okta.com`) veya özel bir yetkilendirme sunucusudur (`https://your-org.okta.com/oauth2/default`). Tam `https://` URL'sini kullanın.
+
+```yaml
+secrets:
+  data:
+    AUTH_OKTA_CLIENT_ID: "your-okta-client-id"
+    AUTH_OKTA_CLIENT_SECRET: "your-okta-client-secret"
+    AUTH_OKTA_ISSUER: "https://your-org.okta.com/oauth2/default"
+```
+
+SCIM olmadan, Okta'nın kimliğini doğruladığı her kullanıcı oturum açabilir. Aynı e-postaya sahip mevcut bir Laminar kullanıcısı Okta oturumuna bağlanır. Yeni kullanıcılar olağan onboarding sürecinden geçer ve çalışma alanlarına davetle katılır.
+
+## SCIM ile neler değişir
+
+`AUTH_OKTA_SCIM_TOKEN` ayarlamak SCIM'i tüm kurulum için açar:
+
+- Yalnızca Okta'nın SCIM üzerinden sağladığı ve hâlâ etkin olan kullanıcılar Okta ile oturum açabilir. Bir kullanıcının atamasını kaldırmak veya Okta'da devre dışı bırakmak, çalışma alanı üyeliklerini kaldırır ve oturumunu kapatır.
+- Okta grupları, bir kullanıcının hangi çalışma alanlarına ve hangi rolle ait olduğunu belirler. Bkz. [Gruplarınızı adlandırın](#gruplarınızı-adlandırın).
+- Bir grubun adlandırdığı ama henüz var olmayan bir çalışma alanı, ilk üyesi sağlandığında bir `default` proje ile oluşturulur.
+- Üyelik yalnızca Okta'da yönetilir. Laminar'da davetler, rol değişiklikleri, üye çıkarma, sahipliği aktarma ve çalışma alanı oluşturma, yeniden adlandırma veya silme kapatılır.
+- Okta bir kullanıcıyı sağladığında grupları, SCIM açılmadan önce sahip olduğu üyelikler dahil çalışma alanlarını ve rollerini belirler. Bu yüzden SCIM'i açmak mevcut sahipleri kaldırır: eski bir sahip, gruplarının verdiği rolü alır ve gruplarının adlandırmadığı çalışma alanlarına erişimini kaybeder.
+- SCIM tarafından yönetilen çalışma alanlarının sahibi yoktur, bu yüzden kimse lisans anahtarını **Settings > License** içinde ekleyemez. Bunun yerine `LMNR_LICENSE_KEY` ile ayarlayın. Bkz. [Kurumsal lisans](/tr/self-hosting/configuration#kurumsal-lisans).
+- Grupları hiçbir çalışma alanı vermeyen oturum açmış bir kullanıcı, onboarding yerine bir "no workspace access" sayfası görür.
+
+## SCIM sağlamayı kurun
+
+SCIM, yukarıdaki Okta oturum açma kurulumunun üzerine çalışır.
+
+<Steps>
+  <Step title="Bir bearer token üretin">
+    Okta bu token'ı her SCIM isteğiyle gönderir. Boşluk içermemelidir. Bir tane üretin:
+
+    ```bash
+    openssl rand -hex 32
+    ```
+
+    Bunu `laminar.yaml` içine ekleyin ve değişikliği `helm upgrade` ile uygulayın:
+
+    ```yaml
+    secrets:
+      data:
+        AUTH_OKTA_SCIM_TOKEN: "your-generated-token"
+    ```
+  </Step>
+  <Step title="Okta'da SCIM sağlamayı ekleyin">
+    OIDC uygulama entegrasyonunuzda SCIM'i etkinleştirin veya OIDC uygulamasının yanına Okta kataloğundan ayrı bir uygulama ekleyin (örneğin **SCIM 2.0 Test App (OAuth Bearer Token)**). **Provisioning > Integration** altında şunları ayarlayın:
+
+    | Ayar | Değer |
+    |---|---|
+    | SCIM connector base URL | `https://app.yourdomain.com/api/auth/scim/v2` (varsa alt yolu ekleyin) |
+    | Kullanıcılar için benzersiz tanımlayıcı alanı | `userName` |
+    | Desteklenen sağlama eylemleri | Push New Users, Push Profile Updates, Push Groups |
+    | Kimlik doğrulama kipi | HTTP Header (Bearer), önceki adımdaki token ile |
+
+    Okta, SCIM temel URL'sine HTTPS üzerinden ulaşabilmelidir. Okta'nın varsayılan `externalId` eşlemesini (Okta kullanıcı kimliği) koruyun: Laminar bunu SCIM kullanıcılarını Okta oturumlarıyla eşleştirmek için kullanır.
+
+    Ardından **Provisioning > To App** altında **Create Users**, **Update User Attributes** ve **Deactivate Users** seçeneklerini etkinleştirin.
+  </Step>
+  <Step title="Gruplarınızı adlandırın">
+    Laminar'a erişim veren Okta gruplarını [Gruplarınızı adlandırın](#gruplarınızı-adlandırın) bölümünde anlatıldığı gibi adlandırın.
+  </Step>
+  <Step title="Kullanıcıları atayın, ardından grupları itin">
+    SCIM uygulamasında önce kullanıcıları veya grupları **Assignments** altında atayın, böylece Okta kullanıcıları Laminar'da oluşturur. Ardından `laminar:*` gruplarını **Push Groups** altında itin. Okta, üyelerini henüz sağlamadığı itilmiş bir grubu "One or more Group members are invalid" hatasıyla reddeder.
+
+    SCIM uygulamasına atanmamış kullanıcılar oturum açtıklarında "Your Okta account doesn't have access to Laminar" görür.
+  </Step>
+</Steps>
+
+## Gruplarınızı adlandırın
+
+Laminar, çalışma alanı erişimini Okta grup adlarından şu kalıpla okur:
+
+```
+laminar:<env>:<workspace_name>:<role>
+```
+
+- `<env>`, kurulum için boş olmayan herhangi bir etikettir, örneğin `prod` veya `staging`. Laminar bunu denetlemez, bu yüzden yalnızca bu kurulumun gruplarını itin (örneğin `laminar:prod:` ile eşleşen bir Push Groups kuralı). Aksi halde staging grupları üretime erişim verirdi.
+- `<workspace_name>`, büyük/küçük harf yok sayılarak çalışma alanı adlarıyla eşleştirilir. `:` içeremez. Ad birden fazla çalışma alanıyla eşleşirse grup hiçbir şey vermez, bu yüzden çalışma alanı adlarını benzersiz tutun.
+- `<role>`, `member` veya `admin`'dir.
+
+Örneğin `laminar:prod:acme:admin`, grubun üyelerini `acme` çalışma alanının yöneticileri yapar.
+
+### Gruplar çalışma alanı rollerine nasıl eşlenir
+
+| Grup rolü | Çalışma alanı rolü |
+|---|---|
+| `member` | Member |
+| `admin` | Admin |
+
+SCIM, grupları yalnızca member ve admin rollerine eşler. Hiçbir grup owner rolünü vermez, bu yüzden SCIM tarafından yönetilen çalışma alanlarının sahibi yoktur ve yalnızca bir sahibin yapabileceği eylemler bunlarda kullanılamaz. Bir kullanıcı aynı çalışma alanı için birden fazla grupta ise en yüksek rol kazanır. Kalıba uymayan gruplar, `:owner` ile biten gruplar dahil, yok sayılır.
+
+<Note>
+Okta'da bir grubu yeniden adlandırmak çalışma alanını yeniden adlandırmaz: yeni adlı bir grup, bir sonraki itmede yeni bir çalışma alanı oluşturur. SCIM tarafından oluşturulan çalışma alanları, grupları kaldırıldığında silinmez.
+</Note>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Yapılandırma referansı" icon="sliders" href="/tr/self-hosting/configuration#oturum-açma-sağlayıcıları">
+    Helm chart üzerinde diğer oturum açma sağlayıcılarını kurun.
+  </Card>
+  <Card title="Giden bağlantılar" icon="network" href="/tr/self-hosting/outbound-connections">
+    Kendi sunucunda barındırılan bir kurulumun altyapınızın dışına yaptığı her bağlantı.
+  </Card>
+</CardGroup>

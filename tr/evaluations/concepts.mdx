@@ -1,0 +1,172 @@
+---
+title: Değerlendirme kavramları
+sidebarTitle: Kavramlar
+---
+
+Laminar'da bir değerlendirme, `evaluate()` çağrısının kendisidir. Bu çağrının bir biçimi vardır: veri noktaları, bir executor, bir değerlendirici kümesi, bir grup. Bu sayfa her parçayı, ürettikleri trace'i ve puanların nasıl saklandığını açıklar.
+
+## Veri noktaları
+
+Bir veri noktası iş birimidir.
+
+```python
+{
+    "data": { "country": "France" },
+    "target": "Paris",
+    "metadata": { "category": "europe" },
+}
+```
+
+- **`data`**, executor'ın aldığı şeydir. Bir ilkel değer, bir dict veya derin iç içe bir nesne olabilir. Hangi biçimi koyarsanız koyun, executor'ın ilk parametresi buna uymalıdır.
+- **`target`** isteğe bağlıdır. Değerlendiricilerin karşılaştırdığı referans değerdir. Değerlendiricilerinizin buna ihtiyacı yoksa tamamen atlayabilirsiniz (örneğin bir değerlendirici yalnızca çıktı biçimini denetliyorsa).
+- **`metadata`** isteğe bağlıdır. Veri noktalarını daha sonra filtrelemek veya sorgulamak için kullanın: model adı, kategori, kaynak veri kümesi, satırda olmasını istediğiniz herhangi bir şey.
+
+Bir değerlendirme ya bir veri noktası listesi ya da bir `LaminarDataset` alır. Veri kümesine dayalı çalıştırmalar için [Veri kümeleri](/tr/evaluations/datasets) sayfasına bakın.
+
+## Task'lar ve denemeler
+
+Her veri noktası bir **Task**'tır: bir test vakası. Bir çalıştırmada bir Task'ın her yürütülmesi bir **deneme**dir. Varsayılan olarak her Task bir kez çalışır, bu yüzden bir çalıştırmada Task başına bir deneme vardır. Ajanınız belirlenimci değilse ve tek bir örnek güvenmek için fazla gürültülüyse, her Task'ı birkaç kez çalıştırmak için `trials` değerini ayarlayın.
+
+Her Task'ın bir dize **task id** değeri vardır ve tüm denemeleri bunu paylaşır. Laminar, satırları çalıştırmalar arasında eşleştirmek için task id kullanır; bu yüzden veri noktası listeniz değiştikçe karşılaştırmaların kararlı kalmasını istiyorsanız bunu açıkça ayarlayın.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+evaluate({
+  data: [
+    { data: { country: 'France' }, target: 'Paris', taskId: 'france' },
+    { data: { country: 'Japan' }, target: 'Tokyo', taskId: 'japan' },
+  ],
+  executor: capitalOfCountry,
+  evaluators: { accuracy },
+  groupName: 'capitals',
+  config: { trials: 3 },
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+from lmnr import Datapoint, evaluate
+
+evaluate(
+    data=[
+        Datapoint(data={"country": "France"}, target="Paris", task_id="france"),
+        Datapoint(data={"country": "Japan"}, target="Tokyo", task_id="japan"),
+    ],
+    executor=capital_of_country,
+    evaluators={"accuracy": accuracy},
+    group_name="capitals",
+    trials=3,
+)
+```
+</Tab>
+</Tabs>
+
+Bu çalıştırma altı deneme üretir: `france` için üç, `japan` için üç. Her deneme kendi trace'ini ve kendi puanlarını alır. Çalıştırmanın veri noktası tablosunda denemeler kendi Task'ları altında, en eskiden başlayarak gruplanır ve Task satırı denemelerinin ortalamasını gösterir. Çalıştırmanın ortalama puanı, kaç denemesi olursa olsun her Task'ı eşit ağırlıklandırır.
+
+Task id şu sırayla çözülür:
+
+1. Veri noktasındaki **açık** `taskId` / `task_id`.
+2. Veri noktası bir [Laminar veri kümesinden](/tr/evaluations/datasets) geliyorsa **veri kümesi satırının task id değeri**.
+3. **Veri noktasının kaynak verideki konumu**, bir dize olarak (`"0"`, `"1"`, ...). Bu, herhangi bir `take` / `select` / `shuffle` işleminden önceki konumdur; böylece veri kümesinin bir alt kümesini çalıştırmak her veri noktasının task id değerini korur.
+
+Bir çalıştırmadaki iki farklı veri noktası aynı task id'yi isterse, sonrakiler `foo#2`, `foo#3` olarak yeniden adlandırılır ve SDK bir uyarı günlüğe yazar. Python'da `Datapoint` hem `task_id` hem de `taskId` kabul eder.
+
+## Executor
+
+Executor, test edilen fonksiyondur. `data` alır ve herhangi bir şey döndürür.
+
+```python
+def capital_of_country(data: dict) -> str:
+    response = client.chat.completions.create(
+        model="gpt-5-mini",
+        messages=[{"role": "user", "content": f"Capital of {data['country']}?"}],
+    )
+    return response.choices[0].message.content or ""
+```
+
+Eşzamanlı veya eşzamansız olabilir, LLM çağrıları yapabilir, üretim ajanınızı çağırabilir, alt ajanlara dağılabilir. Yaptığı her şey izlenir.
+
+<Note>
+Executor sizin sistem sınırınızdır. İçeride ne yaptığını değil, döndürdüğü değeri puanlayın. Bir araç çağrısını veya ara bir adımı puanlamak istiyorsanız, o değeri executor'dan döndürün.
+</Note>
+
+## Değerlendiriciler
+
+Bir değerlendirici, executor'ın çıktısını ve (isteğe bağlı olarak) hedefi alır ve bir puan döndürür.
+
+```python
+def accuracy(output: str, target: str) -> int:
+    return 1 if target.lower() in output.lower() else 0
+```
+
+Bir değerlendirici şunları döndürebilir:
+
+- **Bir sayı**: değerlendirici anahtarının adını taşıyan bir puan boyutu.
+- **Sayılardan oluşan bir dict**: tek bir fonksiyondan birçok puan boyutu. Çıktı üzerinde tek bir geçiş birden fazla metrik ürettiğinde kullanışlıdır (`{ "precision": 0.9, "recall": 0.8 }`).
+
+Değerlendiriciler, executor tamamlandıktan sonra paralel çalışır. Her değerlendirici bir span alır (`span_type = 'EVALUATOR'`), böylece puanı, onu üreten girdinin yanında inceleyebilirsiniz.
+
+### Gerçekten yazacağınız iki tür değerlendirici
+
+- **Kod değerlendiricileri.** Saf fonksiyonlar. Tam eşleşme, regex, JSON şema denetimi, dize uzunluğu. Hızlı, belirlenimci, ücretsiz.
+- **LLM'yi yargıç olarak kullanan değerlendiriciler.** Çıktıyı puanlamak için bir LLM çağıran bir fonksiyon. Kodun kalite boyutunu yakalayamadığı durumlarda kullanın (ton, yararlılık, sadakat).
+
+## Gruplar
+
+Bir grup, ilişkili çalıştırmalara verdiğiniz bir addır. Laminar bunu iki şey için kullanır:
+
+- Değerlendirmeler sayfasındaki **ilerleme grafiği**, grup için her puan boyutunun zaman içindeki ortalamasını gösterir. Gerilemeleri böyle görürsünüz.
+- İki çalıştırma arasındaki **yan yana karşılaştırma** yalnızca aynı gruptaki çalıştırmalar için etkinleştirilir.
+
+Test edilen şey için bir ad seçin ve prompt, model ve kod değişiklikleri boyunca bunu kararlı tutun. Capitals örneğinde grup, `gpt-5-mini`, `gpt-5` veya ince ayarlı bir model çalıştırsanız da `capitals` olur.
+
+<Frame caption="capitals grubunda üç çalıştırma. length_ok en son çalıştırmada geriledi; accuracy sabit kaldı">
+  <img src="/images/evaluations/eval-list.png" alt="capitals grubuna göre filtrelenmiş değerlendirmeler listesi ve üstte bir ilerleme grafiği" />
+</Frame>
+
+## Her denemenin ürettiği trace
+
+Her deneme, bilinen bir biçime sahip tek bir trace olur:
+
+- **Kök span**: denemenin tamamını kapsayan `EVALUATION` span'i.
+- **Executor alt öğesi**: executor'ın girdisi ve çıktısıyla bir `EXECUTOR` span'i.
+- Executor'ınızın yaptığı **herhangi bir LLM / araç span'i**, otomatik olarak enstrümante edilir ve executor'ın altına iç içe yerleşir.
+- **Değerlendirici alt öğeleri**: değerlendirici başına bir `EVALUATOR` span'i; her biri puanı ve puanladığı girdiyi kaydeder.
+
+Bu span'ler, diğer herhangi bir trace gibi [SQL editor](/tr/platform/sql-editor) üzerinden sorgulanabilir. Örneğin `accuracy` denetiminde başarısız olan her çıktıyı çekmek için:
+
+```sql
+SELECT trace_id, input, output
+FROM spans
+WHERE span_type = 'EXECUTOR'
+  AND evaluation_id = '<evaluation_id>'
+  AND trace_id IN (
+    SELECT trace_id FROM spans
+    WHERE span_type = 'EVALUATOR'
+      AND name = 'accuracy'
+      AND attributes['lmnr.span.output'] = '0'
+  )
+```
+
+## Ne nerede saklanır
+
+- **Postgres `evaluations`**: çalıştırma başına bir satır. Adı, grubu ve metadata'yı tutar.
+- **ClickHouse `evaluation_datapoints`**: çalıştırma başına deneme başına bir satır. `data`, `target`, `metadata`, executor çıktısı, puanlar, `task_id`, `trace_id`, süre ve maliyeti tutar. [SQL editor](/tr/platform/sql-editor#tablo-şemaları) bunu `evaluation_trials` olarak sunar (`evaluation_datapoints` hâlâ takma ad olarak çalışır).
+- **ClickHouse `spans`**: EVALUATION / EXECUTOR / EVALUATOR span'leri ve bunların altında iç içe olan her şey.
+
+Puanlar bir satırdaki sayılardan ibarettir. Bunlardan [dashboard](/tr/platform/dashboards) oluşturabilir, bunlar üzerinde uyarı kurabilir veya bunları bir veri kümesine dışa aktarabilirsiniz. Laminar'daki her şeyle aynı altyapı.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    İlerleme grafiği ve yan yana karşılaştırmanın nasıl çalıştığı.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/evaluations/datasets" icon="database">
+    `evaluate()` çağrısını sabit kodlanmış bir liste yerine bir Laminar veri kümesine yönlendirin.
+  </Card>
+  <Card title="Manuel API" href="/tr/evaluations/manual-evaluation" icon="code">
+    `evaluate()` fazla kısıtlayıcı kaldığında: daha düşük seviyeli `LaminarClient.evals` API'si.
+  </Card>
+</CardGroup>

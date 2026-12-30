@@ -1,0 +1,217 @@
+---
+title: "Dashboard'lar: Ajan maliyeti, token ve gecikmeyi grafikleyin"
+sidebarTitle: "Dashboards"
+---
+
+Dashboard'lar, trace'leriniz, span'leriniz ve sinyal olaylarınız üzerine kurulu grafik ızgaralarıdır. Proje başına birkaç dashboard tutun, grafikleri görsel oluşturucuyla veya düz SQL ile kurun ya da [Laminar Agent](/tr/platform/laminar-agent)'tan sizin için bir dashboard oluşturmasını isteyin. Bir dashboard'daki her grafik aynı zaman aralığını paylaşır; böylece maliyeti, token'ları, gecikmeyi ve hataları aynı pencerede okursunuz.
+
+<Frame caption="Son 14 gün üzerinde çizgi, çubuk, yatay çubuk ve tablo grafikleri olan bir dashboard.">
+  <img src="/images/dashboards/dashboard-overview.png" alt="LLM maliyeti, modele göre token'lar, trace süresi ve pahalı trace'ler tablosu olan bir Laminar dashboard'u" />
+</Frame>
+
+Üst bilgi denetimleri dashboard'daki her grafiğe uygulanır:
+
+- **Time range**: son 24 saat veya 14 gün gibi bir ön ayar ya da özel bir pencere.
+- **Group by**: zaman serisi grafiklerinin kova boyutu, **By minute**, **By hour** veya **By day**. Seçenekler zaman aralığının uzunluğuna bağlıdır.
+- **Refresh**: her grafiği yeniden çalıştırır.
+- **`+ Chart`**: bir grafik ekler (bkz. [Grafik ekleyin](#grafik-ekleyin)).
+
+Bir grafiği taşımak için başlığının yanındaki tutamaçtan sürükleyin, boyutlandırmak için sağ alt köşesini sürükleyin. Düzen siz ilerledikçe kaydedilir.
+
+## Dashboard'lar arasında geçiş yapın
+
+Bir projede ihtiyacınız kadar dashboard olabilir: biri maliyet için, biri belirli bir ajan için, biri bir olay için. Her dashboard'un düzeninin küçük resmini gösteren dashboard şeridini açmak için üst bilgideki dashboard adına tıklayın.
+
+<Frame caption="Projedeki her dashboard'u görmek için dashboard adına tıklayın; geçerli olan vurgulanır.">
+  <img src="/images/dashboards/dashboard-picker.png" alt="Her dashboard'un küçük resmi ve yeni bir dashboard kartı olan dashboard şeridi" />
+</Frame>
+
+- Kartına tıklayarak bir dashboard **açın**. Laminar, **Dashboards** sayfasını bir sonraki ziyaretinizde en son görüntülediğiniz dashboard'u yeniden açar.
+- Şeridin sonundaki **New dashboard** kartıyla bir dashboard **oluşturun**.
+- Kartının üzerine geldiğinizde görünen düğmelerden bir dashboard'u **yeniden adlandırın** veya **silin**. Bir dashboard'u silmek grafiklerini de siler. Bir projedeki son dashboard silinemez.
+
+## Grafikleri düzenleyin
+
+Her grafiğin **More options** menüsünde **Rename**, **Edit**, **Duplicate**, **Move to** ve **Delete** vardır.
+
+<Frame caption="More options menüsünden bir grafiği başka bir dashboard'a taşıyın.">
+  <img src="/images/dashboards/chart-menu-move-to.png" alt="Diğer dashboard'ları listeleyen Move to alt menüsüyle grafik More options menüsü" />
+</Frame>
+
+Menü olmadan bir grafiği taşımak için tutamacından sürükleyin. Sürüklemeye başladığınız anda dashboard şeridi açılır; grafiği oraya taşımak için başka bir dashboard'un kartına bırakın.
+
+## Grafik ekleyin
+
+**`+ Chart`** düğmesi, veri kaynağına göre gruplanmış bir ön ayar seçici açar: **Traces**, **Spans** ve **Signals**, ayrıca boş bir grafik için **Custom**. Bir ön ayar seçin; grafik hemen dashboard'un altına eklenir. Filtrelerini, gruplamasını veya adını değiştirmek için grafiğin **More options** menüsünden **Edit** seçin. **Custom**, boş bir grafikle grafik düzenleyiciyi açar.
+
+<Frame caption="Trace'ler, span'ler ve sinyal olayları için ön ayarlar veya boş bir grafik için Custom.">
+  <img src="/images/dashboards/chart-presets.png" alt="Custom seçeneği ve Traces, Spans ve Signals sekmeleri olan grafik ön ayarları açılır penceresi" />
+</Frame>
+
+Kullanılabilir ön ayarlar:
+
+- **Traces**: Trace p90 cost, Trace p90 duration, New traces, Total duration, Expensive traces, Longest traces.
+- **Spans**: Total cost, Total tokens, Tokens by model, Top span names, Expensive spans, Longest spans.
+- **Signals**: Signal events, Signal events table.
+
+## Grafik türleri
+
+- **Line Chart**: dashboard'un **Group by** aralığına göre kovalanmış bir zaman serisi.
+- **Bar Chart**: çubuk olarak bir zaman serisi. Bir group-by veya breakdown sütunuyla çubuklar kova başına yığılır.
+- **Horizontal Bar**: modele göre maliyet veya en yaygın span adları gibi sıralı bir karşılaştırma.
+- **Table**: sorgunuzdan satırlar, sıralanabilir sütunlar ve sonsuz kaydırma. Sütun sırası, genişliği ve görünürlüğü grafikte kaydedilir.
+
+Çizgi ve çubuk grafikler grafiğin üstünde bir **Display Value** gösterebilir: penceredeki **Total**, kovalar arasındaki **Average** veya **None**. Maliyet değerleri `$` önekiyle, süreler saniye sonekiyle gösterilir.
+
+## Bir grafik oluşturun
+
+Grafik düzenleyicinin, grafiğin ayarlarını içeren bir kenar çubuğu ve sağda canlı bir önizlemesi vardır. Önizlemenin kendi **Time range** ve **Group by** değerleri vardır; böylece dashboard'u değiştirmeden grafiği farklı bir pencereye karşı kontrol edebilirsiniz. Bir **Chart name** ve **Chart type** seçin, ardından sorguyu iki kipten birinde oluşturun: **Standard** veya **Advanced**.
+
+### Standard kip
+
+Standard kip sorguyu form alanlarından oluşturur.
+
+<Frame caption="Standard kip: LLM span'lerinde total_tokens toplamı, modele göre gruplanmış.">
+  <img src="/images/dashboards/chart-editor-standard.png" alt="Tablo, metrik, filtreler ve group by alanları ile yanında bir çizgi grafik önizlemesi olan Standard kipte grafik düzenleyici" />
+</Frame>
+
+1. **Table**: `traces`, `spans` veya `signal_events`.
+2. **Metric**: bir sütunun `count`, `sum`, `avg`, `min`, `max`, `p90`, `p95` veya `p99` değeri ya da herhangi bir ifade için **Custom SQL** (aşağıya bakın). Tablo grafikler bunun yerine bir **Columns** listesi alır.
+3. **Filters**: toplamadan önce satırları daraltın, örneğin `span_type = LLM`.
+4. **Group By**: metriği `model`, `provider` veya `span_type` gibi bir boyuta göre ayırın. Her değer kendi serisi olur.
+5. **Order By** ve **Limit**: yatay çubuklar ve tablolar için.
+6. **Display Value**: çizgi ve çubuk grafikler için.
+
+Kimlik sütunu olan bir tablo seçtiğinizde düzenleyici bunu arka planda sorguya ekler. Yatay çubukları ve tablo satırlarını tıklanabilir yapan budur: alttaki trace'i bir yan panelde açmak için birine tıklayın.
+
+#### Custom SQL metrikleri
+
+Yerleşik toplamalar yetmediğinde metrik açılır listesinde **Custom SQL** seçin. Düzenleyici ifadenizi `SELECT <expr> FROM <table>` içinde `<expr>` olarak ekler ve filtreleri ile group-by'ı çevresine uygular; bu yüzden `WHERE` veya `GROUP BY` olmadan tek bir toplama yazın:
+
+- **Koşullu sayımlar**: `countIf(span_type = 'LLM' AND status = 'error')`.
+- **Oranlar**: yüzde olarak hata oranı için `countIf(status = 'error') / count() * 100`.
+- **Diğer yüzdelikler**: `quantile(0.75)(duration)`.
+- **Birkaç sütun üzerindeki ifadeler**: `sum(input_cost + output_cost)`.
+
+#### Tablolarda özel sütunlar
+
+Bir tablo grafikte **Columns** içindeki her girdi ya bir sütundur ya da **Custom SQL** ile satır başına değerlendirilen bir ifadedir:
+
+- Alanları birleştirin: `concat(name, ' (', model, ')')`.
+- Bir JSON özniteliği okuyun: `JSONExtractString(attributes, 'gen_ai.request.model')`.
+- Bir değer türetin: saniye başına token için `total_tokens / duration`.
+
+Özel sütunlar `column_ab12cd` gibi kararlı bir takma ad alır; böylece diğer sütunları yeniden sıralamak veya kaldırmak onları yeniden adlandırmaz.
+
+### Advanced kip
+
+Advanced kip bir SQL düzenleyicidir. [SQL Editor tabloları](/tr/platform/sql-editor#tablo-şemaları) üzerinde `WITH` yan tümceleri, join'ler ve pencere işlevleri dahil salt okunur herhangi bir sorgu yazın, ardından sonuç sütunlarını grafiğe eşleyin.
+
+<Frame caption="Aynı grafik Advanced kipte: Standard kipin ürettiği SQL; X ekseninde zaman, Y ekseninde total_tokens ve model başına bir çizgi.">
+  <img src="/images/dashboards/chart-editor-advanced.png" alt="SQL sorgusu, X axis, Y axis ve Break down by seçimleri ile yanında bir çizgi grafik önizlemesi olan Advanced kipte grafik düzenleyici" />
+</Frame>
+
+1. Sorguyu yazın ve önizlemek için **Run** düğmesine tıklayın. Düzenleyici, önizlemenin zaman aralığını veya group-by değerini değiştirdiğinizde de sorguyu yeniden çalıştırır.
+2. Sonuç sütunlarını eşleyin:
+   - **Line** ve **bar** grafikler: **X axis**, **Y axis** ve değer başına bir seri çizen isteğe bağlı bir **Break down by** sütunu (örneğin model başına).
+   - **Horizontal bar**: **Value** ve **Category**.
+   - **Table**: sonuçtaki her sütun gösterilir.
+3. **Save** düğmesine tıklayın (mevcut bir grafikte **Update**).
+
+Grafiğin zaman aralığını ve **Group by** seçicisini izlemesi için dashboard parametrelerini kullanın:
+
+| Parametre | Değer |
+|-----------|-------|
+| `{start_time:DateTime64}` | Dashboard zaman aralığının başlangıcı |
+| `{end_time:DateTime64}` | Dashboard zaman aralığının sonu |
+| `{interval_unit:String}` | **Group by** kovası: `MINUTE`, `HOUR` veya `DAY` |
+
+Bunlar bir dashboard'un bağladığı tek parametrelerdir. Başka herhangi bir parametre kullanan bir sorgu çalıştırılamaz veya kaydedilemez.
+
+Bu sorgu, model başına p90 LLM gecikmesini, model başına bir çizgi olarak grafikler:
+
+```sql
+SELECT
+    toStartOfInterval(start_time, toInterval(1, {interval_unit:String})) AS time,
+    model,
+    quantile(0.9)(duration) AS p90_duration
+FROM spans
+WHERE
+    span_type = 'LLM'
+    AND start_time >= {start_time:DateTime64}
+    AND start_time <= {end_time:DateTime64}
+GROUP BY time, model
+ORDER BY time WITH FILL
+    FROM toStartOfInterval({start_time:DateTime64}, toInterval(1, {interval_unit:String}))
+    TO toStartOfInterval({end_time:DateTime64}, toInterval(1, {interval_unit:String}))
+    STEP toInterval(1, {interval_unit:String})
+```
+
+**X axis** değerini `time`, **Y axis** değerini `p90_duration` ve **Break down by** değerini `model` olarak ayarlayın. `WITH FILL` boş kovalar ekler; böylece çizgi boşlukları atlamak yerine sıfıra düşer.
+
+Yatay çubukların ve tablo satırlarının tıklandığında trace'i açması için bir `trace_id` sütunu (span'ler için `span_id` de) döndürün. Tablo grafikler kaydırırken sonuçlar arasında sayfalar ve bu, sorgunuzun kendi `LIMIT` değeri olsa bile çalışır.
+
+### Kipler arasında geçiş yapın
+
+- **Standard'dan Advanced'e** grafiği korur: düzenleyici, Standard kipin ürettiği SQL'i düzenlemeye hazır açar.
+- **Advanced'den Standard'a**, mümkün olduğunda SQL'i form alanlarına geri dönüştürür. `WITH`, `JOIN`, `HAVING`, `UNION`, pencere işlevleri veya formun temsil edemediği başka bir şey içeren sorgular dönüştürülemez; düzenleyici geçmeden önce sorar ve geçiş SQL'inizi temizler.
+
+Mevcut bir grafiği açtığınızda düzenleyici onu temsil edebilen kipi seçer.
+
+## Laminar'dan dashboard oluşturmasını isteyin
+
+[Laminar Agent](/tr/platform/laminar-agent) dashboard oluşturabilir ve grafik ekleyebilir, düzenleyebilir, yeniden yerleştirebilir veya silebilir. Görmek istediğinizi anlatın; SQL'i yazar, her sorgunun çalıştığını kontrol eder, grafikleri yerleştirir ve dashboard'a bir bağlantıyla yanıt verir.
+
+<Frame caption="Laminar Agent'tan bir dashboard isteyin; grafikleri oluşturur, ardından sonuca bağlanır.">
+  <img src="/images/dashboards/agent-dashboard.png" alt="Oluşturduğu bir dashboard'un yanında, eklediği grafikleri listeleyen Laminar Agent paneli" />
+</Frame>
+
+Bir dashboard'dayken alt çubuktan **Agent** panelini açın; ajan hangi dashboard'a baktığınızı bilir, bu yüzden şuna benzer istekler onu adlandırmadan çalışır:
+
+- "Bu dashboard'un ne gösterdiğini özetle."
+- "Modele göre LLM maliyeti grafiği ekle."
+- "Bu dashboard'un düzenini toparla."
+
+Aynı araçlar, ajana Slack'ten, [MCP sunucusundan](/tr/platform/mcp) veya [CLI](/tr/platform/cli#ajana-sorun)'dan sorduğunuzda da kullanılabilir. Ajanın yazdığı grafikler SQL grafiklerdir: birini açın, Advanced kipte başlar veya SQL temiz dönüşüyorsa Standard kipte başlar.
+
+## Bir dashboard okuyun
+
+### Grafikler arasında bağlı üzerine gelme
+
+Bir zaman serisi grafiğinin üzerine gelin; dashboard'daki diğer her zaman serisi grafik aynı zaman kovasını vurgular; böylece bir maliyet sıçramasını yanındaki gecikme veya hata grafiğiyle hizalayabilirsiniz.
+
+### Zaman aralığını daraltmak için tıklayıp sürükleyin
+
+Bir pencere seçmek için bir zaman serisi grafiği boyunca sürükleyin. Bıraktığınızda bir araç çubuğu pencereyi ve uzunluğunu iki eylemle gösterir:
+
+<Frame caption="Bir pencere seçmek için bir grafik boyunca sürükleyin, ardından yakınlaştırın veya eşleşen trace'leri açın. Diğer grafikler imlecin altındaki kovayı vurgular.">
+  <img src="/images/dashboards/drag-to-select.png" alt="Zoom to selection ve Open in traces araç çubuğuyla dashboard grafikleri boyunca sürükleme seçimi" />
+</Frame>
+
+- **Zoom to selection**, dashboard'un zaman aralığını seçilen pencereye ayarlar.
+- **Open in traces**, [Traces](/tr/platform/viewing-traces) sayfasını yeni bir sekmede, aynı pencereye filtrelenmiş olarak açar.
+
+### Bir grafikten trace açın
+
+Dashboard'dan ayrılmadan o trace'i bir yan panelde açmak için bir yatay çubuğa veya bir tablodaki `trace_id` ya da `id` hücresine tıklayın.
+
+## Dashboard'ları SQL ile sorgulayın
+
+Dashboard'lar ve grafikleri [`dashboards`](/tr/platform/sql-editor#dashboards) ve [`dashboard_charts`](/tr/platform/sql-editor#dashboard_charts) tabloları olarak sorgulanabilir; böylece hangi dashboard'ların bir tabloyu veya sütunu kullandığını bulabilir ya da bir grafiğin SQL'ini dışa aktarabilirsiniz.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="SQL Editor" icon="database" href="/tr/platform/sql-editor">
+    Advanced kip grafikleri için tablolar, sütunlar ve sorgu kalıpları.
+  </Card>
+  <Card title="Laminar Agent" icon="bot" href="/tr/platform/laminar-agent">
+    Trace'leriniz hakkında soru sorun ve ajanın dashboard oluşturmasını sağlayın.
+  </Card>
+  <Card title="Maliyet takibi" icon="dollar-sign" href="/tr/tracing/cost-tracking">
+    Laminar'ın grafiklerinizin topladığı LLM maliyetini nasıl hesapladığı.
+  </Card>
+  <Card title="Sinyaller" icon="radar" href="/tr/signals/introduction">
+    Trace'lerden sonuçları ve hataları çıkarın, ardından bunları grafikleyin.
+  </Card>
+</CardGroup>

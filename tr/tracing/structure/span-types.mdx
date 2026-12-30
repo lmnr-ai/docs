@@ -1,0 +1,157 @@
+---
+title: Span türleri
+sidebarTitle: Span türleri
+---
+
+Bir **span türü**, Laminar'a bir span'in ne tür bir işi temsil ettiğini söyler. Span'in [transkript görünümünde](/tr/platform/viewing-traces#transcript-görünümü) nasıl işlendiğini, token ve maliyet toplamlarına sayılıp sayılmadığını ve değerlendirmelerde nasıl davrandığını denetler. Otomatik enstrümantasyonun çoğu sizin için doğru türü ayarlar. Elle span yazdığınızda, özellikle bir ajan döngüsü içindeki araç çağrıları için, türü kendiniz ayarlamak düz bir `DEFAULT` span listesini okunabilir bir transkripte dönüştüren şeydir.
+
+## Gerçekten ayarlayacağınız türler
+
+Üç span türü elle enstrümantasyon durumlarını kapsar:
+
+| Tür | Ne zaman kullanılır |
+|------|-------------|
+| `DEFAULT` | Kod yolunuzdaki, model çağrısı veya araç olmayan herhangi bir fonksiyon. Bu varsayılandır. |
+| `LLM` | Laminar'ın token sayılarını ve maliyeti almasını istediğiniz elle yapılan bir LLM çağrısı. Bkz. [LLM maliyet izleme](/tr/tracing/cost-tracking). |
+| `TOOL` | Ajanınızın araç olarak çağırdığı bir fonksiyon (`get_weather`, `search_flights`, `book_flight`, `run_sql`). |
+
+Diğer türler (`EXECUTOR`, `EVALUATOR`, `HUMAN_EVALUATOR`, `EVALUATION`, `CACHED`) değerlendirme çerçevesi ve dahili otomatik enstrümantasyon için vardır. Günlük ajan kodunda bunları elle ayarlamazsınız.
+
+## `TOOL` ajan trace'leri için neden önemlidir
+
+Transkript görünümü yalnızca ajanın ne yaptığını anlatan satırları işler: kullanıcı girdisi, LLM turları ve **araç çağrıları**. `DEFAULT` span'ler orada görünmez (Tree görünümünde dururlar). Araç fonksiyonlarını `@observe` ile sarıp `DEFAULT` span olarak bıraktığınızda transkript yalnızca LLM turlarını gösterir; sanki ajan boşlukta düşünüyormuş gibi:
+
+<Frame caption="DEFAULT span olarak bırakılan araç fonksiyonları: transkript üç LLM turunu gösterir ama modelin aralarında çağırdığı hava durumu sorgusu, uçuş araması veya rezervasyon hakkında hiçbir şey göstermez.">
+  <img src="/images/tracing/span-types-default-transcript.png" alt="DEFAULT türündeki araç fonksiyonlarıyla seyahat ajanı trace'i: transkript yalnızca üç LLM turunu gösterir ve araç satırı yoktur." />
+</Frame>
+
+Aynı fonksiyonları `TOOL` olarak işaretleyin; LLM turlarıyla iç içe geçerler; her birinde bir şimşek simgesi, araç adı ve argümanların satır içi önizlemesi olur:
+
+<Frame caption="span_type='TOOL' ile aynı ajan: her araç çağrısı LLM turları arasında satır içi işlenir; çalıştırmayı yukarıdan aşağıya okuyabilmeniz için bir argüman önizlemesi vardır.">
+  <img src="/images/tracing/span-types-tool-transcript.png" alt="TOOL türündeki fonksiyonlarla seyahat ajanı trace'i: get_weather, search_flights ve book_flight, LLM turlarıyla iç içe şimşek simgeli satırlar olarak işlenir." />
+</Frame>
+
+Aynı ajan, aynı araç çağrıları, aynı model: yalnızca span türü değişti. Araç satırları ayrıca `span_type = 'TOOL'` üzerinde filtreleyen [Sinyalleri](/tr/signals/introduction) ve [SQL sorgularını](/tr/platform/sql-editor) besler; bu yüzden onları doğru türlemek *"bu hafta `book_flight` ne sıklıkla başarısız oldu"* gibi trace'ler arası soruları mümkün kılar.
+
+## `@observe` üzerinde türü ayarlama
+
+Bir araç fonksiyonunu sararken `spanType` / `span_type` geçirin. Argüman adları ve değer türleri [`@observe` başvurusundaki](/tr/sdk/observe) ile aynıdır.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    const getWeather = async (city: string) =>
+      observe({ name: 'get_weather', spanType: 'TOOL' }, async () => {
+        const res = await fetch(`https://api.weather.example/${city}`);
+        return await res.json();
+      });
+
+    const searchFlights = async (origin: string, destination: string, date: string) =>
+      observe(
+        { name: 'search_flights', spanType: 'TOOL' },
+        async () => {
+          // ... call your flight search API ...
+        }
+      );
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import observe
+
+    @observe(name="get_weather", span_type="TOOL")
+    def get_weather(city: str) -> dict:
+        # ... call your weather API ...
+        return {"city": city, "temperature_c": 17, "condition": "partly cloudy"}
+
+    @observe(name="search_flights", span_type="TOOL")
+    def search_flights(origin: str, destination: str, date: str) -> list[dict]:
+        # ... call your flight search API ...
+        ...
+    ```
+  </Tab>
+</Tabs>
+
+Span adı, araç çağrısı satırındaki etiket olur (LLM'nin araç şemasında gördüğü aynı adı kullanın) ve fonksiyonun argümanları ile dönüş değeri, satırı genişlettiğinizde gösterilen girdi ve çıktı olur.
+
+## Elle span'lerde türü ayarlama
+
+Fonksiyon olmayan kod için (daha büyük bir işleyicinin içindeki bir blok, bir aracı ada göre seçen bir dağıtıcı, birden fazla araç çağrısı üzerinde bir döngü) [Kodunuzun parçalarını izleyin](/tr/tracing/structure/manual-span-creation) sayfasındaki elle span API'lerini kullanın ve türü span oluştururken geçirin.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    const callTool = async (name: string, args: Record<string, unknown>) => {
+      const span = Laminar.startActiveSpan({ name, spanType: 'TOOL', input: args });
+      try {
+        const result = await TOOLS[name](args);
+        span.setAttribute('lmnr.span.output', JSON.stringify(result));
+        return result;
+      } catch (error) {
+        span.recordException(error as Error);
+        throw error;
+      } finally {
+        span.end();
+      }
+    };
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    def call_tool(name: str, args: dict) -> dict:
+        with Laminar.start_as_current_span(
+            name=name,
+            span_type="TOOL",
+            input=args,
+        ) as span:
+            result = TOOLS[name](args)
+            span.set_attribute("lmnr.span.output", json_dumps(result))
+            return result
+    ```
+  </Tab>
+</Tabs>
+
+Bu, çoğu OpenAI tarzı ajan döngüsünün istediği kalıptır: aracı ada göre arayan ve her çağrıyı bir `TOOL` span'i içinde saran tek bir dağıtıcı; böylece çalıştırmadaki her araç çağrısı transkriptte doğru etiket ve yükle görünür.
+
+## SDK olmadan türü ayarlama
+
+OTLP'yi doğrudan gönderiyorsanız (`@lmnr-ai/lmnr` / `lmnr` içe aktarması yok), türü oluşturma zamanında bir span özniteliği olarak ayarlayın:
+
+```text
+attributes: { "lmnr.span.type": "TOOL" }
+```
+
+Laminar'ın tanıdığı öznitelik anahtarlarının tam kümesi için [Span öznitelik başvurusuna](/tr/tracing/structure/span-attribute-reference) bakın.
+
+## Bir span'i `DEFAULT` olarak ne zaman bırakmalı
+
+`DEFAULT` şu durumlar için doğru seçimdir:
+
+- **Modelin doğrudan çağırmadığı iş mantığı**: istek işleyicileri, doğrulayıcılar, son işlemciler, biçim dönüştürücüler. Bunlar hiyerarşi ve zamanlama için trace'te yer alır ama transkripti kalabalıklaştırmamalıdır.
+- **Kurulum ve temizlik**: bir yapılandırma yüklemek, bir prompt oluşturmak, bir yanıtı alan nesnesine ayrıştırmak. Transkript okuyucuları modelin kararlarını bulmak için bunların yanından kaydırmak zorunda kalmamalıdır.
+- **Bir aracın içindeki dahili yardımcılar**: aracın kendisi `TOOL` span'idir; çağırdığı HTTP yardımcısı `DEFAULT` kalabilir.
+
+Bir fonksiyon kavramsal olarak ajanın akıl yürütme döngüsünün parçasıysa ve çıktısı modele geri besleniyorsa onu `TOOL` yapın. Aksi halde `DEFAULT` bırakın.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" icon="eye" href="/tr/platform/viewing-traces">
+    Transkript görünümü, ağaç görünümü ve zaman çizelgesinin türlediğiniz span'leri nasıl işlediği.
+  </Card>
+  <Card title="Observe dekoratörü" icon="code" href="/tr/tracing/structure/observe-decorator">
+    `@observe` / `observe()` ve aldığı her parametre için tam başvuru.
+  </Card>
+  <Card title="Elle span oluşturma" icon="square-pen" href="/tr/tracing/structure/manual-span-creation">
+    Fonksiyon olmayan kod için start-as-current, start-active ve ayrık span'ler.
+  </Card>
+  <Card title="LLM maliyet izleme" icon="dollar-sign" href="/tr/tracing/cost-tracking">
+    `spanType='LLM'` değerini doğru özniteliklerle ayarlayın; Laminar maliyeti otomatik hesaplar.
+  </Card>
+</CardGroup>

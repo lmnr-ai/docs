@@ -1,0 +1,239 @@
+---
+title: Etiketler
+---
+
+## Genel bakış
+
+Etiketler, **span**'lere ekleyebileceğiniz dize tanımlayıcılardır. Kategorizasyon ve filtreleme için kullanışlıdırlar:
+
+- Arayüzde trace'leri/span'leri filtrelemek (örneğin "`beta-feature` etiketli tüm trace'leri göster")
+- Toplu analiz için trace'leri gruplamak
+- İnceleme için trace'leri işaretlemek (örneğin `needs-review`, `regression`)
+
+Bir span'e oluşturulduğunda, span bağlamının içinden veya bir trace bittikten sonra sonradan etiket ekleyebilirsiniz.
+
+Etiketler metadata'dan farklıdır: etiketler span'lerdeki dizelerdir; metadata ise trace üzerindeki anahtar-değer bağlamıdır. Ayrıntılı bir karşılaştırma için [Metadata](/tr/tracing/structure/metadata) sayfasına bakın.
+
+Laminar arayüzünde projenizin zaten sahip olduğu etiketlerden seçim yapar veya bir span'i etiketlerken yeni bir tane oluşturursunuz.
+
+## 1. Bir span oluşturulurken etiket ekleme
+
+Bazen bir fonksiyonu çalıştırmadan önce bağlamınız vardır ve oluşturma zamanında etiketlemek istersiniz. Örneğin bir span'i kullandığınız model sağlayıcı uç noktasıyla veya bir isteği çalıştırmak için kullanılan test veri kümesiyle etiketlemek isteyebilirsiniz.
+
+### Örnek: Elle bir span'i etiketleme
+
+Bu, bir span'i etiketlemenin dinamik bir yoludur: oluştururken çalışma zamanında hangi etiketlerin uygulanacağına karar verirsiniz.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    const span = Laminar.startSpan({
+      name: 'foo',
+      tags: ['my_tag', 'another_tag'],
+    });
+
+    try {
+      await Laminar.withSpan(span, async () => {
+        // your code here
+      });
+    } finally {
+      span.end();
+    }
+    ```
+
+    Ayrıca bakın: [`Laminar.startSpan`](/tr/sdk/manual-spans#ts-laminar-start-span) ve [`Laminar.withSpan`](/tr/sdk/manual-spans#ts-laminar-with-span).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, use_span
+
+    span = Laminar.start_span(
+        name="foo",
+        tags=["my_tag", "another_tag"],
+    )
+    try:
+        with use_span(span):
+            # your code here
+            pass
+    finally:
+        span.end()
+    ```
+
+    Ayrıca bakın: [`Laminar.start_span`](/tr/sdk/manual-spans#py-laminar-start-span) ve [`use_span()`](/tr/sdk/manual-spans#py-laminar-with-span).
+  </Tab>
+</Tabs>
+
+Yalnızca bu `startSpan` / `start_span` çağrısının oluşturduğu span'in etiketleri olacağını unutmayın; alt span'ler etiketleri otomatik olarak devralmaz.
+
+### Örnek: Gözlemlenen bir fonksiyonu etiketleme
+
+Bu, bir span'i etiketlemenin statik bir yoludur: gözlemlenen fonksiyon her zaman aynı etiket kümesine sahip olur.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    await observe(
+      {
+        name: 'foo',
+        tags: ['my_tag', 'another_tag'],
+      },
+      async (message: string) => {
+        // your code here
+      },
+      'Hello, world!'
+    );
+    ```
+
+    Ayrıca bakın: [`observe(options, fn, ...args)`](/tr/sdk/observe#ts-observe).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import observe
+
+    @observe(name="foo", tags=["my_tag", "another_tag"])
+    def foo(message: str):
+        # your code here
+        pass
+
+    foo("Hello, world!")
+    ```
+
+    Ayrıca bakın: [`@observe()`](/tr/sdk/observe#py-observe).
+  </Tab>
+</Tabs>
+
+### Örnek: Herhangi bir span'i bağlamının içinden etiketleme
+
+Span etiketleri eklemenin çalışması için bunu bir span bağlamı içinde çağırmanız gerekir (örneğin `observe()` / `@observe` edilmiş bir fonksiyon içinde).
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    async function foo(message: string) {
+      if (message.length > 100) {
+        // ✅ Correct usage. We are inside a span context.
+        Laminar.setSpanTags(['long_input']);
+      }
+    }
+
+    // ❌ Incorrect usage. We are not inside any span context. This will not work.
+    // Laminar.setSpanTags(['my_tag', 'another_tag']);
+
+    await observe({ name: 'foo' }, foo, 'a'.repeat(200));
+    ```
+
+    Ayrıca bakın: [`Laminar.setSpanTags`](/tr/sdk/span-methods#ts-laminar-set-span-tags) ve [`observe(options, fn, ...args)`](/tr/sdk/observe#ts-observe).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe(name="foo")
+    def foo(message: str):
+        if len(message) > 100:
+            # ✅ Correct usage. We are inside a span context.
+            Laminar.add_span_tags(["long_input"])
+
+    # ❌ Incorrect usage. We are not inside any span context. This will not work.
+    # Laminar.add_span_tags(["my_tag", "another_tag"])
+
+    foo("a" * 200)
+    ```
+
+    Ayrıca bakın: [`Laminar.add_span_tags`](/tr/sdk/span-methods#py-laminar-add-span-tags) ve [`@observe()`](/tr/sdk/observe#py-observe).
+  </Tab>
+</Tabs>
+
+## 2. Bir span oluşturulduktan sonra etiket ekleme
+
+Bu, daha fazla analiz için kullanıcı geri bildirimini bir trace'e dahil etmek için kullanışlıdır.
+
+### 2.1. Laminar arayüzünde etiketleme
+
+Bir trace oluşturup Laminar'a gönderdikten sonra Laminar arayüzünde span'lere etiket ekleyebilirsiniz.
+
+- Bir trace (**Traces** içinde) veya bir span (**Spans** içinde) açın.
+- Etiketlemek istediğiniz span'i seçin.
+- **Tags** öğesine tıklayın, ardından mevcut etiketleri seçin (veya yeni bir tane oluşturmak için yeni bir ad yazın).
+
+<Frame caption="Laminar arayüzünde etiketleme">
+<img src="/images/add-tag.png" alt="Laminar arayüzünde bir span'e etiket ekleme" />
+</Frame>
+
+### 2.2. Laminar SDK'da etiketleme
+
+Tamamlanmış bir trace'e Laminar SDK'da `LaminarClient.tags.tag` kullanarak da etiket ekleyebilirsiniz. Bu, trace'in üst düzey (kök) span'ine etiket ekler.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, LaminarClient, observe } from '@lmnr-ai/lmnr';
+
+    const laminarClient = new LaminarClient();
+
+    // Take note of the traceId.
+    const { traceId } = await observe({ name: 'chat_completion' }, async () => {
+      return {
+        // ✅ Correct usage. We are inside a span context,
+        // so `getTraceId` returns a string UUID.
+        traceId: Laminar.getTraceId(),
+      };
+    });
+
+    await Laminar.flush();
+
+    // Call this later, when you get user feedback.
+    const userFeedbackHandler = (traceId: string, userFeedback: 'good' | 'bad') =>
+      laminarClient.tags.tag(traceId, userFeedback);
+    ```
+
+    Ayrıca bakın: [`client.tags.tag(traceId, tags)`](/tr/sdk/client#ts-client-tags-tag).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, LaminarClient, observe
+
+    laminar_client = LaminarClient()
+
+    # Take note of the trace_id.
+    @observe(name="chat_completion")
+    def chat_completion():
+        return Laminar.get_trace_id()
+
+    trace_id = chat_completion()
+    Laminar.flush()
+
+    # Call this later, when you get user feedback.
+    def user_feedback_handler(trace_id: str, user_feedback: str):
+        laminar_client.tags.tag(trace_id, user_feedback)
+    ```
+
+    Ayrıca bakın: [`client.tags.tag(trace_id, tags)`](/tr/sdk/client#py-client-tags-tag).
+  </Tab>
+</Tabs>
+
+`Laminar.getTraceId()` / `Laminar.get_trace_id()` çağrısını bir span bağlamı içinde yaptığınızdan emin olun. Dışında `null` / `None` döner.
+
+## Etiketleri görüntüleme
+
+Etiketler Laminar arayüzünde görünür ve her span üzerinde kalkan olarak gösterilir.
+
+<Frame caption="Laminar arayüzündeki etiketler">
+<img src="/images/traces/tags-example.png" alt="Laminar arayüzünde kalkan olarak gösterilen span etiketleri" />
+</Frame>
+
+## Span etiketlerine göre filtreleme
+
+**Traces** görünümünde ve **Spans** görünümünde span etiketlerine göre filtreleyebilirsiniz.
+
+Yalnızca bir "Tags" filtresi ekleyin ve dahil etmek istediğiniz etiketin adını yazın.
+
+<img src="/images/traces/tags-add-filter.png" alt="Bir etiket filtresi ekleme" />
+
+<img src="/images/traces/tags-filtered.png" alt="Filtrelenmiş trace'ler" />

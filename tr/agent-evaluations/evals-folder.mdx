@@ -1,0 +1,153 @@
+---
+title: "eval.py, dataset.toml ve task.toml için evals klasörü başvurusu"
+sidebarTitle: evals klasörü
+---
+
+Bu sayfa, `lmnr-cli eval run` komutunun okuduğu dosyaların başvurusudur. Hangilerini sizin yazdığınızı ve hangilerini `lmnr-cli` yazdığını görmek için [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar) sayfasına bakın. Rehberli bir ilk veri kümesi için [hızlı başlangıç](/tr/agent-evaluations/quickstart) ile başlayın.
+
+`evals/` içinde doğrudan duran ve bir `agent/eval.py` içeren her klasör bir veri kümesidir. Daha dolu bir düzen şöyledir:
+
+```
+evals/
+├─ README.md                      # how to run, how to add a case
+├─ .gitignore                     # written by the first eval dataset push
+├─ pyproject.toml                 # (optional) packages eval.py imports
+├─ _shared/                       # (optional) Python several datasets import
+└─ <dataset>/
+   ├─ harbor.yaml                 # (optional) job settings: concurrency, a model sweep
+   ├─ agent/
+   │  ├─ eval.py                  # the image, services, mocks, run() and verify()
+   │  ├─ Dockerfile               # (optional) only with Image.from_dockerfile
+   │  └─ seed.py                  # (optional) a script setup() runs in the container
+   └─ tasks/
+      ├─ dataset.toml             # the dataset's name and its pinned case versions
+      └─ <case>/
+         ├─ task.toml             # written by lmnr-cli when missing
+         ├─ instruction.md        # a stub written by lmnr-cli, then edited by hand
+         ├─ environment/          # (optional) files the app reads, uploaded into /case
+         │  └─ case.json
+         └─ tests/
+            ├─ test.sh            # a stub written by lmnr-cli: verify() grades the case
+            ├─ expected.json      # (optional) the reference answer
+            └─ fixtures/          # (optional) data the agent must not see
+```
+
+Bir veri kümesine özgü her şeyi onun `agent/` klasöründe tutun. Vakalar arasında farklı olanı vaka klasörlerinde tutun: veri, talimat ve referans yanıt. O zaman yeni bir vaka yalnızca bir veri klasörüdür ve harness aynı kalır.
+
+Vakaları Laminar'a [`lmnr-cli eval dataset push`](/tr/datasets/overview) ile push ettikten sonra git yalnızca `tasks/dataset.toml` tutar. Vaka klasörleri git tarafından yok sayılır.
+
+## agent/eval.py
+
+Her `eval.py` bir `EvalRunner` alt sınıfına sahiptir. Öznitelikleri ve metotları için [eval.py yazın](/tr/agent-evaluations/eval-runner) sayfasına bakın. Birkaç veri kümesinin paylaştığı kod, örneğin bütün bir runner, veri kümesi olmayan bir klasöre gider. Gelenek olarak bu `evals/_shared/` klasörüdür.
+
+## dataset.toml
+
+`tasks/dataset.toml`, [Harbor'ın veri kümesi manifestidir](https://www.harborframework.com/docs/datasets). `[dataset] name`, veri kümesinin Laminar'daki adıdır, `org/name` biçiminde. `lmnr-cli eval dataset push` her vaka için bir `[[tasks]]` girdisi ekler. Girdi, veri kümesinin kullandığı vaka sürümünü sabitler:
+
+```toml Example: evals/billing/tasks/dataset.toml
+[dataset]
+name = "billing-support-agent/billing"
+
+[[tasks]]
+name = "billing-support-agent/duplicate-events"
+digest = "sha256:..."
+```
+
+Veri kümesini oluştururken `[dataset] name` değerini kendiniz yazın. `[[tasks]]` girdilerini `lmnr-cli` yazsın. Org kısmı için test edilen ajanın adını kullanın; örneğin servis veya paket adı. Veri kümesi adı, veri kümesinin çalıştırmaları için varsayılan değerlendirme grubudur da. Sabitlemelerin nasıl push edildiği, pull edildiği ve birleştirildiği için [Veri kümeleri](/tr/datasets/overview) sayfasına bakın.
+
+## Vaka klasörleri
+
+Bir vakanın verisini siz yazarsınız. Eksik olduklarında `task.toml`, `instruction.md` ve `tests/test.sh` dosyalarını `lmnr-cli` yazar:
+
+- `lmnr-cli eval task new <dataset> <name>` onları oluşturur.
+- `eval run` ve `eval dataset push` onları, eksik oldukları herhangi bir vaka klasörüne ekler.
+
+Var olan bir `task.toml` yeniden yazılmaz. `lmnr-cli` ona yalnızca eksik bir `[task] name` veya `docker_image` ekler. Bkz. [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar).
+
+- **`task.toml`** vakanın adını, imajını, kaynaklarını ve zaman aşımlarını tutar.
+- **`instruction.md`**, `run()` komutunun giriş noktasına gönderdiği girdidir. `run()` onu `ctx.case.instruction` olarak okur. Girdi bunun yerine `environment/` içinde duruyorsa, vakayı Laminar'da okuyan kişiler için buraya senaryonun kısa bir açıklamasını yazın. `lmnr-cli` tek satırlık bir taslak yazar. Onu değiştirin.
+- **`environment/`** uygulamanın okuduğu dosyaları tutar. Deneme başladığında konteynerin çalışma dizinine yüklenirler; varsayılan `/case`. Ajan onları okuyabilir.
+- **`tests/expected.json`** referans yanıttır. `verify()` onu `ctx.case.expected()` olarak okur. Konteynere hiç girmez.
+- **`tests/fixtures/`** ajanın dosya olarak görmemesi gereken veriyi tutar: servislerin seed'leri (`case_fixture(...)`), simülatörlerin çalışma alanları ve mock'ların yanıtları.
+- **`tests/test.sh`** bir taslaktır, çünkü vakayı `verify()` notlar. `grade_with_test_sh = True` ile bunun yerine vakanın gerçek notlayıcısıdır.
+
+## task.toml
+
+Bu, [hızlı başlangıç örneğindeki](/tr/agent-evaluations/quickstart) bir vakanın `task.toml` dosyasıdır, kaynaklar eklenmiş halde:
+
+```toml Example: evals/billing/tasks/duplicate-events/task.toml
+[task]
+name = "billing-support-agent/duplicate-events"
+
+[environment]
+docker_image = "billing-evals"   # one of the runner's images
+cpus = 2
+memory_mb = 4096
+
+[agent]
+timeout_sec = 300                # services, setup, run, and collect together
+```
+
+Her vakaya, veri kümesiyle aynı `org/name` biçiminde kendi `[task] name` değerini verin. Veri kümeleri bir vakayı klasörüyle değil bu adla tanımlar. Bu yüzden bir vaka klasörünü kopyaladığınızda kopyadaki adı değiştirin.
+
+`lmnr-cli` bu anahtarları yeni bir `task.toml` dosyasına yazar:
+
+- veri kümesinin org'undan ve klasör adından `[task] name`;
+- runner'ın varsayılan imajından `docker_image`;
+- runner'ın `new_task_toml` değeri.
+
+Tüm vakaların paylaştığı tabloları `new_task_toml` içine koyun, böylece her yeni vaka onları alır:
+
+```python Example
+new_task_toml = {"environment": {"cpus": 2, "memory_mb": 4096}, "agent": {"timeout_sec": 600}}
+```
+
+`new_task_toml` yalnızca `lmnr-cli` bir vakanın `task.toml` dosyasını oluşturduğunda uygulanır. Zaten var olan vakalarda bir ayarı değiştirmek için onların `task.toml` dosyalarını düzenleyin.
+
+Her vaka için tam bir yığın ağırdır, bu yüzden `cpus` ve `memory_mb` ayarlayın. Yerel bir çalıştırmada tüm denemeler makinenizi paylaşır, bu yüzden eşzamanlılığı düşük tutun. Uzak bir çalıştırmada her deneme kendi sandbox'ını alır. Bu yüzden o çalıştırma için eşzamanlılığı `--n-concurrent` ile yükseltebilirsiniz.
+
+Ayarlayabileceğiniz diğer anahtarlar:
+
+- `[verifier] environment_mode = "separate"` taze bir konteynerde notlar. Bkz. [Ayrı bir konteynerde notlayın](/tr/agent-evaluations/eval-runner#ayrı-bir-konteynerde-notlayın).
+- `[metadata]`, runner'ın vaka başına okuduğu her şeyi `ctx.case.metadata` olarak tutar.
+- `[environment] build_timeout_sec`, `--remote` çalıştırmalarda imajı hazırlama ve sandbox'ı başlatma süresini sınırlar. Varsayılan 600 saniyedir.
+
+Herhangi bir `task.toml` ayarı gibi, bunları her vakanın `task.toml` dosyasında ayarlayın. Daha sonra oluşturulan vakalar için onları `new_task_toml` değerine ekleyin.
+
+`docker_image`, runner'ın imajlarından birini adlandırmalıdır. Bir vaka kendi `environment/Dockerfile` dosyasını getiremez. Bunun yerine runner üzerinde [adlandırılmış bir imaj](/tr/agent-evaluations/image#birden-fazla-imaj) bildirin.
+
+## harbor.yaml
+
+Bir veri kümesinin `harbor.yaml` dosyasına ihtiyacı yoktur. `n_concurrent_trials`, `n_attempts` veya `timeout_multiplier` gibi iş ayarları için bir tane ekleyin. Her vakanın her modelle bir kez çalıştığı bir model taraması için de bir tane ekleyebilirsiniz:
+
+```yaml Example: evals/billing/harbor.yaml
+n_concurrent_trials: 4                         # what your machine can run
+agents:                                        # optional: a model sweep
+  - model_name: anthropic/claude-sonnet-5-5
+  - model_name: anthropic/claude-opus-5-5
+```
+
+`eval.py` imaja, ajana ve notlamaya sahiptir. Bu yüzden yanındaki bir `harbor.yaml` şu anahtarları tanımlayamaz:
+
+- `images` ve `artifacts`;
+- bir ajanın `import_path`, `name` veya `env` değeri;
+- bir verifier'ın `import_path` veya `kwargs` değeri.
+
+Tanımlarsa, `eval run` çıkış kodu `16` ile durur.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Veri kümeleri" href="/tr/datasets/overview" icon="layers">
+    Vakaları Laminar'a push edin, sürümlerini sabitleyin ve diğer makinelerde pull edin.
+  </Card>
+  <Card title="lmnr-cli ile değerlendirmeleri çalıştırın" href="/tr/agent-evaluations/running-evals" icon="terminal">
+    Yerel ve uzak kipler, bayraklar, CI ve sandbox sınırları.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Örnek proje" href="https://github.com/lmnr-ai/lmnr-python/tree/main/examples/agent-evals" icon="github">
+    Bir faturalama destek ajanı için eksiksiz bir `evals/` klasörü, `lmnr-cli eval run` ile çalıştırmaya hazır.
+  </Card>
+</CardGroup>

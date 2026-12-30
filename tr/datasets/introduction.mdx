@@ -1,0 +1,113 @@
+---
+sidebarTitle: Giriş
+title: Laminar veri kümelerine giriş
+---
+
+<Note>
+Bunlar eski veri kümeleridir. Laminar bunları kullanımdan kaldırıyor ve uygulamada **Legacy datasets** olarak görünürler. Ajan değerlendirmeleri için yeni [veri kümelerini](/tr/datasets/overview) kullanın.
+</Note>
+
+## Kavram
+
+Veri kümesi, veri noktalarının bir koleksiyonudur. Şu amaçlarla kullanılabilir:
+1. Gelecekteki ince ayar veya prompt ayarı için veri depolama.
+1. [Değerlendirmeler](/tr/evaluations/introduction) için girdiler ve beklenen çıktılar sağlamak.
+
+## Biçim
+
+Her veri noktasının üç sabit JSON nesnesi vardır: `data`, `target` ve `metadata`; her birinin rastgele anahtarları olabilir.
+`target` yalnızca değerlendirmelerde kullanılır.
+
+- `data`: asıl veri noktası verisi,
+- `target`: değerlendirici fonksiyona ek olarak gönderilen veri.
+- `metadata`: veri noktası hakkında rastgele anahtar-değer metadata.
+
+`data` ve `target` içindeki her anahtar için değer herhangi bir JSON değeri olabilir.
+
+### Örnek
+
+Bu, geçerli bir veri noktası örneğidir.
+
+```json
+{
+    "data": {
+        "color": "red",
+        "size": "large",
+        "messages": [
+            {
+                "role": "user",
+                "content": "Hello, can you help me choose a T-shirt?"
+            },
+            {
+                "role": "assistant",
+                "content": "I'm afraid, we don't sell T-shirts"
+            }
+        ]
+    },
+    "target": {
+        "expected_output": "Of course! What size and color are you looking for?"
+    }
+}
+```
+
+## Düzenleme
+
+Veri kümeleri düzenlenebilir. Veri noktasına tıklayıp
+veriyi JSON olarak düzenleyerek veri noktalarını düzenleyebilirsiniz. Değişiklikler yeni bir veri noktası sürümü olarak kaydedilir.
+
+### Sürümleme
+
+Her veri noktasının benzersiz bir kimliği ve bir `created_at` zaman damgası vardır. Bir veri noktasını
+her düzenlediğinizde, arka planda
+aynı kimliğe sahip yeni bir veri noktası sürümü oluşturulur,
+ancak `created_at` zaman damgası güncellenir.
+
+Sürüm yığını yalnızca eklemelidir. Yani önceki bir sürüme döndüğünüzde
+o sürümün bir kopyası oluşturulur ve geçerli sürüm olarak eklenir.
+
+Örnek:
+
+- İlk sürüm (v1):
+```json
+{
+  "id": "019a3122-ca78-7d75-91a7-a860526895b2",
+  "created_at": "2025-01-01T00:00:00.000Z",
+  "data": { "key": "initial value" }
+}
+```
+- Sürüm 2 (v2):
+```json
+{
+  "id": "019a3122-ca78-7d75-91a7-a860526895b2",
+  "created_at": "2025-01-05T00:00:05.000Z",
+  "data": { "key": "value at v2" }
+}
+```
+- Sürüm 3 (v3):
+```json
+{
+  "id": "019a3122-ca78-7d75-91a7-a860526895b2",
+  "created_at": "2025-01-10T00:00:10.000Z",
+  "data": { "key": "value at v3" }
+}
+```
+
+Bundan sonra sürüm 1'e (ilk sürüm) güncellemek istiyorsunuz. Bu, aynı kimliğe sahip yeni bir sürüm (v4) oluşturur, ancak `created_at` zaman damgası güncellenir.
+
+- Sürüm 4 (v4):
+```json
+{
+  "id": "019a3122-ca78-7d75-91a7-a860526895b2",
+  "created_at": "2025-01-15T00:00:15.000Z",
+  "data": { "key": "initial value" }
+}
+```
+
+### Veri noktası kimliği
+
+Bir veri kümesine yeni bir veri noktası gönderdiğinizde onun için bir UUIDv7 üretilir.
+Bu, veri noktalarını oluşturulma sırasına göre sıralamayı ve ekleme sırasını korumayı sağlar.
+
+### Görev kimliği
+
+Her veri noktasının ayrıca bir dize `task_id` değeri vardır; [değerlendirmeler](/tr/evaluations/concepts#task’lar-ve-denemeler) bunu çalıştırmalar arasında aynı test durumunu eşleştirmek için kullanır. Varsayılan olarak veri noktasının kimliğidir. SDK ile gönderirken her noktada `taskId` / `task_id` geçirerek kendinizinkini ayarlayın. Görev kimlikleri bir veri kümesi içinde benzersizdir: yinelenen bir kimlik `<task_id>#2`, `#3` vb. olarak yeniden adlandırılır.

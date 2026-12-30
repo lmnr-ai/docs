@@ -1,0 +1,332 @@
+---
+title: Hızlı başlangıç
+sidebarTitle: Hızlı başlangıç
+---
+
+Bu hızlı başlangıç, Sinyaller döngüsünün tamamını adım adım anlatır: _trace üretin, onları okuyan bir Sinyal yazın, çalıştırın ve olaylara bakın_.
+
+<Note>
+  Yeni projeler, onboarding sırasında seçtiğiniz Sinyallerle başlar; şablonlarının adını taşırlar:
+  **Issues** (varsayılan olarak seçili), **Intent** ve **Friction**. Issues, ajanın yaptığı her hatayı bir `description` alanında kaydeder: neyin yanlış gittiği, kanıt ve çalıştırma üzerindeki etki.
+  Intent, kullanıcının neyi başarmaya çalıştığını sınıflandırır; Friction ise kullanıcı hayal kırıklığının işaretlerini arar. 1000 token'dan fazla olan trace'lerde otomatik çalışırlar; bu yüzden onları kendiniz oluşturmanız gerekmez. Kendi sunucunda barındırılan bir kurulumda her yeni proje Issues Sinyali ile başlar.
+</Note>
+
+## Ön koşullar
+
+- Bir Laminar projesi ve `LMNR_PROJECT_API_KEY`.
+- Trace'leri Laminar'a düşen bir ajan veya LLM uygulaması. Aşağıdaki örnek, trace'leri hızlı üretmek için [Claude Agent SDK](/tr/integrations/claude-agent-sdk) kullanır.
+- Kendi sunucunda barındırılan bir kurulumda, çalışma alanında bir [LLM profili](/tr/platform/llm-profiles). Her Sinyal, üzerinde çalışacağı bir profil ve modellerinden birini seçer. Laminar Cloud'da yapılandırılacak bir şey yoktur.
+
+## 1. Trace üretin
+
+Trace edilen herhangi bir uygulama yeterlidir. Aşağıdaki Claude Agent SDK örneği birkaç prompt gönderir ve prompt başına bir trace üretir. Bir Sinyali uçtan uca denemek için yeterlidir.
+
+```python
+import asyncio
+import os
+
+from claude_agent_sdk import ClaudeSDKClient
+from lmnr import Laminar, observe
+
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+
+PROMPTS = [
+    "Give me a one-line Python function to reverse a string.",
+    "Explain backpressure in distributed systems in one sentence.",
+    "What is the CAP theorem? Answer in one sentence.",
+    "Write a single bash command to find all .py files modified in the last day.",
+    "Why does TCP use three-way handshake? One sentence.",
+    "Give me a one-line idiomatic replacement for `for item in arr: print(item)` in Python.",
+    "Explain memoization in one sentence.",
+    "What is a REST API? One sentence.",
+    "What is an LLM hallucination? One sentence.",
+    "One-line SQL to find top 5 users by order count.",
+]
+
+
+@observe(name="quickstart_agent")
+async def ask(prompt: str) -> None:
+    async with ClaudeSDKClient() as client:
+        await client.query(prompt)
+        async for _ in client.receive_response():
+            pass
+
+
+async def main() -> None:
+    for p in PROMPTS:
+        await ask(p)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Çalıştırın, ardından `quickstart_agent` trace'lerinin geldiğini doğrulamak için Laminar traces sayfasını yenileyin.
+
+## 2. Sinyalleri açın
+
+Projedeki Sinyaller listesini genişletmek için proje kenar çubuğunda **Signals** öğesine tıklayın. Bu yeni bir projeyse, onboarding sırasında seçtiğiniz Sinyaller, örneğin **Issues**, **Intent** ve **Friction**, zaten oradadır ve 1000 token üzerindeki herhangi bir trace'te çalışmaya hazırdır. Bir Sinyale tıklayarak [kümelerini](/tr/signals/clusters) açın: benzer olaylar adlandırılmış sorunlar halinde gruplanır; her birinin bir sıklık grafiği ve bir raporu vardır.
+
+<Frame caption="Kenar çubuğunun Signals bölümü her Sinyali listeler; birini açmak kümelerini gösterir">
+  <img
+    src="/images/signals/signal-clusters.png"
+    alt="Signals bölümü her Sinyali ve bir Create signal satırını gösterecek şekilde genişletilmiş proje kenar çubuğu; yanında bir Sinyalin küme listesi ve seçili kümenin raporu"
+  />
+</Frame>
+
+Kendinizinkini yazmak için kenar çubuğundaki Signals listesinin altındaki **Create signal** öğesine tıklayın. Create Signal çekmecesi, üstte tanım ve altında tetikleyici, filtreler ve ek ayarlarla açılır.
+
+<Frame caption="Create Signal çekmecesi: üstte ad, şablon, talimat ve çıktı şeması; altta tetikleyici ve filtreler">
+  <img
+    src="/images/signals/create-signal-empty.png"
+    alt="Issues, Intent, Friction ve Blank şablonları ile varsayılan total tokens filtresini gösteren boş Create Signal çekmecesi"
+  />
+</Frame>
+
+## 3. Sinyali yazın
+
+<Frame caption="Friction şablonundan doldurulmuş Create Signal çekmecesi: talimat ve çıktı şeması önceden doldurulmuş gelir">
+  <img
+    src="/images/signals/create-signal-filled.png"
+    alt="Bir ad, Friction şablonu, bir talimat ve çıktı şeması alanlarıyla doldurulmuş Create Signal çekmecesi"
+  />
+</Frame>
+
+<Steps>
+<Step title="Ad">
+</Step>
+
+<Step title="Şablon (isteğe bağlı)">
+  Şablonlar talimatı ve şemayı önceden doldurur. **Issues** ajanın yaptığı hataları bulur, **Intent** kullanıcının neyi başarmaya çalıştığını sınıflandırır ve **Friction** kullanıcı hayal kırıklığının işaretlerini arar. **Blank** boş bir tanımdan başlar. Bunlar, Sinyaller onboarding'inin oluşturduğu tanımlarla aynıdır.
+</Step>
+
+<Step title="Talimat">
+  Sinyalin trace'ten neyi tespit etmesi veya çıkarması gerektiğini sade dille tarif edin. Bu, Sinyaller ajanına bir talimattır; tam bir LLM prompt'u değildir: rolü (_You are a judge..._) ve çıktı biçimini atlayın ve ne aranacağını söyleyin. Bir veya iki cümle çoğu zaman yeterlidir. Bkz. [Talimatı yazın](/tr/signals/introduction#talimatı-yazın).
+</Step>
+
+<Step title="Yapılandırılmış çıktı">
+  Sinyaller ajanı her olay için bir payload üretir. Bu payload'ın şeklini bir
+  JSON şemasıyla tanımlayın.
+</Step>
+
+<Step title="Tetikleyici">
+Sinyalin bir trace'i *ne zaman* değerlendirdiği. Bir Sinyalin tam olarak bir tetikleyicisi vardır.
+
+- **Bir trace bittiğinde**: trace'in kök span'i bittiğinde tetiklenir. Varsayılandır ve çoğu ajan için doğrudur.
+- **Belirli bir span bittiğinde**: adlandırdığınız herhangi bir span bittiğinde tetiklenir. İş servislere yayıldığında ve span'ler kök span kapandıktan sonra gelmeye devam ettiğinde bunu kullanın (dağıtık izleme).
+
+</Step>
+
+<Step title="Filtreler">
+Tetikleyici ateşlendikten sonra *hangi* trace'lerin gerçekten çalıştığı. Filtreler **AND ile birleştirilir**: bir trace yalnızca her filtre geçerse çalışır. Varsayılan `total tokens > 1000` değeridir.
+
+| Filtre           | Tür    | Neye göre eşleşir                                                     |
+| ---------------- | ------ | --------------------------------------------------------------------- |
+| **Total tokens** | sayı   | Trace'in tüm span'ler boyunca kümülatif token sayısı.                  |
+| **Status**       | enum   | Trace'teki herhangi bir span hata verdiyse `error`, aksi halde `success`.        |
+| **Span names**   | dizi   | Trace'in herhangi bir yerindeki herhangi bir span adı.                                  |
+| **Span tags**    | dizi   | Trace'teki herhangi bir span'e eklenmiş herhangi bir [etiket](/tr/tracing/structure/tags). |
+
+</Step>
+
+<Step title="Örnekleme (isteğe bağlı)">
+Eşleşen trace'lerin yalnızca bir yüzdesini değerlendirin (%5–95). Örnekleme **kullanıcı başına** uygulanır; böylece kapsama en gürültülü kişiye yoğunlaşmak yerine kullanıcı tabanınıza yayılır. Geniş bir filtre aksi halde her trace'e yayılacaksa yararlıdır.
+</Step>
+
+<Step title="Ek ayarlar">
+**Cluster reports**, Laminar Agent'ın her yeni küme için bir rapor yazmasını sağlar: sorunun ne olduğu, sonuçları, örnek trace'ler ve önerilen bir düzeltme. Intent şablonu dışında varsayılan olarak açıktır. Bkz. [Küme raporları](/tr/signals/clusters#küme-raporları). Kendi sunucunda barındırılan bir kurulumda, Sinyalin [LLM profilini](/tr/platform/llm-profiles) ve modelini de burada seçersiniz.
+</Step>
+</Steps>
+
+**Create** düğmesine tıklayın. Sinyal bu noktadan itibaren canlıdır: tetikleyici, filtrelere uyan yeni trace'leri işlemeye başlar ve Sinyal kenar çubuğunda görünür.
+
+<Note>
+Varsayılan olarak Sinyaller, kritik olayları ve yeni kümeleri oluşturana platform bildirim paneli ve e-posta üzerinden bildirir. Kanalları değiştirmek, Slack bağlamak veya ek filtreler eklemek için Sinyalin **Overview** sekmesini açın ve **Alerts** öğesini seçin. Bkz. [Uyarılar](/tr/signals/alerts).
+</Note>
+
+## 4. Sinyali yönetin
+
+Bir Sinyal sayfasının sol üst köşesinde iki sekme vardır: Sinyalin açıldığı ve [kümelerinin](/tr/signals/clusters) bulunduğu **Events**, ve Sinyalin kendisini yönettiğiniz **Overview**. Overview sekmesinin altı bölümlü bir kenar çubuğu vardır:
+
+- **Settings**: tanım, tetikleyici, filtreler, örnekleme ve ek ayarlar. Bunları düzenlediğinizde sayfanın altında bir **Save** çubuğu görünür.
+- **Runs**: Sinyalin gerçekleştirdiği her değerlendirme.
+- **Feedback**: [olayları attığınızda](#sinyali-geri-bildirimle-eğitin) verdiğiniz nedenler.
+- **Versions**: Sinyalin tanımının geçmişi.
+- **Alerts**: Sinyalin [uyarıları](/tr/signals/alerts).
+- **Backfill**: Sinyali geçmiş trace'ler üzerinde çalıştırın.
+
+<Frame caption="Bir Sinyalin Overview sekmesi, Settings bölümü: talimat, çıktı şeması, tetikleyici, filtreler ve örnekleme">
+  <img
+    src="/images/signals/signal-settings.png"
+    alt="Kenar çubuğunda Settings, Runs, Feedback, Versions, Alerts ve Backfill bölümleri olan ve Settings bölümü açık bir Sinyal Overview sekmesi"
+  />
+</Frame>
+
+### Geriye dönük çalıştırma (geçmiş)
+
+Bir Sinyali geçmiş trace'ler üzerinde çalıştırmak için **Backfill** kullanın; örneğin yeni oluşturulmuş bir Sinyali son 24 saatlik trafik üzerinde değerlendirmek için.
+
+<Frame caption="Bir geriye dönük çalıştırma başlatın: trace'leri veya filtreleri seçin, ardından kuyruğa alın">
+  <img
+    src="/images/signals/create-job.png"
+    alt="Trace seçimi, filtreler ve trace tablosu olan Backfill sayfası"
+  />
+</Frame>
+
+1. Sinyalin **Overview** sekmesini açın ve **Backfill** öğesini seçin.
+2. Bir **zaman aralığı** seçin (varsayılan son 24 saattir).
+3. İsteğe bağlı olarak **filtreler** veya **arama** ile daraltın.
+4. **Belirli trace'leri** veya **filtrelerinize uyan tüm trace'leri** seçin.
+5. **Create backfill** düğmesine tıklayın. Laminar trace başına bir Run kuyruğa alır.
+
+Geriye dönük çalıştırmalar çalışma alanınızın Sinyaller kullanımına sayılır. Çalışma alanı Sinyaller sert sınırına ulaştıysa geriye dönük çalıştırma reddedilir: bkz. [Kullanım sınırları](/tr/platform/usage-limits).
+
+Çalıştırmalar Overview sekmesinin **Runs** bölümünde bir durumla (Pending, Processing, Completed, Failed), geriye dönük çalıştırmaları canlı bir tetikleyicinin ürettiklerinden ayıran bir kaynakla ve değerlendirmenin token maliyetiyle görünür. Sinyali tespit eden her Run, oluşturduğu olaya bağlanır.
+
+<Frame caption="Overview > Runs: değerlendirilen trace başına bir satır; kaynağı, durumu, maliyeti ve ürettiği olay">
+  <img
+    src="/images/signals/signal-activity.png"
+    alt="Durum, kaynak, olay, kümeler, maliyet ve olay kimliği ile çalıştırmaları listeleyen Sinyal çalıştırmaları tablosu"
+  />
+</Frame>
+
+### Sürüm geçmişi
+
+**Versions** bölümü Sinyalin her sürümünü, en yenisi önce olacak şekilde, neyin değiştiğiyle listeler: talimat, çıktı şeması, ayarlar veya geri bildirim (**Notes changed** olarak gösterilir). Bir sürümü, bir öncekiyle yan yana karşılaştırmak için genişletin.
+
+<Frame caption="Overview > Versions: v5 talimatı değiştirdi ve fark eklediği satırları gösteriyor">
+  <img
+    src="/images/signals/signal-versions.png"
+    alt="Bir Sinyalin Overview sekmesinin Versions bölümü; v5 yan yana bir talimat farkına genişletilmiş ve altında daha eski Notes changed sürümleri"
+  />
+</Frame>
+
+### Bir Sinyali duraklatın ve sürdürün
+
+Silmeye hazır olmadığınız bir Sinyal duraklatılabilir. Sinyalin **Overview** sekmesini açın, **Settings** öğesini seçin, **Active** anahtarını kapatın ve **Save** düğmesine tıklayın.
+
+<Frame caption="Settings bölümünün üstündeki Active anahtarı; kapatıldığında Sinyal Inactive olarak okunur">
+  <img
+    src="/images/signals/signal-active-switch.png"
+    alt="Active anahtarı kapatılmış ve sinyal Inactive olarak işaretlenmiş bir Sinyalin Overview sekmesinin Settings bölümü"
+  />
+</Frame>
+
+Bir Sinyal duraklatıldığında:
+
+- Yeni trace'ler, Sinyalin tetikleyicisine ve filtrelerine uysa bile değerlendirilmez.
+- Sinyal yeniden etkinleştirilene kadar geriye dönük çalıştırmalar reddedilir.
+- Mevcut olaylar ve kümeler korunur ve SQL ile UI'da sorgulanabilir kalır.
+- Sinyaldeki uyarılar yapılandırılmış kalır ama tetiklenecek bir şeyleri olmaz.
+
+Duraklatılmış Sinyaller kenar çubuğundaki Signals listesinin altına iner. Anahtarı yeniden açın; Sinyal yeni trace'leri hemen değerlendirmeye devam eder.
+
+Olay toplamaya devam ederken bildirimleri susturmak için tüm Sinyal yerine tek bir [uyarıyı](/tr/signals/alerts#bir-uyarıyı-etkinleştirme-veya-devre-dışı-bırakma) da duraklatabilirsiniz.
+
+## 5. Olayları inceleyin
+
+Sinyali kenar çubuğundan açın. **Events** sekmesi Sinyalin kümelerini listeler ve bir kümenin **Events** sekmesi içindeki olayları listeler; her biri onu üreten trace'e geri bağlanır. Henüz bir kümeye katılmamış olaylar listenin üstündeki **Unclustered events** altındadır.
+
+<Frame caption="Bir kümenin Events sekmesi: olay tablosunun üstünde günlük olay sayıları">
+  <img
+    src="/images/signals/cluster-events.png"
+    alt="Günlük olayların çubuk grafiği ve zaman damgaları, önem derecesi ve payload ile sinyal olayları tablosu olan Cluster Events sekmesi"
+  />
+</Frame>
+
+Buradan şunları yapabilirsiniz:
+
+- Yapılandırılmış çıktı şemasında tanımladığınız herhangi bir alana göre olayları filtreleyin veya payload, önem derecesi ve trace ID ile arayın.
+- İlgili trace'i açmak için herhangi bir satıra tıklayın.
+- Laminar Agent'ın küme hakkında bulduklarını okumak için kümenin **Report** sekmesine geçin, ardından onu çözün veya arşivleyin. Bkz. [Kümeler](/tr/signals/clusters).
+- Ham olayları [SQL Editor](/tr/platform/sql-editor) içinde `signal_events` tablosu üzerinden sorgulayın.
+
+## Sinyali geri bildirimle eğitin
+
+Bir Sinyal eşleşme saymadığınız bir şeyi işaretlediğinde olayı atın ve nedenini söyleyin. Laminar olayı siler ve nedeninizi, işaret ettiği olayla birlikte, sonraki her çalıştırmada Sinyalin talimatına ekler; böylece Sinyal buna benzer vakaları işaretlemeyi bırakır.
+
+1. Olayı üreten trace'i açın; örneğin bir kümenin Events sekmesinde olayın satırına tıklayarak. Signals panelini açmak için trace görünümünün başlığındaki **Signals** öğesine tıklayın ve olayı orada bulun.
+2. Olayda **Discard** düğmesine tıklayın.
+3. Neden eşleşme olmadığını yazın; örneğin *Kısa yanıtlar kullanıcı hayal kırıklığının işareti değildir*, ve **Discard event** düğmesine tıklayın.
+
+Her neden, Sinyalin **Overview > Feedback** bölümünde yazarı ve geldiği olayla listelenir. Bir nedeni orada düzenleyin veya silin. Geri bildirimdeki her değişiklik Sinyalin yeni bir sürümünü oluşturur.
+
+<Frame caption="Overview > Feedback: atılan olaylar için verilen nedenler; her biri işaret ettiği olayla">
+  <img
+    src="/images/signals/signal-feedback.png"
+    alt="Feedback bölümü açık olan ve yazarları ile kaynak olaylarıyla geri bildirim notlarını listeleyen Sinyal Overview sekmesi"
+  />
+</Frame>
+
+## Sinyal olaylarını SQL ile sorgulama
+
+`signal_events` her olayın payload'ını bir JSON dizesi olarak saklar. UI'nin payload filtresi `simpleJSONExtractString` / `simpleJSONExtractRaw` kullanır; böylece aynı davranışı SQL'de yansıtabilirsiniz.
+
+Olaylar ayrıca geldikleri trace'lere, `traces` tablosundaki `signal_events` ve `clusters` sütunları olarak eklenir. Geri istediğiniz satır bir trace olduğunda onları oradan okuyun: bkz. [Trace'lerde sinyal olayları](/tr/platform/sql-editor#trace’lerdeki-sinyal-olayları).
+
+### Hızlı payload filtresi (UI eşdeğeri)
+
+```sql
+SELECT
+    timestamp,
+    trace_id,
+    name,
+    payload
+FROM signal_events
+WHERE name = 'checkout.completed'
+  AND (
+    simpleJSONExtractString(payload, 'error_type') = 'timeout'
+    OR simpleJSONExtractRaw(payload, 'error_type') = 'timeout'
+  )
+  AND timestamp > now() - INTERVAL 7 DAY
+ORDER BY timestamp DESC
+LIMIT 200
+```
+
+### JSONExtractFloat ile sayısal karşılaştırmalar
+
+```sql
+SELECT
+    timestamp,
+    trace_id,
+    JSONExtractFloat(payload, 'score') AS score,
+    JSONExtractFloat(payload, 'latency_ms') AS latency_ms
+FROM signal_events
+WHERE name = 'agent_response_quality'
+  AND JSONExtractFloat(payload, 'score') >= 0.9
+  AND timestamp > now() - INTERVAL 30 DAY
+ORDER BY score DESC
+```
+
+### JSONExtract ile tipli veya iç içe alanlar
+
+```sql
+SELECT
+    timestamp,
+    trace_id,
+    JSONExtract(payload, 'summary', 'String') AS summary,
+    JSONExtract(payload, 'metrics', 'confidence', 'Float64') AS confidence,
+    JSONExtract(payload, 'labels', 'Array(String)') AS labels
+FROM signal_events
+WHERE name = 'support.intent_classification'
+  AND timestamp > now() - INTERVAL 14 DAY
+ORDER BY timestamp DESC
+LIMIT 100
+```
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Kümeler" href="/tr/signals/clusters" icon="boxes">
+    Benzer olayları yinelenen örüntüler halinde gruplayın.
+  </Card>
+  <Card title="Uyarılar" href="/tr/signals/alerts" icon="bell">
+    Yeni sinyal olaylarında Slack veya e-posta bildirimleri gönderin.
+  </Card>
+  <Card title="CLI" href="/tr/signals/cli" icon="terminal">
+    Bunların hepsini bunun yerine terminalden yapın: Sinyalleri oluşturun, güncelleyin ve silin.
+  </Card>
+  <Card title="SQL Editor" href="/tr/platform/sql-editor" icon="database">
+    `signal_events` tablosunu her Sinyal genelinde doğrudan sorgulayın.
+  </Card>
+</CardGroup>

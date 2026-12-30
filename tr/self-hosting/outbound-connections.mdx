@@ -1,0 +1,118 @@
+---
+title: Kendi sunucunda barındırılan Laminar'dan giden bağlantılar
+sidebarTitle: Giden bağlantılar
+---
+
+Kendi sunucunda barındırılan bir Laminar kurulumu trace'lerinizi, Sinyal olaylarınızı ve diğer verilerinizi kendi altyapınızda tutar. Bu sayfa, kurulumun dışındaki hizmetlere yaptığı her bağlantıyı listeler: her birinin ne işe yaradığını, zorunlu olup olmadığını ve nasıl kapatılacağını. Hem [Docker Compose](/tr/self-hosting/docker-compose) yığınını hem de [Helm chart](/tr/self-hosting/kubernetes) kurulumunu kapsar.
+
+Air-gapped kurulumlar talep üzerine desteklenir. Birini konuşmak için [bize yazın](mailto:founders@lmnr.ai).
+
+## Özet
+
+| Bağlantı | Hedef | Ne işe yarar | Zorunlu | Nasıl kapatılır |
+|---|---|---|---|---|
+| [Kullanım nabzı](#kullanım-nabzı) | `https://p.laminar.sh` | Laminar için kullanım istatistikleri | Hayır. Varsayılan olarak açık | Frontend'de `LAMINAR_TELEMETRY_DISABLED=true` ayarlayın |
+| [Slack entegrasyonu](#slack-entegrasyonu) | `https://laminar.sh` ve `https://slack.com` | Slack'i bağlamak, ardından uyarı ve rapor göndermek | Hayır | Slack'i bağlamayın veya `SLACK_BROKER_URL` değerini boş bırakın |
+| [flow-1 üzerinde Sinyaller](#flow-1-üzerinde-sinyaller) | `https://api.lmnr.ai` | Sinyalleri Laminar Cloud modelinde çalıştırmak | Hayır. Profili eklemediğiniz sürece kapalı | Sinyalleri bir Laminar Cloud LLM profiline yönlendirmeyin |
+| [Model fiyatları](#model-fiyatları) | `https://raw.githubusercontent.com` | LLM maliyetlerini hesaplamak için kullanılan fiyat listesi | Hayır | Bu adrese giden erişimi engelleyin |
+| [Laminar Agent dokümanları ve skill'leri](#laminar-agent-dokümanları-ve-skill’leri) | `https://laminar.sh` ve `https://raw.githubusercontent.com` | Ajanın yanıt verirken okuduğu Laminar dokümanları ve skill'leri | Hayır | Bu adreslere giden erişimi engelleyin |
+| [Paylaşılan trace önizlemeleri](#paylaşılan-trace-önizlemeleri) | `https://fonts.googleapis.com` ve `https://fonts.gstatic.com` | Paylaşılan bir trace bağlantısının önizleme görseli için yazı tipi | Hayır | Bu adreslere giden erişimi engelleyin |
+| [TLS sertifikaları](#tls-sertifikaları) | `https://acme-v02.api.letsencrypt.org` | cert-manager üzerinden Let's Encrypt sertifikaları | Hayır. Yalnızca Helm, cert-manager kullandığınızda | AWS ACM veya kendi sertifikanızı kullanın |
+| [İmajlar ve chart](#i̇majlar-ve-chart) | `ghcr.io`, Docker Hub, `https://lmnr-ai.github.io` | Kurulum ve yükseltmede imajları ve Helm chart'ı çekmek | Hayır | İmajları ve chart'ı kendi kayıt defterinize yansıtın |
+
+Bunların dışında kurulum yalnızca sizin yapılandırdığınız hizmetlere bağlanır: [LLM sağlayıcınız](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı) ve [LLM profilleriniz](/tr/platform/llm-profiles), [oturum açma sağlayıcınız](/tr/self-hosting/configuration#oturum-açma-sağlayıcıları), [nesne depolamanız](/tr/self-hosting/configuration#depolama) ve e-posta veya hata raporlama gibi kimlik bilgisi eklediğiniz diğer entegrasyonlar.
+
+Tablo, Laminar sunucularınızın yaptığı bağlantıları listeler. Kullanıcılarınızın tarayıcıları da genel ana bilgisayarlardan birkaç dosya yükler; bkz. [Kullanıcı tarayıcılarından](#kullanıcı-tarayıcılarından).
+
+## Kullanım nabzı
+
+Frontend, Laminar'a bir kullanım nabzı gönderir. Bunu hem Docker Compose hem de Helm kurulumlarında yapar.
+
+- **Hedef:** `https://p.laminar.sh`, Laminar'ın ürün analitiği uç noktası (PostHog).
+- **Ne zaman:** frontend başladığında bir kez, ardından kaç frontend kopyası çalışırsa çalışsın kurulum başına en fazla 6 saatte bir. Gönderilemeyen bir nabız bir saat sonra yeniden denenir.
+
+Her nabız şunları içerir:
+
+- ilk başlatmada üretilen ve Postgres veritabanınızda saklanan rastgele bir kurulum kimliği;
+- Laminar sürümü ve `ENVIRONMENT` değeri;
+- ana tablolar için satır sayıları (span'ler, trace'ler, Sinyal olayları ve çalıştırmaları, kümeler, değerlendirmeler, veri kümeleri, etiketleme kuyrukları, günlükler);
+- hangi isteğe bağlı özelliklerin açık olduğu: Sinyaller, Laminar Agent, Slack, her oturum açma sağlayıcısı, e-posta ile oturum açma ve giden e-posta (yalnızca açık veya kapalı; ayar veya kimlik bilgisi yok);
+- lisans durumu (deneme, deneme süresi dolmuş, etkin veya süresi dolmuş; açık kaynak imajlarda yok), Enterprise Edition imajlarında deneme başlangıç tarihi ve kurulum tarihi ile birlikte;
+- örneğin kullanıcılarının en fazla 20 e-posta alan adı, en çok kullanıcıdan başlayarak (örneğin `example.com`, tam adresler değil);
+- kurulumunuzu adlandırmak için ayarladıysanız `LAMINAR_TELEMETRY_LABEL` değeri.
+
+Nabız trace içeriği, prompt'lar veya projelerinizden başka veri içermez. Lisans anahtarını veya lisanstaki müşteri adını içermez ve hiçbir IP adresi saklanmaz.
+
+Nabzı kapatmak için frontend'de `LAMINAR_TELEMETRY_DISABLED=true` ayarlayın. Docker Compose ile bunu depo kökündeki `.env` dosyasına ekleyin ve frontend konteynerini yeniden oluşturun. Helm ile `extraEnv` üzerinden ekleyin:
+
+```yaml
+frontend:
+  extraEnv:
+    - name: LAMINAR_TELEMETRY_DISABLED
+      value: "true"
+```
+
+## Slack entegrasyonu
+
+[Slack entegrasyonu](/tr/self-hosting/configuration#slack-bildirimleri), Laminar Cloud'un resmi Slack uygulamasını kullanır. Bir çalışma alanı yöneticisi **Connect Slack** düğmesine tıkladığında örneğiniz, OAuth akışını çalıştırmak için Laminar Cloud üzerindeki aracıya (`https://laminar.sh`, `SLACK_BROKER_URL` ile ayarlanır) bağlanır ve lisans anahtarınızla kimlik doğrular. Aracı, Slack bot token'ını örneğinize döndürür; örnek bunu şifrelenmiş olarak saklar.
+
+Bundan sonra örneğiniz uyarıları ve raporları doğrudan Slack API'sine (`https://slack.com`) gönderir. Örneğinizin gönderdiği iletiler Laminar Cloud üzerinden geçmez. Slack'te Laminar Agent, kendi sunucunda barındırılan kurulumlarda kullanılamaz.
+
+Slack entegrasyonu isteğe bağlıdır ve lisans anahtarı ister. Kapatmak için Slack'i bağlamayın veya **Connect Slack** düğmesini gizlemek için `SLACK_BROKER_URL` değerini boş bırakın.
+
+## flow-1 üzerinde Sinyaller
+
+Kendi sunucunda barındırılan Sinyalleri, Laminar Cloud Sinyallerinin kullandığı model olan [flow-1](https://laminar.sh/blog/flow-1) üzerinde, `https://api.lmnr.ai/v1` adresine işaret eden bir LLM profili ekleyerek çalıştırabilirsiniz. Sinyal çalıştırmaları o zaman model isteklerini Laminar Cloud'a gönderir. Bu istekler, Sinyalin okuduğu trace parçalarını içerir. Laminar Cloud bunları modeli çalıştırmak için kullanır ve saklamaz. Çalıştırmalar, olaylar ve kümeler sizin kurulumunuzda kalır.
+
+Bu isteğe bağlıdır ve profili ekleyene kadar kapalıdır. Scale planında bir Laminar Cloud çalışma alanı ister. Bkz. [Kendi sunucunda barındırılan Sinyalleri Laminar Cloud modelinde çalıştırma](/tr/platform/llm-profiles#kendi-sunucunda-barındırılan-signals’ı-laminar-cloud-modelinde-çalıştırın). Kapatmak için Sinyallerinizi başka bir sağlayıcının profiline yönlendirin.
+
+## Model fiyatları
+
+Frontend her başladığında, LLM modelleri için genel bir fiyat listesini `https://raw.githubusercontent.com` adresinden indirir (LiteLLM projesinin model fiyat dosyası). Laminar bunu, trace'lerinizdeki LLM çağrılarının maliyetini hesaplamak için kullanır.
+
+Bu isteğe bağlıdır. Kapatmak için `raw.githubusercontent.com` adresine giden erişimi engelleyin. İndirme başarısız olursa Laminar olağan şekilde başlar ve zaten sahip olduğu fiyatları korur. Fiyatı olmayan modellerin maliyetleri hesaplanmaz. Bunlar için fiyatları [özel model maliyetleri](/tr/platform/custom-model-costs) olarak ekleyebilirsiniz.
+
+## Laminar Agent dokümanları ve skill'leri
+
+[Laminar Agent](/tr/platform/laminar-agent) Laminar'ın nasıl kullanılacağına dair bir soruyu yanıtlarken Laminar dokümanlarını `https://laminar.sh/docs` adresinden ve Laminar skill'lerini `https://raw.githubusercontent.com` adresinden (genel `lmnr-ai/lmnr-skills` deposu) okuyabilir. Yalnızca okumak istediği sayfa veya skill adını gönderir.
+
+Bu isteğe bağlıdır. Kapatmak için bu ana bilgisayarlara giden erişimi engelleyin. Ajan o zaman dokümanlar ve skill'ler olmadan yanıt verir; ajanın geri kalanı çalışmaya devam eder.
+
+## Paylaşılan trace önizlemeleri
+
+Birisi paylaşılan bir trace bağlantısı gönderdiğinde sohbet uygulamaları ve sosyal siteler örneğinizden bir önizleme görseli ister. Frontend, bu görsel için bir yazı tipini Google Fonts'tan (`https://fonts.googleapis.com` ve `https://fonts.gstatic.com`) yükler.
+
+Bu isteğe bağlıdır. Kapatmak için bu ana bilgisayarlara giden erişimi engelleyin. Önizleme görseli o zaman bir sistem yazı tipi kullanır.
+
+## TLS sertifikaları
+
+[Helm chart üzerinde TLS](/tr/self-hosting/configuration#tls-ve-ingress) için Let's Encrypt issuer'ı ile cert-manager kullanıyorsanız cert-manager sertifikaları `https://acme-v02.api.letsencrypt.org` adresinden ister ve yeniler. Let's Encrypt'in HTTP-01 doğrulamasını tamamlamak için ana bilgisayar adınıza da ulaşması gerekir.
+
+Bu isteğe bağlıdır. Bundan kaçınmak için TLS'yi AWS ACM ile sonlandırın veya kendi sertifikanızı içe aktarın.
+
+## İmajlar ve chart
+
+Kurulum ve yükseltme, Laminar imajlarını `ghcr.io/lmnr-ai` adresinden, diğer imajları (Postgres, ClickHouse, Redis (Valkey), RabbitMQ, Quickwit, nginx ve curl) Docker Hub'dan ve Helm chart'ı `https://lmnr-ai.github.io/lmnr-helm` adresinden çeker.
+
+Helm chart varsayılanları `pullPolicy: Always` ile `latest` etiketleridir, bu yüzden her pod yeniden başlatması imajı yeniden çeker. Bundan kaçınmak için imaj etiketlerini sabitleyin ve `images.pullPolicy: IfNotPresent` ayarlayın. Çekmeleri tamamen önlemek için imajları kendi kayıt defterinize yansıtın ve chart'ı yerel bir kopyadan kurun. Bkz. [Konteyner imajları](/tr/self-hosting/configuration#konteyner-imajları).
+
+## Kullanıcı tarayıcılarından
+
+Bu istekler, Laminar kullanan kişilerin tarayıcılarından gelir:
+
+- **Özel işleme şablonları**, bir şablon işlendiğinde çalışma zamanlarını (Preact, Babel ve Twind) `https://esm.sh` adresinden yükler.
+- Span girdi ve çıktılarındaki **PDF önizlemeleri**, PDF.js worker'ını `https://unpkg.com` adresinden yükler.
+- GitHub veya Google ile oturum açan kullanıcıların **profil resimleri** o sağlayıcıdan yüklenir.
+
+Bunları önlemek için kullanıcılarınızın ağında bu ana bilgisayarları engelleyin. Özel işleme şablonları ve PDF önizlemeleri o zaman işlenmez; uygulamanın geri kalanı çalışmaya devam eder.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Kendi sunucunda barındırmaya genel bakış" icon="layers" href="/tr/self-hosting/overview">
+    Lisanslama, imajlar ve her kurulum seçeneğinin neleri içerdiği.
+  </Card>
+  <Card title="Yapılandırma referansı" icon="sliders" href="/tr/self-hosting/configuration">
+    Helm chart için oturum açma, Slack, yapay zeka özellikleri, depolama ve TLS.
+  </Card>
+</CardGroup>

@@ -1,0 +1,408 @@
+---
+title: Sinyalleri CLI'dan yönetin
+sidebarTitle: CLI
+---
+
+`lmnr-cli signal`, [Sinyalleri](/tr/signals/introduction) terminalinizden oluşturur, inceler, günceller ve siler. **Bir Sinyalin talimatını ve şemasını deponuzda tutun, değişiklikleri CI'dan gönderin veya yüzeyi kabuk komutu çalıştırabilen bir kodlama ajanına verin.**
+
+<Note>
+`signal`, bağımsız [`lmnr-cli`](/tr/platform/cli) npm paketinde gelir. Kullanmak için `@lmnr-ai/lmnr` SDK'sının kurulu olması gerekmez.
+</Note>
+
+## Kurulum ve kimlik doğrulama
+
+```bash
+# Run directly with npx (no install)
+npx lmnr-cli@latest signal list
+
+# Or install globally
+npm install -g lmnr-cli
+```
+
+CLI sizin adınıza, oturum açmış kullanıcı olarak kimlik doğrular ve hangi projeyi hedefleyeceğini komutu çalıştırdığınız dizinden çözer. Proje başına bir kez `setup` çalıştırın:
+
+```bash
+lmnr-cli setup
+```
+
+Bu sizi oturum açtırır ve `.lmnr/project.json` yazar; böylece o dizindeki (veya herhangi bir alt dizindeki) her `signal` komutu o projeyi hedefler. Komut başına `--project-id <uuid>` ile geçersiz kılın. Bkz. [Kimlik doğrulama](/tr/platform/cli#kimlik-doğrulama) ve [Dizin kapsamlı projeler](/tr/platform/cli#dizin-kapsamlı-projeler).
+
+Bu sayfanın geri kalanı genel bir kurulum varsayar. `npx` kullanıyorsanız her komutun başına `npx lmnr-cli@latest` ekleyin.
+
+## Sinyal oluşturma
+
+Bir Sinyal, [bir talimat, bir şema, bir tetikleyici ve filtrelerdir](/tr/signals/introduction). En azından `signal create` bir ad, `--prompt` içinde talimat ve `--schema` ister. Talimatı tam bir LLM prompt'u olarak değil, ne aranacağını söyleyen bir metin olarak yazın: bkz. [Talimatı yazın](/tr/signals/introduction#talimatı-yazın).
+
+```bash
+lmnr-cli signal create "Refund requests" \
+  --prompt "Detect when the user asks for a refund. Extract the reason they gave." \
+  --schema '{"properties":{"reason":{"type":"string","description":"Refund reason"}}}'
+```
+
+```
+Created signal "Refund requests".
+Refund requests (50da5457-4b5d-4937-b834-4a73f50ce473)
+  prompt:       Detect when the user asks for a refund. Extract the reason they gave.
+  fields:       reason
+  trigger:      root-span-finished
+  filters:      {"value":"1000","column":"total_token_count","operator":"gt"}
+  mode:         realtime
+  sample rate:  none
+  status:       active
+  llm profile:  env
+  model:        env default
+```
+
+`llm profile: env`, Sinyalin dağıtımın kendi model kimlik bilgileriyle çalıştığı anlamına gelir; Laminar Cloud üzerindeki her Sinyal böyle çalışır. Kendi sunucunda barındırılan bir dağıtımda bunun yerine bir profil seçersiniz: bkz. [Bir Sinyali LLM profilinde çalıştırma](#bir-sinyali-llm-profilinde-çalıştırma).
+
+Tetikleyici varsayılan olarak `root-span-finished`, filtre `total_token_count > 1000` ve kip `realtime` olur; böylece Sinyal yeni trace'lerde zaten canlıdır. Nasıl çalıştıkları için [Tetikleyiciler](/tr/signals/quickstart#3-sinyali-yazın) ve [Filtreler](/tr/signals/quickstart#3-sinyali-yazın) bölümlerine bakın.
+
+`--schema` bir JSON Schema nesnesi alır:
+
+- Alan adları tanımlayıcı olmalıdır: `^[a-zA-Z_][a-zA-Z0-9_]*$`.
+- Alan türleri `string`, `number` veya `boolean` olur. Sabit bir değer kümesi için `"type": "string"` ile bir `enum` dizisi kullanın.
+- Her alan zorunludur. Atlarsanız `type` ve `required` sizin yerinize doldurulur.
+
+[Tetikleyiciyi](/tr/signals/quickstart#3-sinyali-yazın), [filtreleri](/tr/signals/quickstart#3-sinyali-yazın) veya kipi CLI'dan geçersiz kılmak için:
+
+```bash
+lmnr-cli signal create "Fabricated tool data" \
+  --prompt "The agent presented information not supported by the tool results it received." \
+  --schema '{"properties":{
+      "failed_tool":{"type":"string","description":"The tool that failed"},
+      "severity":{"type":"string","enum":["low","high"],"description":"How bad it is"}}}' \
+  --trigger span-name --span-name agent.run --span-name worker.step \
+  --filter '{"column":"status","operator":"eq","value":"error"}' \
+  --mode realtime \
+  --sample-rate 25
+```
+
+```
+Created signal "Fabricated tool data".
+Fabricated tool data (0e5b6466-eeab-47f9-a5d4-6b2ff6c7a365)
+  prompt:       The agent presented information not supported by the tool results it received.
+  fields:       severity, failed_tool
+  trigger:      span-name: agent.run, worker.step
+  filters:      {"value":"error","column":"status","operator":"eq"}
+  mode:         realtime
+  sample rate:  25
+  status:       active
+  llm profile:  env
+  model:        env default
+```
+
+`--filter`, JSON `{"column":"...","operator":"...","value":"..."}` alır ve tekrarlanabilir. Sütunlar: `total_token_count`, `status`, `span_names`, `tags`. Varsayılanı değiştirmek için oluştururken geçirin.
+
+<Note>
+`--span-name` tetikleyici bayrağıdır. `span_names` bir filtre sütunudur: trace içinde herhangi bir yerdeki bir adı eşleştirir.
+</Note>
+
+Yeni bir Sinyali şekillendiren iki bayrak daha vardır:
+
+- `--sample-rate <1-95>` yalnızca eşleşen trace'lerin o yüzdesini değerlendirir. Örnekleme olmaması için atlayın.
+- `--disabled` Sinyali duraklatılmış oluşturur. Daha sonra `signal update --no-disabled` ile açın.
+
+<Note>
+Bir Sinyal oluşturmak iki uyarı da oluşturur: **Critical** önem dereceli bir olay uyarısı ve kümeleme etkinse bir **New cluster** uyarısı. İkisi de sizi uygulama içinden ve e-posta ile bilgilendirir. Bunları Slack'e yönlendirmek, önem derecelerini değiştirmek veya çıktı şeması filtreleri eklemek için Sinyalin **Overview** sekmesinin **Alerts** bölümünü kullanın. Bkz. [Uyarılar](/tr/signals/alerts).
+</Note>
+
+## Sinyalleri listeleme ve inceleme
+
+```bash
+lmnr-cli signal list
+```
+
+```
+ID                                    Name                  Status  Sample  Trigger                            Filters  Mode
+50da5457-4b5d-4937-b834-4a73f50ce473  Refund requests       active  -       root-span-finished                 1        realtime
+0e5b6466-eeab-47f9-a5d4-6b2ff6c7a365  Fabricated tool data  active  25%     span-name: agent.run, worker.step  1        realtime
+```
+
+Sütunlar terminal genişliğinize sığacak şekilde kısaltılır.
+
+Listeyi büyük/küçük harf duyarsız alt dizeyle filtrelemek için bir ad geçirin; bir Sinyali tam olarak görmek için `signal get` kullanın:
+
+```bash
+lmnr-cli signal list refund
+lmnr-cli signal get "Refund requests"
+```
+
+Bir `<signal>` alan her komut **bir kimlik veya bir ad** kabul eder; bu yüzden nadiren bir uuid aramanız gerekir. Belirsiz bir ad, sessiz bir seçim yerine adayları listeleyen bir hatadır; çünkü `update` ve `delete` bir şeyleri değiştirir:
+
+```bash
+$ lmnr-cli signal get "Checkout"
+ERROR: "Checkout" matches 2 signals: Checkout timeouts (80345fd4-…), Checkout failures (b8f0bbd5-…). Pass the id instead.
+```
+
+`signal get`, tetikleyiciyi ve filtreleri bayrakların kabul ettiği aynı sözdiziminde gösterir; böylece çıktısı `signal update` içine kopyalanıp yapıştırılabilir.
+
+### Makine tarafından okunabilir çıktı
+
+Her alt komut `--json` alır; bu, yapılandırılmış JSON'u stdout'a yazarken insanlara yönelik iletiler stderr'e gider. Bu, betikler ve kodlama ajanları için boruları temiz tutar:
+
+```bash
+lmnr-cli signal get "Refund requests" --json
+```
+
+```json wrap
+{
+  "id": "50da5457-4b5d-4937-b834-4a73f50ce473",
+  "projectId": "0cce3ee3-d6bb-437d-a2fa-bbfd72a935e2",
+  "name": "Refund requests",
+  "prompt": "Detect when the user asks for a refund. Extract the reason they gave.",
+  "structuredOutput": {
+    "type": "object",
+    "required": ["reason"],
+    "properties": {
+      "reason": {
+        "type": "string",
+        "description": "Refund reason"
+      }
+    }
+  },
+  "sampleRate": null,
+  "disabled": false,
+  "createdAt": "2026-08-17T11:01:12.951925Z",
+  "trigger": { "type": "rootSpanFinished" },
+  "filters": [
+    {
+      "value": "1000",
+      "column": "total_token_count",
+      "operator": "gt"
+    }
+  ],
+  "mode": "realtime",
+  "version": 1,
+  "llmProfileId": null,
+  "llmProfileName": null,
+  "model": null
+}
+```
+
+`version`, yargıç tanımının (talimat ve şema) geçerli sürümüdür. Tam geçmiş aşağıda `signal versions` komutudur. Sinyal dağıtımın kendi kimlik bilgileriyle çalıştığında `llmProfileId`, `llmProfileName` ve `model` değerleri `null` olur.
+
+```bash
+# Every Signal that is not currently active
+lmnr-cli signal list --json | jq '.[] | select(.disabled) | .name'
+```
+
+### Sürüm geçmişi
+
+Bir Sinyali düzenlemek, tanımının yeni bir sürümünü ekler: o andaki ad, talimat, şema, tetikleyici, filtreler, kip, örnekleme, durum ve LLM rotası. Hiçbir şeyi değiştirmeyen bir düzenleme hiçbir şey eklemez. `signal versions` bu geçmişi en eskiden başlayarak yazdırır; böylece eski bir olay çıkarıldığı anda yargıca ne sorulduğunu görebilirsiniz:
+
+```bash
+lmnr-cli signal versions "Refund requests"
+```
+
+```
+v1  2026-08-17T11:01:12.951925Z
+  prompt:  Detect when the user asks for a refund. Extract the reason they gave.
+  fields:  reason
+
+v2  2026-08-19T09:20:41.118204Z
+  prompt:  Detect refund asks only, ignore complaints.
+  fields:  reason
+```
+
+`get` gibi, bir kimlik veya bir ad alır. İnsan çıktısı her sürümün talimatını (`prompt` olarak) ve payload alanlarını gösterir; `--json` ile her girdi `{"version","createdAt","definition"}` olur ve `definition` tüm anlık görüntüyü taşır. `signal get` üzerindeki `version` alanı yalnızca geçerli işaretçidir; bu komut günlüktür.
+
+## Sinyal güncelleme
+
+`signal update` **kısmi bir yamadır: atladığınız her bayrak kayıtlı değerini korur.** Talimatı değiştirmek örneklemenizi temizleyemez, duraklatılmış bir Sinyali yeniden etkinleştiremez veya ne zaman tetikleneceğini değiştiremez.
+
+```bash
+lmnr-cli signal update "Refund requests" --prompt "Detect refund asks only, ignore complaints."
+```
+
+Bir Sinyali toplu işleme geçirmek tetikleyicisini ve filtrelerini olduğu gibi bırakır:
+
+```bash
+lmnr-cli signal update "Refund requests" --mode batch
+```
+
+Oluştururken ayarlayabildiğiniz her şeyi değiştirebilirsiniz:
+
+```bash
+# Change when it fires
+lmnr-cli signal update "Refund requests" --trigger span-name --span-name agent.run
+
+# Replace the whole filter set (--filter always replaces, never appends)
+lmnr-cli signal update "Refund requests" \
+  --filter '{"column":"total_token_count","operator":"gt","value":"5000"}'
+
+# Run on every trace it fires for
+lmnr-cli signal update "Refund requests" --no-filters
+
+# Sampling on, then off
+lmnr-cli signal update "Refund requests" --sample-rate 10
+lmnr-cli signal update "Refund requests" --no-sampling
+
+# Pause, then resume
+lmnr-cli signal update "Refund requests" --disabled
+lmnr-cli signal update "Refund requests" --no-disabled
+```
+
+Duraklatılmış bir Sinyal yeni trace'leri değerlendirmeyi durdurur ve geriye dönük çalıştırmaları reddeder, ancak mevcut olaylarını ve kümelerini korur. Bkz. [Bir Sinyali duraklatma ve sürdürme](/tr/signals/quickstart#bir-sinyali-duraklatın-ve-sürdürün).
+
+Bayraksız bir güncelleme, sessiz bir işlem yok yerine bir hatadır:
+
+```bash
+$ lmnr-cli signal update "Refund requests"
+ERROR: Nothing to update. Pass at least one of --prompt, --schema, --trigger, --filter,
+--no-filters, --mode, --sample-rate, --no-sampling, --disabled, --no-disabled.
+```
+
+## Bir Sinyali LLM profilinde çalıştırma
+
+<Note>
+Bir Sinyali bir [LLM profiline](/tr/platform/llm-profiles) yönlendirmek **kendi sunucunda barındırılan dağıtımlarda** kullanılabilir. Laminar Cloud üzerinde Sinyaller Laminar'ın kendi model kimlik bilgileriyle çalışır ve aşağıdaki bayraklar reddedilir.
+</Note>
+
+Kendi sunucunda barındırılan bir dağıtımda her Sinyal bir LLM profili ve o profilin modellerinden biri üzerinde çalışır. `--llm-profile-id` ve `--model` bu çifti ayarlar ve `signal create` üzerinde **birlikte zorunludur**:
+
+```bash
+lmnr-cli llm-profile list   # the ID column is what --llm-profile-id takes
+
+lmnr-cli signal create "Refund requests" \
+  --prompt "Detect when the user asks for a refund. Extract the reason they gave." \
+  --schema '{"properties":{"reason":{"type":"string","description":"Refund reason"}}}' \
+  --llm-profile-id 2cc210c3-3f6f-4655-a3fc-a12cf4dea5e5 --model llama-3.3-70b
+```
+
+`signal update`, bir Sinyali farklı bir profile veya modele taşımak için aynı çifti alır:
+
+```bash
+lmnr-cli signal update "Refund requests" \
+  --llm-profile-id 23ea6106-6ec8-4d1b-b2bc-5423272244b3 --model gpt-5-mini
+```
+
+Her iki bayrak da doğrudan iletilir; bu yüzden sunucunun kendi kuralları geçerlidir ve gördüğünüz iletiler onunkilerdir:
+
+- İkisinden yalnızca birini geçirmek reddedilir. Laminar Cloud üzerinde herhangi birini geçirmek de reddedilir.
+- Model, profilin bildirdiği modellerden biri olmalıdır. İkisini de [`lmnr-cli llm-profile list`](/tr/platform/llm-profiles#profilleri-cli-üzerinden-yönetme) ile keşfedin.
+- Bir Sinyali dağıtımın ortam kimlik bilgilerine **geri** taşıyan bir bayrak yoktur. Profilleri eklemeden önce oluşturulan Sinyaller, bir profil sabitleyene kadar onlar üzerinde çalışmaya devam eder.
+- Bir profili silmek veya bir Sinyalin sabitlendiği bir modeli kaldırmak, o Sinyal var olduğu sürece reddedilir.
+
+`signal get` çifti, okunabilirlik için profil adıyla birlikte gösterir:
+
+```
+  llm profile:  Internal gateway (2cc210c3-3f6f-4655-a3fc-a12cf4dea5e5)
+  model:        llama-3.3-70b
+```
+
+Bir profilin nasıl oluşturulacağı ve her sağlayıcının ne gerektirdiği için [LLM profilleri](/tr/platform/llm-profiles) sayfasına bakın.
+
+## Sinyal silme
+
+```bash
+lmnr-cli signal delete "Refund requests"
+```
+
+```
+Deleted signal "Refund requests" (844258b2-b786-435b-924a-3884d518c36a), its triggers, alerts, and events.
+```
+
+<Warning>
+Silme kalıcıdır ve zincirleme ilerler: Sinyalin tetikleyicileri, uyarıları ve ürettiği her sinyal olayı kaldırılır. Geçmişini kaybetmeden bir Sinyali durdurmak için bunun yerine `signal update --disabled` ile duraklatın.
+</Warning>
+
+## Başvuru
+
+```bash
+lmnr-cli signal [command]
+```
+
+Her `signal` alt komutu tarafından paylaşılır:
+
+```
+  --project-id <id>   Target project id. Defaults to the linked .lmnr/project.json
+  --base-url <url>    Base URL for the Laminar API. Defaults to https://api.lmnr.ai or LMNR_BASE_URL
+  --port <port>       Port for the Laminar API. Defaults to 443 or LMNR_HTTP_PORT
+  --json              Output structured JSON to stdout
+```
+
+### signal create
+
+```bash
+lmnr-cli signal create [options] <name>
+```
+
+```
+Arguments:
+  name                       Signal name (unique per project, max 255 chars)
+
+Options:
+  --prompt <prompt>          LLM instruction describing what to detect in a trace (required)
+  --schema <json>            Payload schema as JSON (required)
+  --trigger <kind>           root-span-finished | span-name. Omitted → root-span-finished
+  --span-name <name>         Span name to trigger on (repeatable). Requires --trigger span-name
+  --filter <json>            Filter as JSON (repeatable, ANDed). Omitted → the default >1000 tokens
+  --mode <mode>              batch | realtime. Omitted → realtime
+  --sample-rate <percent>    Evaluate only this percent of matching traces (1-95)
+  --disabled                 Create the signal paused
+  --llm-profile-id <id>      Workspace LLM profile to run the signal on (self-hosted only,
+                             required together with --model)
+  --model <name>             Model to use from that profile (self-hosted only)
+```
+
+### signal update
+
+```bash
+lmnr-cli signal update [options] <signal>
+```
+
+```
+Arguments:
+  signal                     Signal id or name
+
+Options:
+  --prompt <prompt>          Replace the LLM instruction
+  --schema <json>            Replace the payload schema (same shape as create)
+  --trigger <kind>           Change when it is evaluated: root-span-finished | span-name
+  --span-name <name>         Span name to trigger on (repeatable). Requires --trigger span-name
+  --filter <json>            Replace ALL filters with these (repeatable, same syntax as create)
+  --no-filters               Clear all filters (run on every trace it fires for)
+  --mode <mode>              batch | realtime
+  --sample-rate <percent>    Set the sampling percent (1-95)
+  --no-sampling              Clear sampling (evaluate every matching trace)
+  --disabled                 Pause the signal
+  --no-disabled              Resume the signal
+  --llm-profile-id <id>      Re-route the signal onto a workspace LLM profile (self-hosted
+                             only, must be paired with --model). There is no flag to clear
+                             the route back to the deployment's own credentials
+  --model <name>             Model to use from that profile
+```
+
+### signal list, get, versions, delete
+
+```bash
+lmnr-cli signal list [name]       # name filters by case-insensitive substring
+lmnr-cli signal get <signal>      # signal is an id or a name
+lmnr-cli signal versions <signal> # definition history, oldest first
+lmnr-cli signal delete <signal>
+```
+
+Her komutun kendi yardım metninde örnekler vardır:
+
+```bash
+lmnr-cli signal --help
+lmnr-cli signal create --help
+lmnr-cli signal update --help
+```
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Sinyaller" href="/tr/signals/introduction" icon="radio">
+    Bir Sinyalin bütün bir trace'i nasıl okuduğu ve yapılandırılmış olaylara nasıl dönüştürdüğü.
+  </Card>
+  <Card title="Hızlı başlangıç" href="/tr/signals/quickstart" icon="play">
+    UI'da ilk Sinyalinizi yazın ve geçmiş trace'ler üzerinde çalıştırın.
+  </Card>
+  <Card title="Uyarılar" href="/tr/signals/alerts" icon="bell">
+    Sinyalinizin ürettiği olaylarda Slack veya e-posta bildirimleri tetikleyin.
+  </Card>
+  <Card title="CLI" href="/tr/platform/cli" icon="terminal">
+    `lmnr-cli`'nin geri kalanı: kurulum, SQL sorguları, veri kümeleri ve debug oturumları.
+  </Card>
+</CardGroup>

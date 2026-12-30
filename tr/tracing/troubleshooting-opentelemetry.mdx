@@ -1,0 +1,429 @@
+---
+title: Laminar dışı SDK'larda sorun giderme
+---
+
+Bu sayfa, izleme için Laminar SDK'sını kullanmayan, ancak
+OpenTelemetry trace'lerini Laminar'a gönderen kullanıcılar için geçerlidir. Başlangıç kılavuzu için
+[OpenTelemetry](/tr/tracing/otel#başlarken) sayfasına bakın.
+
+## [Node.js / TypeScript] Error: 16 UNAUTHENTICATED: Failed to authenticate request
+
+### Sorun
+
+OpenTelemetry Node.js SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+Error: 16 UNAUTHENTICATED: Failed to authenticate request
+```
+
+<Expandable title="tam hata izi">
+```sh
+Error: 16 UNAUTHENTICATED: Failed to authenticate request
+    at callErrorFromStatus (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/call.ts:82:17)
+    at Object.onReceiveStatus (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/client.ts:360:55)
+    at Object.onReceiveStatus (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/client-interceptors.ts:458:34)
+    at Object.onReceiveStatus (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/client-interceptors.ts:419:48)
+    at /workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/resolving-call.ts:163:24
+    at processTicksAndRejections (node:internal/process/task_queues:85:11)
+for call at
+    at ServiceClientImpl.makeUnaryRequest (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/client.ts:325:42)
+    at ServiceClientImpl.export (/workspace/node_modules/.pnpm/@grpc+grpc-js@1.12.5/node_modules/@grpc/grpc-js/src/make-client.ts:189:15)
+    at /workspace/node_modules/.pnpm/@opentelemetry+otlp-grpc-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-grpc-exporter-base/src/grpc-exporter-transport.ts:159:26
+    at new Promise (<anonymous>)
+    at GrpcExporterTransport.send (/workspace/node_modules/.pnpm/@opentelemetry+otlp-grpc-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-grpc-exporter-base/src/grpc-exporter-transport.ts:146:12)
+    at OTLPExportDelegate.export (/workspace/node_modules/.pnpm/@opentelemetry+otlp-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-exporter-base/src/otlp-export-delegate.ts:82:23)
+    at OTLPTraceExporter.export (/workspace/node_modules/.pnpm/@opentelemetry+otlp-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-exporter-base/src/OTLPExporterBase.ts:32:26)
+    at doExport (/workspace/node_modules/.pnpm/@opentelemetry+sdk-trace-base@1.30.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/sdk-trace-base/src/export/BatchSpanProcessorBase.ts:193:32)
+    at /workspace/node_modules/.pnpm/@opentelemetry+sdk-trace-base@1.30.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/sdk-trace-base/src/export/BatchSpanProcessorBase.ts:219:11
+    at AsyncLocalStorage.run (node:internal/async_local_storage/async_hooks:91:14) {
+  code: 16,
+  details: 'Failed to authenticate request',
+  metadata: Metadata {
+    internalRepr: Map(3) {
+      'content-type' => [Array],
+      'content-length' => [Array],
+      'date' => [Array]
+    },
+    options: {}
+  }
+}
+```
+</Expandable>
+
+`LMNR_PROJECT_API_KEY` değerimin doğru olduğunu ve dışa aktarıcıyı başlatırken üst bilgileri ayarladığımı kontrol ettim.
+
+### Neden
+
+Yaygın bir neden, gRPC dışa aktarıcısındaki `authorization` üst bilgisinin
+gRPC metadata üst bilgisi yerine ham bir HTTP üst bilgisi olarak ayarlanmasıdır. Daha fazla bilgi için
+[yetkilendirme](/tr/tracing/otel#yetkilendirme) bölümünü okuyun.
+
+### Çözüm
+
+`authorization` üst bilgisinin dışa aktarıcıya metadata nesnesinin
+parçası olarak geçirildiğinden emin olun.
+
+```javascript {1,4-5,8}
+import { Metadata } from '@grpc/grpc-js';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
+
+const metadata = new Metadata();
+metadata.set('authorization', `Bearer ${process.env.LMNR_PROJECT_API_KEY}`);
+const exporter = new OTLPTraceExporter({
+  url: "https://api.lmnr.ai:8443/v1/traces",
+  metadata,
+});
+```
+
+## [Node.js / TypeScript] Error: Parse Error: Expected HTTP/
+
+### Sorun
+
+OpenTelemetry Node.js SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+Error: Parse Error: Expected HTTP/'
+```
+
+<Expandable title="tam hata izi">
+```sh
+Error: Parse Error: Expected HTTP/'
+Error: Parse Error: Expected HTTP/
+    at Socket.socketOnData (node:_http_client:552:22)
+    at Socket.emit (node:events:513:28)
+    at Socket.emit (node:domain:489:12)
+    at addChunk (node:internal/streams/readable:559:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:510:3)
+    at Socket.Readable.push (node:internal/streams/readable:390:5)
+    at TCP.onStreamRead (node:internal/stream_base_commons:189:23)
+    at TCP.callbackTrampoline (node:internal/async_hooks:130:17) {
+  bytesParsed: 0,
+  code: 'HPE_INVALID_CONSTANT',
+  reason: 'Expected HTTP/',
+  rawPacket: <Buffer ...>
+```
+</Expandable>
+
+### Neden
+
+Bu hata, dışa aktarıcı HTTP uç noktasını kullanacak şekilde yapılandırıldığında, ancak
+trace'leri gRPC uç noktasına gönderdiğinde oluşur. Hata iletisi HTTP sürümleri arasındaki
+uyumsuzluğu gösterir. gRPC HTTP/2.0 kullanırken HTTP dışa aktarıcısı
+HTTP/1.1 kullanır.
+
+### Çözüm
+
+gRPC dışa aktarıcısını
+`@opentelemetry/exporter-trace-otlp-grpc` paketinden içe aktardığınızdan emin olun.
+
+```javascript
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
+// not from `@opentelemetry/exporter-trace-otlp-proto`
+// not from `@opentelemetry/exporter-trace-otlp-http`
+```
+
+## [Node.js / TypeScript] OTLPExporterError: Not Found
+
+### Sorun
+
+OpenTelemetry Node.js SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+OTLPExporterError: Not Found
+```
+
+<Expandable title="tam hata izi">
+```sh
+ OTLPExporterError: Not Found
+    at IncomingMessage.<anonymous> (/workspace/node_modules/.pnpm/@opentelemetry+otlp-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-exporter-base/src/transport/http-transport-utils.ts:75:23)
+    at IncomingMessage.emit (node:events:525:35)
+    at IncomingMessage.emit (node:domain:489:12)
+    at endReadableNT (node:internal/streams/readable:1696:12)
+    at processTicksAndRejections (node:internal/process/task_queues:90:21) {
+  data: '',
+  code: 404
+}
+```
+</Expandable>
+
+### Neden
+
+OTLP HTTP dışa aktarıcısı doğru temel URL'yi çağırdı, ancak yolu çağırmadı.
+
+### Çözüm
+
+Daha güvenilir ve daha hızlı olduğu için gRPC dışa aktarıcısını kullanmanızı öneririz.
+`OTLPTraceExporter` öğesini `@opentelemetry/exporter-trace-otlp-grpc` içinden içe aktardığınızdan emin olun.
+
+HTTP dışa aktarıcısını kullanmanız gerekiyorsa doğru uç noktayı kullandığınızdan emin olun.
+HTTP uç noktası `https://api.lmnr.ai:443/v1/traces` (bağlantı noktası 443).
+
+```javascript {1}
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+
+const exporter = new OTLPSpanExporter({
+    url: "https://api.lmnr.ai:443/v1/traces", // note the path `/v1/traces`
+    headers: {
+        Authorization: `Bearer ${process.env.LMNR_PROJECT_API_KEY}`,
+    },
+});
+```
+
+## [Node.js / TypeScript] OTLPExporterError: Internal Server Error
+
+### Sorun
+
+OpenTelemetry Node.js SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+OTLPExporterError: Internal Server Error
+```
+
+<Expandable title="tam hata izi">
+```sh
+OTLPExporterError: Internal Server Error
+    at IncomingMessage.<anonymous> (/workspace/node_modules/.pnpm/@opentelemetry+otlp-exporter-base@0.57.0_@opentelemetry+api@1.9.0/node_modules/@opentelemetry/otlp-exporter-base/src/transport/http-transport-utils.ts:75:23)
+    at IncomingMessage.emit (node:events:525:35)
+    at IncomingMessage.emit (node:domain:489:12)
+    at endReadableNT (node:internal/streams/readable:1696:12)
+    at processTicksAndRejections (node:internal/process/task_queues:90:21) {
+  data: '',
+  code: 500
+}
+```
+</Expandable>
+
+### Neden
+
+Bu, Laminar sunucusundaki herhangi bir sorunu gösterebilse de en yaygın durumlardan biri
+HTTP/json trace'lerini HTTP/proto uç noktasına göndermeye çalışmaktır. Laminar
+HTTP/json trace'lerini DESTEKLEMEZ.
+
+### Çözüm
+
+Daha güvenilir ve daha hızlı olduğu için gRPC dışa aktarıcısını kullanmanızı öneririz.
+`OTLPTraceExporter` öğesini `@opentelemetry/exporter-trace-otlp-grpc` içinden içe aktardığınızdan emin olun.
+
+HTTP dışa aktarıcısını kullanmanız gerekiyorsa
+`OTLPTraceExporter` öğesini `@opentelemetry/exporter-trace-otlp-proto` içinden içe aktardığınızdan emin olun;
+`@opentelemetry/exporter-trace-otlp-http` içinden DEĞİL; çünkü ikincisi HTTP/json trace'leri içindir.
+
+## [Python] TypeError: not all arguments converted during string formatting
+
+### Sorun
+
+OpenTelemetry Python SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+TypeError: not all arguments converted during string formatting
+```
+
+<Expandable title="tam hata izi">
+```sh
+Traceback (most recent call last):
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/sdk/trace/export/__init__.py", line 360, in _export_batch
+    self.span_exporter.export(self.spans_list[:idx])  # type: ignore
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/exporter/otlp/proto/grpc/trace_exporter/__init__.py", line 143, in export
+    return self._export(spans)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/exporter/otlp/proto/grpc/exporter.py", line 299, in _export
+    self._client.Export(
+  File "/workspace/.venv/lib/python3.12/site-packages/grpc/_channel.py", line 1178, in __call__
+    ) = self._blocking(
+        ^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/grpc/_channel.py", line 1146, in _blocking
+    call = self._channel.segregated_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 547, in grpc._cython.cygrpc.Channel.segregated_call
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 416, in grpc._cython.cygrpc._segregated_call
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 410, in grpc._cython.cygrpc._segregated_call
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 262, in grpc._cython.cygrpc._call
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 305, in grpc._cython.cygrpc._call
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 62, in grpc._cython.cygrpc._raise_call_error
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 32, in grpc._cython.cygrpc._call_error
+  File "src/python/grpcio/grpc/_cython/_cygrpc/channel.pyx.pxi", line 23, in grpc._cython.cygrpc._call_error_metadata
+TypeError: not all arguments converted during string formatting
+```
+</Expandable>
+
+### Neden
+
+Bu hata, gRPC trace dışa aktarıcısına geçirdiğiniz üst bilgilerin bazılarının
+izin verilen anahtar kümesinde olmadığını gösterir. Laminar kullanımları için bu büyük olasılıkla
+`authorization` üst bilgisidir.
+
+### Çözüm
+
+Trace dışa aktarıcısına geçirdiğiniz üst bilgilerin geçerli olduğunu kontrol edin. Büyük olasılıkla
+`authorization` üst bilgisinin küçük harf `a` ile başladığından emin olun.
+
+```python {6-7}
+import os
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+exporter = OTLPSpanExporter(
+    endpoint="https://api.lmnr.ai:8443/v1/traces",
+    # important: `authorization` starts with a lowercase letter
+    headers={"authorization": f"Bearer {os.getenv('LMNR_PROJECT_API_KEY')}"},
+)
+```
+
+## [Python] ConnectionResetError: [Errno 54] Connection reset by peer
+
+### Sorun
+
+OpenTelemetry Python SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+ConnectionResetError: [Errno 54] Connection reset by peer
+```
+
+<Expandable title="tam hata izi">
+```sh
+Traceback (most recent call last):
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 534, in _make_request
+    response = conn.getresponse()
+               ^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connection.py", line 516, in getresponse
+    httplib_response = super().getresponse()
+                       ^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 1428, in getresponse
+    response.begin()
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 331, in begin
+    version, status, reason = self._read_status()
+                              ^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 292, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/socket.py", line 707, in readinto
+    return self._sock.recv_into(b)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [Errno 54] Connection reset by peer
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/workspace/.venv/lib/python3.12/site-packages/requests/adapters.py", line 667, in send
+    resp = conn.urlopen(
+           ^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 841, in urlopen
+    retries = retries.increment(
+              ^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/util/retry.py", line 474, in increment
+    raise reraise(type(error), error, _stacktrace)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/util/util.py", line 38, in reraise
+    raise value.with_traceback(tb)
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 787, in urlopen
+    response = self._make_request(
+               ^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connectionpool.py", line 534, in _make_request
+    response = conn.getresponse()
+               ^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/urllib3/connection.py", line 516, in getresponse
+    httplib_response = super().getresponse()
+                       ^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 1428, in getresponse
+    response.begin()
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 331, in begin
+    version, status, reason = self._read_status()
+                              ^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/http/client.py", line 292, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/socket.py", line 707, in readinto
+    return self._sock.recv_into(b)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+urllib3.exceptions.ProtocolError: ('Connection aborted.', ConnectionResetError(54, 'Connection reset by peer'))
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/sdk/trace/export/__init__.py", line 360, in _export_batch
+    self.span_exporter.export(self.spans_list[:idx])  # type: ignore
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/exporter/otlp/proto/http/trace_exporter/__init__.py", line 189, in export
+    return self._export_serialized_spans(serialized_data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/exporter/otlp/proto/http/trace_exporter/__init__.py", line 159, in _export_serialized_spans
+    resp = self._export(serialized_data)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/opentelemetry/exporter/otlp/proto/http/trace_exporter/__init__.py", line 133, in _export
+    return self._session.post(
+           ^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/requests/sessions.py", line 637, in post
+    return self.request("POST", url, data=data, json=json, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/requests/sessions.py", line 589, in request
+    resp = self.send(prep, **send_kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/requests/sessions.py", line 703, in send
+    r = adapter.send(request, **kwargs)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/.venv/lib/python3.12/site-packages/requests/adapters.py", line 682, in send
+    raise ConnectionError(err, request=request)
+requests.exceptions.ConnectionError: ('Connection aborted.', ConnectionResetError(54, 'Connection reset by peer'))
+```
+</Expandable>
+
+### Neden
+
+Bu hata, bağlantının Laminar arka ucunda sıfırlandığını gösterir. Büyük olasılıkla
+bu hata bir HTTP sürümü uyumsuzluğunu gösterir. Bunun yaygın bir nedeni,
+HTTP dışa aktarıcısını gRPC uç noktasına karşı kullanmaktır.
+
+### Çözüm
+
+Laminar trace'leri hem gRPC hem de HTTP üzerinden kabul eder. Daha güvenilir ve daha hızlı olduğu için gRPC dışa aktarıcısını kullanmanızı öneririz.
+`OTLPTraceExporter` öğesini `opentelemetry.exporter.otlp.proto.grpc.trace_exporter` içinden içe aktardığınızdan ve
+`opentelemetry.exporter.otlp.proto.http.trace_exporter` içinden içe aktarmadığınızdan emin olun.
+
+HTTP dışa aktarıcısını kullanmanız gerekiyorsa doğru uç noktayı kullandığınızdan emin olun.
+HTTP uç noktası `https://api.lmnr.ai:443/v1/traces` (bağlantı noktası 443).
+
+```python {5}
+import os
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+exporter = OTLPSpanExporter(
+    endpoint="https://api.lmnr.ai:443/v1/traces",  # note the port 443
+    headers={"authorization": f"Bearer {os.getenv('LMNR_PROJECT_API_KEY')}"},
+)
+```
+
+## [Python] Failed to export batch code: 404, reason:
+
+### Sorun
+
+OpenTelemetry Python SDK'sını kullanıyorum ve şu hatayı görüyorum:
+
+```sh
+Failed to export batch code: 404, reason:
+```
+
+### Neden
+
+OTLP HTTP dışa aktarıcısı doğru temel URL'yi çağırdı, ancak yolu çağırmadı.
+
+### Çözüm
+
+Daha güvenilir ve daha hızlı olduğu için gRPC dışa aktarıcısını kullanmanızı öneririz.
+`OTLPTraceExporter` öğesini `opentelemetry.exporter.otlp.proto.grpc.trace_exporter` içinden içe aktardığınızdan ve
+`opentelemetry.exporter.otlp.proto.http.trace_exporter` içinden içe aktarmadığınızdan emin olun.
+
+HTTP dışa aktarıcısını kullanmanız gerekiyorsa doğru uç noktayı kullandığınızdan emin olun.
+HTTP uç noktası `https://api.lmnr.ai:443/v1/traces` (bağlantı noktası 443).
+
+```python {5}
+import os
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+exporter = OTLPSpanExporter(
+    endpoint="https://api.lmnr.ai:443/v1/traces",  # note the path `/v1/traces`
+    headers={"authorization": f"Bearer {os.getenv('LMNR_PROJECT_API_KEY')}"},
+)
+```

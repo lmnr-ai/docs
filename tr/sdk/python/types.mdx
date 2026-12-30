@@ -1,0 +1,137 @@
+---
+title: Python türleri
+---
+
+## Datapoint
+
+Değerlendirme ve veri kümesi veri noktaları için Pydantic modeli.
+
+```python
+Datapoint(
+    data: dict,
+    target: dict = {},
+    metadata: dict = {},
+    id: UUID | None = None,
+    created_at: datetime | None = None,
+)
+```
+
+---
+
+## LaminarDataset
+
+```python
+LaminarDataset(
+    name: str | None = None,
+    id: UUID | None = None,
+    fetch_size: int = 25,
+)
+```
+
+---
+
+## MaskInputOptions
+
+Tarayıcı oturum kaydı girdi maskelemesi için kullanılan TypedDict.
+
+```python
+MaskInputOptions = TypedDict(
+    "MaskInputOptions",
+    {
+        "textarea": bool | None,
+        "text": bool | None,
+        "number": bool | None,
+        "select": bool | None,
+        "email": bool | None,
+        "tel": bool | None,
+    },
+)
+```
+
+---
+
+## SessionRecordingOptions
+
+```python
+SessionRecordingOptions = TypedDict(
+    "SessionRecordingOptions",
+    {
+        "mask_input_options": MaskInputOptions | None,
+    },
+)
+```
+
+---
+
+## InstrumentOptions
+
+`Laminar.initialize()` işlevine `instrument_options` olarak geçirilir. Her anahtar isteğe bağlıdır. Kullanılabilir seçenekler için [LangChain ve LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın.
+
+```python
+from lmnr import InstrumentOptions
+
+options: InstrumentOptions = {
+    "langchain": {"record_metadata": True},
+    "langgraph": {"record_graph": False},
+    "temporal": {
+        "create_activity_span": True,
+        "record_activity_args": False,
+        "record_activity_output": True,
+    },
+}
+```
+
+---
+
+## SessionBlock
+
+`client.rollout_sessions.list_blocks(...)` tarafından döndürülen, bir [debugger](/tr/debugger/introduction) oturumundaki bir blok.
+
+```python
+SessionBlockType = Literal["trace", "evaluation", "text"]
+
+class TraceBlockContent(TypedDict, total=False):
+    traceId: str
+    note: Optional[str]
+
+class EvaluationBlockContent(TypedDict, total=False):
+    evaluationId: str
+    note: Optional[str]
+
+class TextBlockContent(TypedDict):
+    text: str
+
+SessionBlockContent = Union[TraceBlockContent, EvaluationBlockContent, TextBlockContent]
+
+class SessionBlock(TypedDict):
+    id: str
+    createdAt: str  # ISO-8601
+    type: str  # one of SessionBlockType for known blocks
+    content: dict[str, Any]  # narrow with the *BlockContent shapes
+```
+
+---
+
+## DebugContext
+
+Bir `LaminarSpanContext` üzerinde taşınan debugger koordinatları; böylece aşağı akış hizmeti aynı hata ayıklama oturumuna ve yeniden oynatma penceresine katılır.
+
+```python
+class DebugContext(BaseModel):
+    enabled: bool = False
+    session_id: str | None = None
+    replay_trace_id: str | None = None
+    cache_until: str | None = None
+```
+
+---
+
+## Sürüm yardımcıları
+
+```python
+get_latest_pypi_version() -> str
+is_latest_version() -> bool
+```
+
+- `get_latest_pypi_version()` başarısızlıkta `__version__` döndürür.
+- `is_latest_version()` başarısızlıkta `True` döndürür.

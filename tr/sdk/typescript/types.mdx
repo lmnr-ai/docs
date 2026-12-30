@@ -1,0 +1,159 @@
+---
+title: TypeScript türleri
+---
+
+## LaminarSpanContext
+
+```typescript
+interface LaminarSpanContext {
+  traceId: string; // UUID
+  spanId: string;  // UUID
+  isRemote: boolean;
+  spanPath?: string[];
+  spanIdsPath?: string[];
+  userId?: string;
+  sessionId?: string;
+  metadata?: Record<string, any>;
+  traceType?: TraceType;
+  tracingLevel?: TracingLevel;
+  debug?: DebugContext;
+}
+```
+
+---
+
+## DebugContext
+
+Bir `LaminarSpanContext` üzerinde taşınan debugger koordinatları; böylece aşağı akış hizmeti aynı hata ayıklama oturumuna ve yeniden oynatma penceresine katılır.
+
+```typescript
+type DebugContext = {
+  enabled: boolean;
+  sessionId?: string;
+  replayTraceId?: string;
+  cacheUntil?: string;
+};
+```
+
+---
+
+## SessionBlock
+
+`client.rolloutSessions.listBlocks(...)` tarafından döndürülen, bir [debugger](/tr/debugger/introduction) oturumundaki bir blok.
+
+```typescript
+type SessionBlockType = "trace" | "evaluation" | "text" | "command";
+
+interface TraceBlockContent {
+  traceId: string;
+  note?: string | null;
+}
+
+interface EvaluationBlockContent {
+  evaluationId: string;
+  note?: string | null;
+}
+
+interface TextBlockContent {
+  text: string;
+}
+
+interface CommandBlockContent {
+  command: string;
+  args: string[];
+  exitCode: number;
+  output?: string | null;
+  stderr?: string | null;
+  reasoning?: string | null;
+}
+
+type SessionBlockContent =
+  | TraceBlockContent
+  | EvaluationBlockContent
+  | TextBlockContent
+  | CommandBlockContent;
+
+interface SessionBlock {
+  id: string;
+  createdAt: string; // ISO-8601
+  type: string; // one of SessionBlockType for known blocks
+  content: Record<string, unknown>; // narrow with the *BlockContent interfaces
+}
+```
+
+---
+
+## Datapoint
+
+```typescript
+interface Datapoint<D = Record<string, any>, T = Record<string, any>> {
+  data: D;
+  target?: T;
+  metadata?: Record<string, any>;
+  id?: string;        // UUID
+  createdAt?: string; // ISO timestamp
+}
+```
+
+---
+
+## LaminarDataset
+
+```typescript
+class LaminarDataset<D = Record<string, any>, T = Record<string, any>> {
+  constructor(name?: string, options?: { id?: string; fetchSize?: number });
+}
+```
+
+---
+
+## SessionRecordingOptions
+
+```typescript
+interface SessionRecordingOptions {
+  maskInputOptions?: MaskInputOptions;
+}
+```
+
+---
+
+## InstrumentOptions
+
+`Laminar.initialize()` işlevine `instrumentOptions` olarak geçirilir. Kullanılabilir seçenekler için [LangChain ve LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın.
+
+```typescript
+interface InstrumentOptions {
+  langchain?: { recordMetadata?: boolean };
+  langgraph?: { recordGraph?: boolean };
+  temporal?: {
+    createActivitySpan?: boolean;
+    recordActivityArgs?: boolean;
+    recordActivityOutput?: boolean;
+  };
+}
+```
+
+---
+
+## MaskInputOptions
+
+```typescript
+interface MaskInputOptions {
+  textarea?: boolean;
+  text?: boolean;
+  number?: boolean;
+  select?: boolean;
+  email?: boolean;
+  tel?: boolean;
+}
+```
+
+---
+
+## Diğer dışa aktarımlar
+
+- `ChatMessage`: Sohbet iletisi türü
+- `NodeInput`: Düğüm girdisi türü
+- `Event`: Olay türü
+- `Dataset`: `EvaluationDataset` için takma ad
+- `Span`: OTel Span'in yeniden dışa aktarımı

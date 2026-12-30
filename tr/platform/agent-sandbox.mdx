@@ -1,0 +1,116 @@
+---
+title: "Laminar Agent Sandbox: GitHub depolarınızda çalışma"
+sidebarTitle: Ajan sandbox'ı
+---
+
+[Laminar Agent](/tr/platform/laminar-agent), projenizin GitHub depolarında bir **sandbox** içinde çalışabilir: depolarınızın klonlandığı özel bir Linux sanal makinesi. Sandbox'ta ajan kodu okur, dosyaları düzenler, komutları çalıştırır ve pull request açar. Bir hatayı ona neden olan koda kadar izlemek, Laminar enstrümantasyonu eklemek veya düzeltmek ve trace'lerin geldiğini kontrol etmek ya da [ajan değerlendirmeleri](/tr/agent-evaluations/introduction) yazıp çalıştırmak için kullanın.
+
+Bir sandbox, konuşmalar arasında çalışmanızı korur. 30 dakika boşta kaldığında durur ve dosyaları kaydedilir. Ajanın ona bir sonraki ihtiyacında sandbox, en fazla 30 gün boyunca, bıraktığı gibi geri gelir.
+
+## Ajan sandbox'ını kurma
+
+Ajan sandbox'ı, ajanın hangi depoları klonlayacağını ve hangi LLM anahtarlarını alacağını belirleyen proje bazında bir ayardır. Bunu yalnızca çalışma alanı sahipleri ve yöneticileri değiştirebilir.
+
+<Frame caption="Settings > Agent sandbox: sandbox'a klonlanan iki depo, her biri kendi dalında, ve sandbox'ın anahtarlarını aldığı LLM profilleri">
+  <img src="/images/platform/agent-sandbox-settings.png" alt="Dört GitHub deposundan oluşan bir Repositories listesi, ikisi staging ve main olarak ayarlanmış dal seçicilerle açık, ve üç profilden ikisi açık bir LLM profiles listesi olan Ajan sandbox ayarları sayfası" />
+</Frame>
+
+<Steps>
+  <Step title="GitHub'ı bağlayın">
+    **Workspace settings** altında **Settings > Integrations**'a gidin ve GitHub'ı bağlayın. Depolarınıza sahip olan organizasyon veya hesaba Laminar GitHub App'i kurun ve ajanın çalışmasını istediğiniz depolara erişim verin. Bir GitHub hesabı tek bir Laminar çalışma alanına bağlanabilir.
+
+    <Frame caption="GitHub bağlandıktan sonra kart GitHub hesabını gösterir ve Ajan sandbox ayarlarına bağlanır">
+      <img src="/images/platform/agent-sandbox-github.png" alt="acme-ai hesabı için bağlı bir GitHub kartı ve Agent sandbox settings düğmesi olan Workspace Integrations sayfası" />
+    </Frame>
+  </Step>
+  <Step title="Depoları seçin">
+    Projede **Settings > Agent sandbox**'a gidin ve sandbox'a klonlanmasını istediğiniz her depoyu açın. Liste, GitHub App'in erişebildiği her depoyu gösterir. Listede olmayan bir depoyu eklemek için **Manage access on GitHub**'a tıklayın ve uygulamaya o depoya erişim verin.
+  </Step>
+  <Step title="Her depo için bir dal seçin">
+    Seçilen her deponun bir dal seçicisi vardır. Deponun varsayılan dalında bırakın veya başka bir dal arayıp seçin. Yeni bir sandbox her depoyu o dalda klonlar ve ajandan gelen pull request'ler o dalı hedefler.
+
+    <Frame caption="Dal seçici, varsayılan dal önce gelecek şekilde deponun dallarını listeler">
+      <img src="/images/platform/agent-sandbox-branch-picker.png" alt="acme-ai/support-bot deposunda açık dal seçici; dal arama kutusu, varsayılan olarak işaretli main ve seçili staging" />
+    </Frame>
+  </Step>
+  <Step title="LLM profillerini seçin">
+    **LLM profiles** altında, sandbox'ın API anahtarlarını alması gereken [LLM profillerini](/tr/platform/llm-profiles) seçin. Depolarınızdaki kod bir LLM çağırıyorsa ve ajanın onu çalıştırmasını istiyorsanız bunu yapın; örneğin bir değişikliğin beklediğiniz trace'i ürettiğini kontrol etmek için.
+  </Step>
+</Steps>
+
+Dal ayarı bir sandbox oluşturulduğunda uygulanır. Zaten var olan bir sandbox sahip olduğu dalı korur; değiştirdiğiniz bir daldan çalışmak için yeni bir sohbet başlatın.
+
+## Bir sandbox'ta neler vardır
+
+Her sandbox; git, Node.js, Python ve Docker içeren bir Linux sanal makinesidir. Ortamdaki her depo `~/repos/<repository name>` içine klonlanır ve ajan ihtiyaç duyduğunda bağımlılıkları kendisi kurar.
+
+Sandbox'taki komutlar şu ortam değişkenlerini alır:
+
+- Seçilen profillerden **LLM anahtarları**, her sağlayıcının olağan adlarıyla: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, Bedrock için `AWS_*` değişkenleri ve Azure için `AZURE_*` değişkenleri. Özel ağ geçidi profilleri `CUSTOM_LLM_` önekli değişkenler alır.
+- **`LMNR_PROJECT_API_KEY`**, yalnızca bu sandbox'a ait bir proje API anahtarı. Ajan bunu kodunuzdan projeye trace göndermek ve değerlendirmeleri çalıştırmak için kullanır. Sandbox her başladığında yeni bir anahtar oluşturulur. Sandbox durduktan sonra iptal edilir ve en geç 24 saat sonra süresi dolar. Bu anahtarlar projenin API anahtarları sayfasında görünmez.
+- **`LMNR_BASE_URL`**, anahtarın çalıştığı Laminar API'si.
+
+Sandbox'ta GitHub kimlik bilgisi yoktur. Ajan, yalnızca `laminar/` dallarına push eden ve pull request açan Laminar üzerinden push eder (bkz. [Ajanın pull request'lerini inceleme](#ajanın-pull-request’lerini-inceleme)).
+
+## Ajandan kodunuzda çalışmasını isteme
+
+Laminar uygulamasındaki **Agent** panelinden veya terminalinizden [`lmnr-cli ask`](/tr/platform/cli#ajana-sorun) ile sorun. Sandbox'ı yalnızca çalışma alanı sahipleri ve yöneticileri kullanabilir. [Slack](/tr/platform/integrations#laminar-agent) veya [MCP server](/tr/platform/mcp) üzerinden sorduğunuzda ajan bir sandbox açmaz.
+
+Bir soru kodunuza ihtiyaç duyduğunda ajan sandbox'ı açar; bunu ayrıca istemeniz gerekmez. Sorabileceğiniz bazı şeyler:
+
+- "En son başarısız trace'teki hataların nedenini bul ve düzelt."
+- "`support-bot` içindeki destek ajanına Laminar izlemesi ekle, bir kez çalıştır ve trace'in doğru göründüğünü kontrol et."
+- "Uydurma otel fiyatları hakkındaki küme için değerlendirmeler yaz ve çalıştır."
+- "Ekip arkadaşımın sohbetinden sandbox'taki değerlendirme işine devam et."
+
+Bir Signal kümesinde **Create Evals** düğmesi, ajandan o kümeden değerlendirmeler yazmasını ve çalıştırmasını isteyen bir sohbet başlatır. Ajan değerlendirmeleri [`lmnr-cli eval run --remote`](/tr/agent-evaluations/running-evals) ile çalıştırır; böylece her çalıştırma projenin değerlendirmelerinde, her deneme için bir trace ile görünür.
+
+Laminar Agent, proje ajan sandbox ayarlarında depolara sahip olduktan sonra [küme raporları](/tr/signals/clusters) yazarken de kodunuzu okur. O sandbox ajan için salt okunurdur: LLM anahtarı veya proje API anahtarı almaz, push edemez ve pull request açamaz.
+
+## Ajanın pull request'lerini inceleme
+
+İş bittiğinde ajan değişikliklerini commit eder ve deponuzdaki yeni bir `laminar/` dalına push eder, ardından sandbox'ın klonladığı dala karşı bir pull request açar. Pull request bağlantısıyla yanıt verir. Aynı sandbox'tan sonraki push'lar aynı pull request'e commit ekler.
+
+Commit'ler GitHub tarafından imzalanmış olarak gelir, bu yüzden **Verified** olarak görünür. Ajan `.github/workflows/` altındaki değişiklikleri push edemez.
+
+Ajan ayrıca o dalın en son commit'lerini sandbox'a çekebilir ve kendi commit'lerini üstüne rebase edebilir. Daha önce push ettiyse, bir sonraki push'u güncellenmiş daldan yeni bir pull request açar.
+
+## Sandbox'lar boştayken durur ve kaldıkları yerden devam eder
+
+Bir sandbox, 30 dakika boyunca komut çalışmazsa durur. Hâlâ çalışan bir komut etkinlik sayılır; uzun bir derleme veya değerlendirme çalıştırması sandbox'ı ayakta tutar. Bir sandbox 24 saat çalıştıktan sonra da durur.
+
+Bir sandbox durduğunda Laminar tüm dosya sistemini kaydeder:
+
+- depolar, commit'ler ve commit edilmemiş değişiklikler dahil
+- kurulu bağımlılıklar, derleme çıktısı ve Docker imajları
+
+Geliştirme sunucuları, izleyiciler ve Docker konteynerleri gibi çalışan süreçler kaydedilmez. Docker, sandbox devam ettiğinde yeniden başlar.
+
+Ajanın sandbox'a bir sonraki ihtiyacında, aynı sohbette veya başka bir sohbette, kaydedilmiş dosyalardan yeni bir sanal makine başlatır ve devam eder. Bunun için bir şey yapmanız gerekmez. Geri yüklenen bir sandbox yeni bir `LMNR_PROJECT_API_KEY` alır.
+
+Kaydedilmiş bir sandbox, son kullanıldığı andan itibaren 30 gün tutulur. Bundan sonra sohbetin bir sonraki isteği, ortamın dallarından yeniden klonlanan yeni bir sandbox başlatır ve eski sandbox'ta push edilmemiş her iş kaybolur. Saklamak istediğiniz iş için ajandan bir pull request açmasını isteyin.
+
+## Sandbox'lar proje genelinde paylaşılır
+
+Sandbox'lar tek bir sohbete değil, projeye aittir. Ajan, ekip arkadaşlarınızın sohbetlerinin oluşturdukları dahil, projenin çalışan ve kaydedilmiş sandbox'larını listeleyebilir ve sohbetinizi bunlardan birine geçirebilir. İçindeki iş onlara ait olduğu için bir ekip arkadaşının sandbox'ını yalnızca siz istediğinizde açar. Küme raporları için kullanılan sandbox'lar listelenmez.
+
+Bir projede aynı anda en fazla 10 sandbox çalışabilir. Durmuş sandbox'lar bu limite sayılmaz.
+
+Bir sohbeti silmek sandbox'ını hemen silmez: sandbox boşta kaldığında durur ve kaydedilmiş dosyaları son kullanıldığı andan 30 gün sonra silinir.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Laminar Agent" href="/tr/platform/laminar-agent">
+    Ajanın yapabildiği her şey ve ona nereden sorabileceğiniz.
+  </Card>
+  <Card title="Ajan değerlendirmeleri" href="/tr/agent-evaluations/introduction">
+    Ajanın yazıp çalıştırdığı değerlendirmelerin nasıl yapılandırıldığı.
+  </Card>
+  <Card title="Kümeler" href="/tr/signals/clusters">
+    Ajanın rapor ve değerlendirme yazdığı Signal olay grupları.
+  </Card>
+  <Card title="LLM profilleri" href="/tr/platform/llm-profiles">
+    Ajan sandbox'ının kodunuza verdiği sağlayıcı anahtarlarını ekleyin.
+  </Card>
+</CardGroup>

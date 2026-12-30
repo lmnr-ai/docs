@@ -1,0 +1,90 @@
+---
+title: "Tarayıcı ajanları için oturum yeniden oynatma"
+---
+
+## Genel bakış
+
+Laminar, tarayıcı ajanları için oturum yeniden oynatma sağlar. Trace'inizin yanında, span'lerinizle (LLM çağrıları, araç çağrıları ve tarayıcı otomasyon adımları) senkronize bir tarayıcı çalıştırması kaydı alırsınız.
+
+Bu, başarısız otomasyonları ayıklamayı ve ajanın belirli bir eylemi neden yaptığını anlamayı çok kolaylaştırır.
+
+## Tarayıcı ajanları için oturum yeniden oynatma
+
+Laminar, LLM çağrılarını otomatik enstrümantasyonla izler ve tarayıcı oturumlarını yaygın tarayıcı otomasyon çerçeveleriyle yerel entegrasyonlar üzerinden kaydeder:
+
+- [Browser Use](/tr/integrations/browser-use)
+- [Stagehand](/tr/integrations/stagehand)
+- [Puppeteer](/tr/integrations/puppeteer)
+- [Playwright](/tr/integrations/playwright)
+- [Skyvern](/tr/integrations/skyvern)
+
+Laminar trace görünümünde kaydı kaydırabilir ve tarayıcıdaki anları bunları üreten span'lerle ilişkilendirebilirsiniz.
+
+## Başlarken
+
+<Tip>
+Proje API anahtarınız yoksa [Laminar](https://laminar.sh) üzerinde kaydolarak veya [kendi sunucunuzda barındırılan bir örnek](https://github.com/lmnr-ai/lmnr) ayağa kaldırıp proje ayarlarından bir anahtar alarak edinebilirsiniz.
+</Tip>
+
+İzleme ve oturum yeniden oynatmayı etkinleştirmek için çerçevenizin entegrasyon kılavuzunu izleyin:
+
+- [Browser Use](/tr/integrations/browser-use)
+- [Stagehand](/tr/integrations/stagehand)
+- [Puppeteer](/tr/integrations/puppeteer)
+- [Playwright](/tr/integrations/playwright)
+- [Skyvern](/tr/integrations/skyvern)
+
+### Gizlilik: girdileri maskeleme
+
+Ajanınız hassas formlarla etkileşiyorsa, yazılan değerlerin kaydedilmemesi için oturum yeniden oynatma girdi maskelemesini yapılandırın.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      sessionRecordingOptions: {
+        maskInputOptions: {
+          text: true,
+          textarea: true,
+          email: true,
+          tel: true,
+          number: true,
+        },
+      },
+    });
+    ```
+
+    Ayrıca bakın: [`SessionRecordingOptions`](/tr/sdk/typescript/types#sessionrecordingoptions) ve [`Laminar.initialize`](/tr/sdk/typescript/instrumentation#laminar-initialize-options).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize(
+        project_api_key="...",
+        session_recording_options={
+            "mask_input_options": {
+                "text": True,
+                "textarea": True,
+                "email": True,
+                "tel": True,
+                "number": True,
+            }
+        },
+    )
+    ```
+
+    Ayrıca bakın: [`SessionRecordingOptions`](/tr/sdk/python/types#sessionrecordingoptions) ve [`Laminar.initialize`](/tr/sdk/python/instrumentation#laminar-initialize-…).
+  </Tab>
+</Tabs>
+
+## Nasıl görünür
+
+Bir trace açtığınızda zaman çizelgesinin altında bir oturum yeniden oynatma paneli görürsünüz. Kaydı kaydırmak trace zaman çizelgesini senkron tutar; böylece tarayıcıda olanlar ile bunları üreten span'ler arasında geçiş yapabilirsiniz.
+
+Bu, Laminar entegrasyonları üzerinden enstrümante edildiğinde desteklenen diğer tarayıcı ajanı çerçeveleri (Stagehand, Playwright, Puppeteer, Skyvern) için de benzer şekilde çalışır.
+
+<video src="/images/browser.mp4" controls loop muted playsInline className="block w-full" />

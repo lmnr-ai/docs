@@ -1,0 +1,223 @@
+---
+title: Google ADK gözlemlenebilirliği
+sidebarTitle: Google ADK
+description: "Python'da Google Agent Development Kit (ADK) çalıştırmalarını izleyin: ajan çağrıları, Gemini çağrıları ve araç yürütmeleri Laminar'da bir konuşma olarak okunur."
+---
+
+## Genel bakış
+
+Laminar, [Google ADK](https://google.github.io/adk-docs/) (Agent Development Kit) ile oluşturulan yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Tek bir `Laminar.initialize()` çağrısıyla her ajan çağrısını, model çağrısını ve araç yürütmesini izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+ADK, Google'ın ajan oluşturmak için Python framework'üdür: bir model, bir talimat ve araçlarla bir `Agent` tanımlarsınız, ardından onu bir `Runner` ile çalıştırırsınız. ADK, ajan çağrıları, LLM çağrıları ve araç çağrıları için kendi OpenTelemetry span'lerini üretir. Laminar bu span'leri projenize yönlendirir ve bir konuşma gibi okunmaları için zenginleştirir.
+
+Laminar'ın yakaladıkları:
+
+- Her `runner.run_async()` çağrısı için bir `invocation` span'i.
+- Ajanın adını taşıyan bir ajan span'i (örneğin `travel_assistant`); ADK oturum kimliği ve kullanıcı kimliği Laminar'ın [oturumu](/tr/tracing/structure/sessions) ve [kullanıcı kimliği](/tr/tracing/structure/user-id) olarak eklenir.
+- Her model turu için model, token sayıları, gecikme ve maliyetle bir `call_llm` span'i.
+- Aracın adını taşıyan, aracın argümanları ve dönüş değeriyle bir araç span'i (örneğin `get_weather`).
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.67` veya daha yeni, `google-adk` sürümünün `2.0.0` veya daha yeni olduğundan emin olun:
+
+<CodeGroup>
+```bash uv
+uv add lmnr google-adk
+```
+```bash pip
+pip install -U lmnr google-adk
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export GOOGLE_API_KEY=your-gemini-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+`google-adk` yüklüyken `Laminar.initialize()` ADK'yi otomatik olarak enstrümante eder. ADK telemetri yapılandırması veya OTLP exporter kurulumu gerekmez.
+
+```python {6,8}
+import asyncio
+
+from google.adk.agents import Agent
+from google.adk.runners import InMemoryRunner
+from google.genai import types
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+
+def get_weather(city: str) -> dict:
+    """Returns the current weather for a city."""
+    return {"city": city, "forecast": "sunny", "temperature_c": 22}
+
+
+def get_local_time(city: str) -> dict:
+    """Returns the current local time for a city."""
+    return {"city": city, "time": "14:05"}
+
+
+agent = Agent(
+    name="travel_assistant",
+    model="gemini-2.5-flash",
+    instruction="You are a travel assistant. Use the tools to answer questions about a city.",
+    tools=[get_weather, get_local_time],
+)
+
+
+@observe(name="travel-question")
+async def main():
+    runner = InMemoryRunner(agent=agent, app_name="travel_app")
+    session = await runner.session_service.create_session(
+        app_name="travel_app", user_id="user-123"
+    )
+    message = types.Content(
+        role="user",
+        parts=[types.Part(text="What's the weather and local time in Tokyo?")],
+    )
+    async for event in runner.run_async(
+        user_id="user-123", session_id=session.id, new_message=message
+    ):
+        if event.is_final_response() and event.content and event.content.parts:
+            print(event.content.parts[0].text)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Note>
+Giriş noktanızı `@observe()` ile sarmak isteğe bağlıdır ama önerilir: girdi ve çıktıları yakalayan bir kök span oluşturur ve trace'i arayüzde bulmayı kolaylaştırır.
+</Note>
+
+</Step>
+</Steps>
+
+<Warning>
+`google-adk` yüklüyken Laminar, [Google Gen AI SDK](/tr/integrations/gemini) enstrümantasyonunu varsayılan kümenin dışında bırakır. ADK'nin `call_llm` span'i zaten tam isteği ve yanıtı kaydeder; bu yüzden alttaki `generate_content` çağrısını da izlemek her model turu için iki LLM span'i üretirdi. Aynı süreçte ADK dışında `google-genai` çağrısı da yapıyor ve bu çağrıların izlenmesini istiyorsanız her iki enstrümanı açıkça geçirin:
+
+```python
+from lmnr import Laminar, Instruments
+
+Laminar.initialize(instruments={Instruments.GOOGLE_ADK, Instruments.GOOGLE_GENAI})
+```
+</Warning>
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açın. Transcript görünümü kullanıcı mesajını, her model turunu ve argümanları ile sonucuyla her araç çağrısını çıkarır; böylece bir span ağacı yerine konuşmayı okursunuz. ADK'nin her `invocation` için `call_llm` ve araç span'lerini ajan span'inin altında nasıl iç içe yerleştirdiğini görmek için ağaç görünümüne geçin.
+
+<Frame caption="travel-assistant çalıştırmasının transcript'i. İlk Gemini turu `get_weather` ve `get_local_time` çağrılarını paralel yapar, ikinci tur yanıtlar. Seçili `call_llm` span'i sistem talimatını, kullanıcı mesajını ve modelin araç çağrılarını gösterir; ADK'den gelen oturum ve kullanıcı kimliği trace başlığında durur.">
+<img src="/images/traces/google-adk-transcript.png" alt="Laminar'da Google ADK trace'i: iki Gemini turu ve iki araç çağrısı içeren transcript ile call_llm span'inin sistem prompt'u, kullanıcı mesajı ve araç çağrıları" />
+</Frame>
+
+Trace deneyimi hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Oturumlar ve kullanıcılar
+
+ADK oturumları otomatik olarak Laminar oturumlarına eşlenir. `runner.run_async()` çağrısına geçirdiğiniz `session_id` ve `user_id` her ajan span'ine eklenir; böylece bir ADK konuşmasının her turu aynı [oturum](/tr/tracing/structure/sessions) altında gruplanır ve [kullanıcı kimliğine](/tr/tracing/structure/user-id) göre filtrelenebilir.
+
+## Mesaj içeriği ve gizlilik
+
+Laminar, model ve araç içeriğini ADK'nin kendisinin kaydettiği özniteliklerden okur; bu yüzden ADK'nin içerik anahtarı Laminar için de geçerlidir. Prompt'ları, yanıtları ve araç yüklerini trace dışında tutarken span zamanlamasını, model adlarını ve token sayılarını kaydetmeye devam etmek için `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` ayarlayın.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan yanlış aracı ne sıklıkla çağırıyor, ne zaman hiç araç çağırmadan yanıt veriyor, kaç çalıştırma nihai yanıt olmadan bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. ADK trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran aynı süreçte ayarlandığını doğrulayın.
+    - `Laminar.initialize()` çalıştığında `google-adk` yüklü olmalıdır.
+    - Entegrasyon `lmnr >= 0.7.62` ve `google-adk >= 2.0.0, < 3.0.0` gerektirir. `google-adk` 2.10 ve sonrası, tam prompt ve yanıt yakalama için `lmnr >= 0.7.67` ister.
+  </Accordion>
+  <Accordion title="LLM span'lerinde mesaj yok, yalnızca model, token ve maliyet var">
+    Sürümlerinizi `pip show lmnr google-adk` ile kontrol edin. `google-adk` 2.10 veya sonrasında, 0.7.67 öncesi `lmnr` prompt ve yanıtı `call_llm` span'lerine eklemez: `uv add --upgrade-package lmnr lmnr` veya `pip install -U lmnr` ile yükseltin. Sürümleriniz uygunsa `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` değerini kontrol edin (aşağıya bakın).
+  </Accordion>
+  <Accordion title="Araç span'lerinde girdi veya çıktı yok">
+    `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` değerinin `false` olup olmadığını kontrol edin. İçerik yakalama kapalıyken ADK araç ve model yüklerini boş kaydeder ve Laminar bunları boş bırakır.
+  </Accordion>
+  <Accordion title="Google ADK entegrasyonunu kapatmak istiyorum">
+    `Laminar.initialize()` çağrısına `disabled_instruments={Instruments.GOOGLE_ADK}` geçirin. Google Gen AI SDK enstrümantasyonu yeniden açılır; böylece Gemini çağrıları düz LLM span'leri olarak izlenmeye devam eder.
+
+    ```python
+    from lmnr import Laminar, Instruments
+
+    Laminar.initialize(disabled_instruments={Instruments.GOOGLE_ADK})
+    ```
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken örneğinizin `base_url` değerini ve portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Gemini" href="/tr/integrations/gemini">
+    Google Gen AI SDK'yı ADK olmadan doğrudan mı çağırıyorsunuz? Buradan izleyin.
+  </Card>
+  <Card title="Pydantic AI" href="/tr/integrations/pydantic-ai">
+    Pydantic AI ajanlarını ve tipli araç çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="LiteLLM" href="/tr/integrations/litellm">
+    ADK ajanlarını `LiteLlm` üzerinden Gemini dışı modellerde mi çalıştırıyorsunuz? LiteLLM çağrılarının nasıl izlendiğine bakın.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

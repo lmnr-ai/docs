@@ -1,0 +1,99 @@
+---
+title: LLM değerlendirmeleri
+sidebarTitle: Giriş
+---
+
+LLM değerlendirmeleri, bir prompt, model veya ajan değişikliğini yayınlamadan önce tek bir soruyu yanıtlamanın yoludur: *bu sürüm üretimdeki sürümden daha iyi mi*. Bunu, yeni sürümü sabit bir girdi kümesine karşı çalıştırarak, her çıktıyı puanlayarak ve puanları önceki çalıştırmayla karşılaştırarak yanıtlarsınız.
+
+**Laminar LLM değerlendirmeleri, prompt'larınız, LLM pipeline'larınız ve ajanlarınız için çevrimdışı test katmanıdır.** Bir girdi listesi, çıktı üreten bir fonksiyon ve onu puanlayan bir veya daha fazla fonksiyon tanımlarsınız. Laminar bunları paralel çalıştırır, her çağrıyı izler, puanları saklar ve **[bunları](/tr/evaluations/comparing-runs) [çalıştırmalar](/tr/evaluations/concepts) ve [gruplar](/tr/evaluations/comparing-runs#çalıştırmaları-karşılaştırmak-için-gruplayın) arasında karşılaştırır**.
+
+<Note>
+LLM değerlendirmeleri bir çıktıyı hedef veriyle karşılaştırır. Büyük bir ajanı ortamının çalışan bir kopyasında ve tüm yörüngesi boyunca uçtan uca değerlendirmek için [Ajan değerlendirmeleri](/tr/agent-evaluations/introduction) sayfasına bakın. [Hangisini kullanacağınız](#llm-değerlendirmeleri-ve-ajan-değerlendirmeleri) aşağıda ele alınır.
+</Note>
+
+<Frame caption="Tek bir çalıştırma: değerlendirici başına bir puan içeren veri noktası tablosu ve executor'ı, model çağrısını ve her iki değerlendirici puanını gösteren seçili veri noktasının trace'i">
+  <img src="/images/evaluations/eval-detail.png" alt="Solda bir veri noktası tablosu ve sağda seçili veri noktasının transcript'i bulunan değerlendirme çalıştırması sayfası" />
+</Frame>
+
+## Bir değerlendirmenin yanıtlamanıza yardımcı olabileceği sorular
+
+Değerlendirmeler, bir puanla yanıtlayabileceğiniz sorular içindir. Bazıları açıktır, bazıları değildir:
+
+- **Yeni prompt bir şeyi bozdu mu?** Aynı veri kümesi, yeni prompt; herhangi bir puanın gerileyip gerilemediğine bakın.
+- **Daha ucuz model bu görev için yeterince iyi mi?** `gpt-5` yerine `gpt-5-mini` koyun, aynı girdileri çalıştırın, karşılaştırın.
+- **Bu araç gerçekten sandığım şeyi yapıyor mu?** Ajanın nihai yanıtını değil, aracın çıktısını bir hedefe karşı puanlayın.
+- **Son yüz üretim trace'i, değerlendirmelerimin kapsamadığı bir vakayı ortaya çıkardı mı?** Başarısız trace'leri bir [veri kümesine](/tr/datasets/introduction) çekin ve değerlendirmeyi bunlara karşı yeniden çalıştırın.
+
+Bir prompt'u değiştirip hiçbir şeyin bozulmamasını umduysanız, bu o umudun yanıtıdır.
+
+## Bir çalıştırmayı keşfedin, ardından çalıştırmalar boyunca ilerlemeyi izleyin
+
+Yukarıdaki çalıştırma görünümü *bir veri noktasının neden o şekilde puanlandığını* yanıtlar: solda her veri noktası ve puanları, sağda seçili veri noktasının tam trace'i; böylece bir puandan onun ardındaki tam model çağrısına tek tıklamayla geçersiniz.
+
+Grup görünümü *puanın değişip değişmediğini* yanıtlar: aynı grup adını paylaşan çalıştırmalar birlikte grafiğe dökülür, puan boyutu başına bir çizgi; böylece herhangi bir boyuttaki bir gerileme, çalıştırma geldiği anda görünür.
+
+<Frame caption="Aynı değerlendirmenin gruplanmış üç çalıştırması: ilerleme grafiği, üçüncü çalıştırmada length_ok değerinin 1.0 değerinden 0.0 değerine düştüğünü gösteriyor">
+  <img src="/images/evaluations/eval-list.png" alt="capitals grubu için değerlendirme listesi ve üstte accuracy değerinin 1.0 düzeyinde sabit kaldığını, length_ok değerinin 0.0 değerine düştüğünü gösteren eğilim grafiği" />
+</Frame>
+
+## Değerlendirme trace'lerini kendi yönteminizle görselleştirin
+
+Bir çalıştırmadaki her veri noktası aynı trace biçimine sahiptir; bu yüzden bir çalıştırmayı incelemek aynı birkaç alanı tekrar tekrar okumak demektir. [Özel görselleştirme](/tr/evaluations/custom-rendering), varsayılan trace görünümünü değerlendirmeniz için kurulmuş bir görünümle değiştirmenizi sağlar: executor ve değerlendirici span'lerini alan ve bir satırı yargılamanız için tam olarak gerekeni görselleştiren küçük bir JSX bileşeni.
+
+<Frame caption="Özel bir şablonla görselleştirilmiş bir text-to-SQL değerlendirme veri noktası: soru, puanlar ve modelin SQL'i ile hedef arasındaki kelime farkı">
+  <img src="/images/evaluations/eval-custom-renderer.png" alt="Model çıktısı ile hedef arasında yan yana bir SQL farkı gösteren, özel bir şablonla görselleştirilmiş değerlendirme trace'i" />
+</Frame>
+
+Veri noktaları arasında tıkladıkça görünüm yerinde kalır; böylece tüm bir çalıştırmayı incelemek satır başına saniyeler sürer. Tam anlatım için [Özel görselleştirme](/tr/evaluations/custom-rendering) sayfasına bakın.
+
+## Bir değerlendirmenin anatomisi
+
+Bir değerlendirmenin dört parçası vardır:
+
+- **Veri noktaları**: `{ data, target?, metadata? }` nesnelerinden oluşan bir liste. `data`, executor'ın aldığı şeydir; `target`, değerlendiricilerin karşılaştırdığı şeydir; `metadata`, filtrelemek veya sorgulamak istediğiniz ek her şeydir.
+- **Executor**: `data` alan ve puanlamak istediğiniz şeyi döndüren bir fonksiyon: ajanın çıktısı, bir araç çağrısı, ayrıştırılmış bir alan.
+- **Değerlendiriciler**: executor'ın çıktısını (ve isteğe bağlı olarak `target` değerini) alan ve bir sayı veya sayılardan oluşan bir eşleme döndüren bir veya daha fazla fonksiyon. Her sayı bir puan boyutudur.
+- **Grup adı**: Laminar'ın onları zaman içinde grafiğe dökebilmesi için ilişkili çalıştırmaları birbirine bağlayan bir dize.
+
+`evaluate()` çağırdığınızda Laminar executor'ı her veri noktasında paralel çalıştırır, her değerlendiriciyi çıktıya karşı çalıştırır, her çağrıyı bir trace olarak kaydeder ve puanları veri noktasına yazar.
+
+<Note>
+Her veri noktası, bir `EVALUATION` kök span'i, bir `EXECUTOR` alt öğesi ve puanlama fonksiyonu başına bir `EVALUATOR` alt öğesi içeren bir trace olur. Bu span'leri [SQL editor](/tr/platform/sql-editor) içinde diğer herhangi bir trace'i sorguladığınız gibi sorgulayabilirsiniz.
+</Note>
+
+## Bir değerlendirmeyi koddan veya CLI'dan çalıştırın
+
+Değerlendirmeler önce SDK ile yazılır. Dosyayı bir kez yazarsınız, ardından iş akışınıza uyan yolla çalıştırırsınız:
+
+- **Betik olarak**: `python my_eval.py` veya `tsx my-eval.ts`. Betik değerlendirmeyi çalıştırır ve çıkar.
+- **CLI üzerinden**: `lmnr eval` (Python) veya `npx lmnr eval` (TypeScript), `evals/` dizininizdeki değerlendirme kuralına uyan her dosyayı alır ve çalıştırır. Bunu CI'da veya birçok değerlendirmeyi birden çalıştırmak istediğinizde kullanın.
+
+Her iki yol da aynı `evaluate()` fonksiyonuyla konuşur. CLI yalnızca bir çalıştırıcıdır.
+
+Ajanları zaten [Harbor](/tr/integrations/harbor) ile kıyaslıyorsanız bir değerlendirme dosyasına ihtiyacınız yoktur: `harbor run` komutuna `--plugin laminar` ekleyin; her iş Laminar'a bir değerlendirme olarak düşer.
+
+## LLM değerlendirmeleri ve ajan değerlendirmeleri
+
+Laminar'ın değerlendirme için, baktıkları şeye göre adlandırılmış iki yolu vardır:
+
+- **LLM değerlendirmeleri** (bu bölüm) `evaluate()` ile sürecinizdeki bir fonksiyonu çağırır ve çıktısını değerlendirici fonksiyonlarıyla hedef veriyle karşılaştırır.
+- **[Ajan değerlendirmeleri](/tr/agent-evaluations/introduction)** ajan için çalışan bir ortam kurar (izole bir konteynerde gerçek uygulamanız ve hizmetleriniz, bir vakanın verisiyle tohumlanmış), ajanın çalışmasına izin verir ve tüm sonucu puanlar: değiştirdiği durum ve izlediği yörünge. `lmnr-cli eval run` bunları yerelde veya Laminar'ın buluttaki yalıtılmış ortamlarında çalıştırır.
+
+Bir ajanı LLM değerlendirmeleriyle değerlendirebilirsiniz ve doğrudan çağırabildiğiniz bir prompt, sınıflandırıcı veya pipeline için bu en hızlı döngüdür. Yanıt tüm sisteme bağlı olduğunda (araçları, bir veritabanı, arka plan işleri olan bir ajan), ajan değerlendirmeleri tek bir dönüş değeri yerine gerçekte ne olduğunu ölçer.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" href="/tr/evaluations/quickstart" icon="play">
+    İlk değerlendirmenizi yazın, çalıştırın ve sonuçları okuyun.
+  </Card>
+  <Card title="Kavramlar" href="/tr/evaluations/concepts" icon="boxes">
+    Veri noktaları, executor'lar, değerlendiriciler, gruplar ve bunların trace'lere nasıl karşılık geldiği.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Çalıştırmaları gruplayın, ilerleme grafiğini okuyun ve yan yana farklar alın.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/evaluations/datasets" icon="database">
+    Değerlendirmeleri sabit kodlanmış listeler yerine bir Laminar veri kümesine dayandırın.
+  </Card>
+</CardGroup>

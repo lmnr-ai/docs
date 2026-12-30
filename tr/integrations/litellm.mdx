@@ -1,0 +1,87 @@
+---
+title: LiteLLM gözlemlenebilirliği
+sidebarTitle: LiteLLM
+description: "LiteLLM'in yönlendirdiği herhangi bir modele yapılan çağrıları tek entegrasyonla izleyin: prompt'lar, token kullanımı, maliyet ve gecikme, Laminar'ın transcript görünümünde."
+---
+
+## Genel bakış
+
+[LiteLLM](https://www.litellm.ai/), farklı sağlayıcılardaki birçok modele erişimi basitleştiren, LLM uygulamaları geliştirmek için bir framework/kütüphanedir.
+
+## Varsayılan yapılandırma
+
+<Steps>
+<Step title="Laminar'ın en son sürümüne sahip olduğunuzdan emin olun">
+<CodeGroup>
+```sh uv
+uv add --upgrade-package lmnr lmnr
+```
+```sh pip
+pip install -U lmnr
+```
+</CodeGroup>
+</Step>
+<Step title="Laminar'ı başlatın">
+
+Laminar, LiteLLM'i otomatik olarak enstrümante eder. Callback gerekmez.
+
+```python
+import os
+import litellm
+from lmnr import Laminar
+
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+```
+
+<Note>
+`LaminarLiteLLMCallback` kullanımdan kaldırıldı ve hiçbir şey yapmaz. Zaten kullanıyorsanız kaldırın.
+</Note>
+</Step>
+<Step title="Kodunuzu çalıştırın ve trace'leri Laminar'da görün">
+
+Örnek kod:
+
+```python
+import os
+import litellm
+from lmnr import Laminar
+
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+
+response = litellm.completion(
+    model="gpt-5-nano",
+    messages=[
+      {"role": "user", "content": "What is the capital of France?"}
+    ],
+)
+```
+
+
+<div style={{ border: '1px solid #2B2B30', borderRadius: '8px', overflow: 'hidden' }}>
+  <img src="/images/traces/litellm.png" alt="LiteLLM trace'i" style={{ margin: '0px' }}/>
+</div>
+</Step>
+</Steps>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="OpenRouter" href="/tr/integrations/openrouter">
+    OpenRouter isteklerini model ve maliyet atamasıyla izleyin.
+  </Card>
+  <Card title="TypeSafe AI" href="/tr/integrations/typesafe">
+    Tipleştirilmiş Jev kararlarını izleyin: yönlendirme, guardrail ve puanlama.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

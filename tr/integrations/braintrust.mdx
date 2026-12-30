@@ -1,0 +1,431 @@
+---
+title: Braintrust gözlemlenebilirliği
+sidebarTitle: Braintrust
+description: "Braintrust günlüğünüzü koruyun ve aynı span'leri Laminar'a da kaydedin, ardından geçiş yapmadan önce ikisini yan yana karşılaştırın."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry tabanlı bir gözlemlenebilirlik platformudur. Ajanınızın trace'lerini zaten Braintrust'a günlüklüyorsanız, Laminar Braintrust köprüsü aynı span'leri `Laminar.initialize()` üzerindeki tek bir seçenekle Laminar'a da kaydeder. Böylece herhangi bir karar vermeden önce iki aracı kendi trace'lerinizde karşılaştırabilirsiniz:
+
+- **Kod değişikliği yok.** `traced` fonksiyonlarınız, Braintrust'ın OpenAI ve Anthropic sarmalayıcıları ve Braintrust günlüğünüzün geri kalanı olduğu gibi kalır.
+- **Braintrust etkilenmez.** Braintrust, daha önce aldığı günlüklerin aynısını, aynı yolla yüklenmiş olarak alır. Laminar her span'in kendi kopyasını sürecinizin içinde okur ve ayrı olarak Laminar'a gönderir.
+- **Geri alınabilir.** Seçeneği kaldırdığınızda Laminar span'leri kaydetmeyi bırakır.
+
+[Braintrust](https://www.braintrust.dev), AI uygulamaları için bir değerlendirme ve günlükleme platformudur. SDK'sı OpenTelemetry kullanmak yerine span'leri Braintrust API'sine yükler. Köprü, Braintrust SDK'nın bir projeye günlüğe yazdığı her span'i alır ve Laminar span'lerine çevirir:
+
+- Braintrust'ın günlüğe yazdığı her span: `traced` fonksiyonları, `startSpan` / `start_span`, `logger.log`, Braintrust'ın OpenAI, Anthropic ve diğer sağlayıcılar için sarmalayıcıları, LangChain callback handler'ı ve otomatik enstrümantasyon.
+- Prompt'lar, yanıtlar, araç tanımları, araç çağrıları, model, istek parametreleri ve token sayıları içeren LLM çağrıları. Bunlar Laminar'ın mesaj biçiminde kaydedilir, böylece transcript görünümünde görünür.
+- Araç span'leri araç span'leri olarak, başarısız span'ler hata olarak.
+- Oturum kimliği, kullanıcı kimliği, etiketler ve trace metadata'sı Laminar trace'ine eşlenir.
+- Bir Laminar `observe` span'i içinde başlayan Braintrust span'leri onun altında iç içe geçer.
+
+<Note>
+Desteklenen sürümler: `lmnr` 0.9.5 veya üzeri ile Python `braintrust` 0.3.0 veya üzeri; `@lmnr-ai/lmnr` 0.9.12 veya üzeri ile TypeScript `braintrust` paketi 3.0.0 veya üzeri.
+</Note>
+
+## Başlarken
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `braintrust` zaten var. Laminar'ı ekleyin:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.12"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Braintrust ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Braintrust settings stay untouched.
+export BRAINTRUST_API_KEY=sk-...
+```
+
+</Step>
+<Step title="Laminar'ı Braintrust köprüsüyle başlatın">
+
+Başlangıçta `Laminar.initialize()` çağrısını `bridges: ["braintrust"]` ile yapın. Braintrust bu çağrıdan önce veya sonra içe aktarılsa da çalışır:
+
+```typescript {1,5}
+import { Laminar } from "@lmnr-ai/lmnr";
+import { currentSpan, flush, initLogger, traced, wrapOpenAI } from "braintrust";
+import OpenAI from "openai";
+
+Laminar.initialize({ bridges: ["braintrust"] });
+
+initLogger({ projectName: "travel-agent" });
+const client = wrapOpenAI(new OpenAI());
+```
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Ajanınız Braintrust'a günlüğe yazmaya devam eder ve aynı span'ler artık Laminar'a da düşer. `session_id` ve `user_id` metadata'sı Laminar oturumu ve kullanıcısı olur:
+
+```typescript
+const tools: OpenAI.Responses.Tool[] = [
+  {
+    type: "function",
+    name: "get_weather",
+    description: "Get the current weather for a city.",
+    parameters: {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+  {
+    type: "function",
+    name: "convert_currency",
+    description: "Convert an amount of USD to another currency.",
+    parameters: {
+      type: "object",
+      properties: { amount: { type: "number" }, to: { type: "string" } },
+      required: ["amount", "to"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+const getWeather = ({ city }: { city: string }) =>
+  traced(
+    () => ({ Tokyo: "75F, clear", Paris: "59F, rain" })[city] ?? "unknown",
+    { name: "get_weather", type: "tool", event: { input: { city } } },
+  );
+
+const convertCurrency = ({ amount, to }: { amount: number; to: string }) =>
+  traced(
+    () => {
+      const rates: Record<string, number> = { EUR: 0.92, JPY: 158.0, GBP: 0.79 };
+      return `${(amount * (rates[to] ?? 1)).toFixed(2)} ${to}`;
+    },
+    { name: "convert_currency", type: "tool", event: { input: { amount, to } } },
+  );
+
+const dispatch: Record<string, (args: any) => string> = {
+  get_weather: getWeather,
+  convert_currency: convertCurrency,
+};
+
+const agent = (question: string) =>
+  traced(
+    async () => {
+      currentSpan().log({ metadata: { session_id: "trip-42", user_id: "user-7" } });
+      const items: OpenAI.Responses.ResponseInput = [{ role: "user", content: question }];
+
+      for (let turn = 0; turn < 4; turn++) {
+        const response = await client.responses.create({
+          model: "gpt-5.6-terra",
+          instructions: "You are a concise travel assistant. Use tools when needed.",
+          input: items,
+          tools,
+        });
+        items.push(...response.output);
+
+        const calls = response.output.filter((item) => item.type === "function_call");
+        if (calls.length === 0) return response.output_text;
+
+        for (const call of calls) {
+          const result = dispatch[call.name](JSON.parse(call.arguments));
+          items.push({ type: "function_call_output", call_id: call.call_id, output: result });
+        }
+      }
+      return "stopped";
+    },
+    { name: "travel_agent", event: { input: { question } } },
+  );
+
+console.log(await agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"));
+```
+
+</Step>
+<Step title="Betiğiniz çıkmadan önce flush edin">
+
+Braintrust span'leri arka planda yaklaşık saniyede bir yükler ve Laminar her span'i Braintrust onu yüklediğinde kaydeder. Uzun süre çalışan bir sunucunun ek bir şey yapması gerekmez. Ajan bittikten hemen sonra çıkan bir betik, CLI veya serverless fonksiyon önce Braintrust'ı, ardından Laminar'ı flush etmelidir:
+
+```typescript
+await flush();
+await Laminar.shutdown();
+```
+
+Süreç bu noktadan sonra çalışmaya devam ediyorsa, örneğin serverless çağrıları arasında, `Laminar.shutdown()` yerine `await Laminar.flush()` çağırın: bekleyen span'leri gönderir ve Laminar'ı çalışır durumda tutar.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `braintrust` zaten var. Yanına `lmnr` ekleyin:
+
+```bash
+pip install -U "lmnr>=0.9.5"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Braintrust ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Braintrust settings stay untouched.
+export BRAINTRUST_API_KEY=sk-...
+```
+
+</Step>
+<Step title="Laminar'ı Braintrust köprüsüyle başlatın">
+
+`Laminar.initialize()` çağrısını `bridges=["braintrust"]` ile yapın. Braintrust logger'ı bu çağrıdan önce veya sonra oluşturulsa da çalışır:
+
+```python {1,3}
+from lmnr import Laminar
+
+Laminar.initialize(bridges=["braintrust"])
+
+import braintrust
+from openai import OpenAI
+
+logger = braintrust.init_logger(project="travel-agent")
+client = braintrust.wrap_openai(OpenAI())
+```
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Ajanınız Braintrust'a günlüğe yazmaya devam eder ve aynı span'ler artık Laminar'a da düşer. `session_id` ve `user_id` metadata'sı Laminar oturumu ve kullanıcısı olur:
+
+```python
+import json
+
+TOOLS = [
+    {
+        "type": "function",
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "convert_currency",
+        "description": "Convert an amount of USD to another currency.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "amount": {"type": "number"},
+                "to": {"type": "string"},
+            },
+            "required": ["amount", "to"],
+        },
+    },
+]
+
+
+@braintrust.traced(type="tool")
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@braintrust.traced(type="tool")
+def convert_currency(amount: float, to: str) -> str:
+    rates = {"EUR": 0.92, "JPY": 158.0, "GBP": 0.79}
+    return f"{amount * rates.get(to, 1.0):.2f} {to}"
+
+
+DISPATCH = {"get_weather": get_weather, "convert_currency": convert_currency}
+
+
+@braintrust.traced(name="travel_agent")
+def agent(question: str) -> str:
+    braintrust.current_span().log(metadata={"session_id": "trip-42", "user_id": "user-7"})
+    items = [{"role": "user", "content": question}]
+
+    for _ in range(4):
+        response = client.responses.create(
+            model="gpt-5.6-terra",
+            instructions="You are a concise travel assistant. Use tools when needed.",
+            input=items,
+            tools=TOOLS,
+        )
+        items += response.output
+
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            return response.output_text
+
+        for call in calls:
+            args = json.loads(call.arguments)
+            result = DISPATCH[call.name](**args)
+            items.append(
+                {"type": "function_call_output", "call_id": call.call_id, "output": str(result)}
+            )
+
+    return "stopped"
+
+
+print(agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"))
+```
+
+Betik çıktığında Laminar önce Braintrust'ın son span'lerini, ardından kendi span'lerini flush eder. Bir serverless fonksiyonda veya sürecin çalışmaya devam ettiği herhangi bir yerde, her çağrının sonunda `braintrust.flush()` ve ardından `Laminar.flush()` çağırın.
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### `bridges` seçeneğinin Laminar'da değiştirdikleri
+
+- **Laminar'ın kendi LLM ve LangChain enstrümantasyonları kapatılır**, böylece Braintrust'ın zaten kaydettiği bir çağrı ikinci kez kaydedilmez. Braintrust'ın kapsamadığı enstrümantasyonlar açık kalır, örneğin tarayıcı oturumu kaydı. Açık bir `instruments` (Python) veya `instrumentModules` (TypeScript) geçirirseniz Laminar tam olarak listelediğiniz şeyi kullanır ve köprüyle örtüşen her şey için bir uyarı günlüğe yazar.
+- **Braintrust span'leri Laminar span'lerinin altında iç içe geçer.** Laminar'ın kendi `observe` çağrısı içinde çağrılan bir `traced` fonksiyonu, Laminar'da o span'in çocuğu olarak görünür.
+- **Python'da Laminar, tracer provider'ını global OpenTelemetry provider'ından ayrı tutar**, böylece Braintrust'ın OpenTelemetry entegrasyonu Braintrust'a göndermeye devam eder ve Laminar'ın span'lerini hiç almaz.
+
+### Laminar'ın Braintrust'tan kaydettikleri
+
+Laminar, Braintrust'ın kendi ayarları uygulandıktan sonra span'leri Braintrust'ın yüklediği haliyle kaydeder:
+
+- **Maskeleme taşınır.** `set_masking_function` (TypeScript'te `setMaskingFunction`) ile maskelediğiniz değerler Laminar'a aynı şekilde maskeli gelir.
+- **Yalnızca proje günlükleri.** Laminar, `init_logger` / `initLogger` ile günlüğe yazdığınız span'leri kaydeder. Deneyler ve değerlendirmeler (`init`, `Eval`) ile veri kümeleri yalnızca Braintrust'a gider.
+- **Bir span bittiğinde ve Braintrust onu yüklediğinde Laminar'da görünür.** Braintrust arka planda yaklaşık saniyede bir yükler, bu yüzden span'ler Laminar'a bu gecikmeyle ulaşır. `Laminar.shutdown()` çağırdığınızda veya süreç çıktığında hâlâ açık olan bir span, o anda span özniteliği `braintrust.span.incomplete` değeri `true` olarak kaydedilir.
+- **Bir span bittikten sonra eklenen skorlar ve geri bildirim kaydedilmez.** Bir span bitmeden önce üzerine günlüğe yazdığınız skorlar, Laminar span'inde `braintrust.scores` özniteliği olarak tutulur.
+- **Oturum, kullanıcı ve metadata.** Braintrust'ın oturum veya kullanıcı alanı yoktur, bu yüzden Laminar bunları `session_id` (veya `thread_id`, `conversation_id`) ve `user_id` metadata anahtarlarından okur. Bir kök span'in metadata'sı Laminar trace metadata'sı olur ve etiketler Laminar etiketleri olur.
+- **Ekler.** Python'da Laminar, her eke Braintrust'ın referansını span'in girdi veya çıktısında tutar ve dosyanın kendisi Braintrust'ta kalır. TypeScript'te uygulamanızın satır içi geçirdiği görseller ve dosyalar, uygulamanızın geçirdiği haliyle Laminar'a kaydedilir.
+- **Braintrust günlüğe yazıyor olmalıdır.** Laminar, Braintrust SDK'nın yüklediğini kaydeder, bu yüzden Braintrust'ın geçerli bir API anahtarına ve bir logger'a ihtiyacı vardır.
+
+### Braintrust'ın OpenTelemetry uyumluluk kipi
+
+Braintrust'ın isteğe bağlı bir kipi vardır, `BRAINTRUST_OTEL_COMPAT=true`. Bu kip span'lerine OpenTelemetry uyumlu kimlikler verir ve onları OpenTelemetry context'inde tutar. Köprü bu kip açıkken de kapalıyken de çalışır ve Laminar için açmanız gerekmez.
+
+Bu kipte Laminar span'leri ve Braintrust span'leri OpenTelemetry context'ini paylaşır:
+
+- Köprü açıkken, bir Laminar `observe` span'i içinde başlatılan bir Braintrust span'i Laminar'da onun altında iç içe geçer. Braintrust'ta span, Laminar span'ini ebeveyni olarak kaydeder.
+- Köprü kapalıyken, Python'da, Laminar'ın `observe` çağrısıyla süslenmiş bir fonksiyon içinde çağrılan bir `traced` fonksiyonu `AttributeError: 'LaminarSpan' object has no attribute 'start_span'` ile başarısız olur. `BRAINTRUST_OTEL_COMPAT` değerini Laminar ile birlikte kullanıyorsanız köprüyü açın.
+
+## Trace'te ne olduğunu görün
+
+Köprülenmiş bir trace'i Laminar'da açtığınızda transcript görünümüne düşersiniz: üstte kullanıcı prompt'u, her model turu bir konuşma satırı olarak ve her araç çağrısı argümanları ve sonucuyla satır içinde. Köprü, Braintrust span'lerini Laminar'ın mesaj biçimine yeniden yazar, böylece araç çağrıları olan bir LLM turu ham bir JSON yükü yerine bir konuşma gibi okunur.
+
+<Frame caption="Laminar'ın transcript görünümünde bir Braintrust trace'i: Braintrust metadata'sından oturum ve kullanıcı, mesajları ve araç çağrılarıyla her model turu ve ajanın çalıştırdığı araçlar.">
+  <img src="/images/traces/braintrust-transcript.png" alt="İki gpt-5.6-terra turu ile get_weather ve convert_currency araç span'leriyle Braintrust'a günlüğe yazılan bir seyahat ajanı trace'inin Laminar transcript görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Yalnızca Laminar kullanmaya hazır olduğunuzda
+
+Köprü, baştan bağlanmadan Laminar'ı değerlendirmenizi sağlar. Yalnızca Laminar kullanmaya karar verdiğinizde Braintrust'a özgü kodu kendi hızınızda kaldırın:
+
+1. `bridges` seçeneğini kaldırın. Laminar'ın kendi enstrümantasyonları yeniden açılır, böylece varsayılanlarla `Laminar.initialize()` OpenAI SDK'yı, Anthropic'i, LangChain'i ve diğer [entegrasyonları](/tr/integrations) izler. TypeScript'te sağlayıcı modüllerini geçirmeniz gerekebilir, [OpenAI](/tr/integrations/openai) sayfasına bakın.
+2. Braintrust sarmalayıcılarını düz sağlayıcı istemcileriyle değiştirin ve `traced` çağrısını [Laminar'ın kendi `observe` çağrısıyla](/tr/tracing/structure/observe-decorator) değiştirin.
+3. Braintrust logger'ını ve Braintrust ayarlarınızı kaldırın.
+
+O zamana kadar Braintrust kurulumunuz değişmeden çalışmaya devam eder.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan çağırması gereken bir aracı ne sıklıkla atlıyor, ne zaman döngüye giriyor, hangi çalıştırmalar kullanıcıya yanıt vermeden bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geriye dönük uygular (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Köprülenen trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran süreçte ayarlı olduğunu doğrulayın.
+    - Köprü isteğe bağlıdır. `braintrust` yüklemek onu açmaz: `Laminar.initialize()` çağrısına `bridges=["braintrust"]` (Python) veya `bridges: ["braintrust"]` (TypeScript) geçirin.
+    - Braintrust'ın günlüğe yazdığını doğrulayın: span'ler Braintrust projenizde görünmelidir. Laminar yalnızca Braintrust SDK'nın yüklediğini kaydeder, bu yüzden çalışan bir `BRAINTRUST_API_KEY` olmadan kaydedilecek bir şey yoktur.
+    - Laminar yalnızca proje günlüklerini kaydeder. Bir deneyin veya `Eval` çalıştırmasının span'leri kaydedilmez.
+    - Bu sayfanın üstündeki notta desteklenen sürümleri kontrol edin. Yüklü Braintrust SDK köprü için çok eskiyse Laminar bir uyarı günlüğe yazar.
+    - Ajan bittikten hemen sonra çıkan bir betik, [yukarıdaki kurulumda](#başlarken) gösterildiği gibi önce Braintrust'ı, ardından Laminar'ı flush etmelidir.
+  </Accordion>
+  <Accordion title="Span'ler Laminar'da bir saniye kadar geç görünüyor">
+    Laminar her span'i Braintrust onu yüklediğinde kaydeder ve Braintrust arka planda yaklaşık saniyede bir yükler. Hemen yüklemek için `logger.flush()` çağırın.
+  </Accordion>
+  <Accordion title="Aynı çağrı Laminar'da iki kez görünüyor">
+    Köprü, Laminar'ın örtüşen enstrümantasyonlarını yalnızca `instruments` (Python) veya `instrumentModules` (TypeScript) geçirmediğinizde kapatır. Bunları geçiriyorsanız, Braintrust sarmalayıcıları üzerinden çağırdığınız sağlayıcıları kaldırın.
+  </Accordion>
+  <Accordion title="Bir Braintrust span'inin içindeki Laminar span'leri altında değil, yanında görünüyor">
+    Laminar bir Braintrust span'ini, span bittikten sonra Braintrust onu yüklediğinde kaydeder, bu yüzden Laminar'ın kendi `observe` çağrısının bir `traced` fonksiyonu içinde oluşturduğu span'ler Braintrust span'inin altında değil, en yakın Laminar span'inin altında iç içe geçer. Bir Laminar span'i içinde başlatılan Braintrust span'leri doğru iç içe geçer.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["braintrust"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/observe-decorator">
+    Braintrust'tan geçiş yaptıktan sonra Laminar'ın kendi `observe` çağrısını, oturumları, metadata'yı ve etiketleri kullanın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="LangSmith" href="/tr/integrations/langsmith">
+    LangSmith'i koruyun ve aynı çalıştırmaları Laminar'a da kaydedin.
+  </Card>
+  <Card title="Langfuse" href="/tr/integrations/langfuse">
+    Langfuse'u koruyun ve aynı span'leri Laminar'a da gönderin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Arize / OpenInference" href="/tr/integrations/arize">
+    Phoenix veya Arize AX'i koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

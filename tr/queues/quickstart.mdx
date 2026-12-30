@@ -1,0 +1,214 @@
+---
+title: Etiketleme kuyrukları
+sidebarTitle: Etiketleme kuyrukları
+---
+
+Etiketleme kuyrukları, ham ajan trace'lerini, veri kümesi satırlarını veya SQL sorgu sonuçlarını etiketlenmiş örnek veri kümelerine dönüştürür. İnsanlar her öğeyi inceler, hedefi düzenler, doğru görüneni onaylar, uymayanı atar ve hazır olduklarında onaylanan grubu bir veri kümesine gönderir.
+
+<Frame caption="Üstte gezgin çubuğu ve altta veri / hedef bölünmüş görünümü olan bir etiketleme kuyruğu.">
+  <img src="/images/queues/lq-view.png" alt="Etiketleme kuyruğuna genel bakış" />
+</Frame>
+
+## Kuyruk nasıl çalışır
+
+Bir kuyruk, bir veri kümesi veri noktasıyla aynı biçimi paylaşan öğeler tutar: bir `data` nesnesi, bir `target` ve isteğe bağlı `metadata`. Öğeler arasında tek tek ilerlersiniz; her öğe üç durumdan birinde bulunur:
+
+- **New**: kaynaktan tohumlanmış ve henüz dokunulmamış.
+- **Modified**: hedef düzenlenmiş. Düzenlemeler otomatik kaydedilir; henüz onay yoktur.
+- **Approved**: açıkça onaylanmış. Onaylanan öğeler, varsayılan olarak bir veri kümesine gönderdiğiniz öğelerdir.
+
+Bir veri kümesine göndermek ayrı bir eylemdir. Düzenlemeler ve onaylar, siz gönderene veya atana kadar kuyrukta kalır; böylece birden fazla kişi paralel etiketleyebilir ve tek bir oturum günlere yayılabilir.
+
+## Arayüz
+
+### Gezgin çubuğu
+
+Sayfanın üstündeki renkli çubuk hem bir ilerleme özetidir hem de kuyrukta gezinmenin birincil yoludur. Her öğe bir dilim alır: yeni için soluk, değiştirilmiş için kehribar, onaylanmış için yeşil. Sağdaki sayaçlar toplamları gösterir. O öğeye atlamak için çubuğun herhangi bir yerine tıklayın veya sürükleyin; bu, ilk değiştirilmiş öğeye dönmek veya göndermeden önce onaylarınızı örneklemek için kullanışlıdır.
+
+### Veri paneli
+
+Sol panel, geçerli öğenin tam yükünü (`data`, `target`, `metadata`) gösterir. Salt okunurdur: etiketlediğiniz temel gerçek.
+
+### Hedef paneli
+
+Sağ panel, etiketi yazdığınız yerdir. İki sekme vardır:
+
+- **JSON**: `target` alanına yazılan ham JSON. Sözdizimi vurgulanır; geçersiz JSON, Approve düğmesini devre dışı bırakır.
+- **Fields**: bir açıklama şeması tanımladıysanız kuyruk, `1`–`9` kısayollarıyla yapılandırılmış bir form (string, number, boolean, enum) gösterir. Tab alanlar arasında geçer, ok tuşları kaydırıcıları ayarlar, `a` ilk alana odaklanır.
+
+İki sekme aynı hedefin farklı görünümleridir. Birinde düzenleyin, diğeri yerinde güncellenir. Saklanan hedef şemaya uymuyorsa (fazladan anahtarlar, yanlış tür), Fields sekmesinde bir başlık ve JSON sekmesinde bir nokta belirir; böylece ham görünüme atlayabilirsiniz.
+
+### Onay durumu ve geri alma
+
+Bir öğeyi düzenlediğinizde Target başlığının yanında bir **Modified** rozeti ve düzenlemelerinizi özgün hedefe döndüren bir geri alma düğmesi belirir. Onaylamak değiştirilmiş durumu temizler; onayı kaldırmak öğeyi yeniden değiştirilmiş duruma alır, böylece tekrar düzenleyebilirsiniz.
+
+## Bir öğeyi etiketleme
+
+<Steps>
+  <Step title="Veriyi inceleyin">
+    Soldaki yükü okuyun. Kuyruk bir span'den tohumlandıysa `data` span girdisini, `target` ise span çıktısını tutar.
+  </Step>
+  <Step title="Hedefi düzenleyin">
+    Sağdaki JSON'u düzeltin veya bir şema tanımlıysa yapılandırılmış alanları doldurun. Düzenlemeler kısa bir gecikmeden sonra otomatik kaydedilir.
+  </Step>
+  <Step title="Onaylayın, atın veya devam edin">
+    - **Approve** (`⌘⏎`) öğeyi onaylar ve bir sonrakine geçer.
+    - **Discard** (`⌘⌫`) öğeyi kuyruktan tamamen kaldırır.
+    - **Prev / Next** (`⌘←` / `⌘→`) kaydetmeden gezinir; benzer öğeleri karşılaştırmak için kullanışlıdır.
+  </Step>
+  <Step title="Bir veri kümesine gönderin">
+    Etiketlemeyi bitirdiğinizde (veya ilerlemeyi kaydetmek istediğinizde) sağ üstteki **Push to dataset** düğmesine tıklayın.
+  </Step>
+</Steps>
+
+### Klavye kısayolları
+
+| Kısayol | Eylem |
+|----------|--------|
+| `⌘⏎` | Geçerli öğeyi onayla / zaten onaylıysa onayı kaldır |
+| `⌘⌫` | Geçerli öğeyi at |
+| `⌘←` / `⌘→` | Önceki / sonraki öğe |
+| `Tab` / `Shift+Tab` | Alanlar arasında geç (Fields sekmesi) |
+| `1`–`9` | Odaktaki alanda seçenek seç |
+| `a` | İlk alana odaklan |
+
+`⌘⏎`, JSON düzenleyicisinin ve metin girişlerinin içinde de çalışır; böylece önce odağı kaybetmeden onaylayabilirsiniz.
+
+## Bir veri kümesine gönderme
+
+Gönderme her zaman açık bir eylemdir. **Push to dataset** iletişim kutusunu açın, bir hedef veri kümesi seçin, ardından kapsamı seçin:
+
+- **All approved items**: varsayılan. Şu anda `Approved` durumundaki her öğeyi gönderir.
+- **All items in queue**: onaydan bağımsız olarak her şeyi gönderir. Onaylanmamış öğeler, o anda tuttukları hedefi taşır.
+- **Just the current item**: yalnızca görüntülediğiniz öğeyi gönderir.
+
+Gönderilen öğeler aynı işlemde kuyruktan kaldırılır. Her öğe, hedef veri kümesinde aynı `data` / `target` / `metadata` biçimine sahip bir veri noktası olur.
+
+<Frame caption="Üç kapsam seçeneği olan Push to dataset iletişim kutusu.">
+  <img src="/images/queues/push-to-dataset.png" alt="Veri kümesine gönderme iletişim kutusu" />
+</Frame>
+
+## Kuyruğa öğe ekleme
+
+### Bir span'den
+
+Trace görünümünde bir span açın ve **Add to labeling queue** kullanın. Span'in girdisi öğenin `data` alanı, çıktısı `target` alanı olur. Bir insanın düzeltmesini istediğiniz gerçek ajan davranışını yakalamak için uygundur.
+
+<Frame caption="Trace görünümünden tek bir span'i etiketleme kuyruğuna gönderin.">
+  <img src="/images/queues/push-from-span.png" alt="Span'den gönderme" />
+</Frame>
+
+### Bir veri kümesinden
+
+Bir veri kümesinde bir veya daha fazla veri noktası seçin ve bunları bir kuyruğa gönderin. Veri noktasının `data` / `target` / `metadata` alanları doğrudan kuyruk öğesine eşlenir.
+
+<Frame caption="Yeniden etiketlemek için veri noktalarını bir veri kümesinden etiketleme kuyruğuna gönderin.">
+  <img src="/images/queues/push-from-datapoint.png" alt="Veri kümesinden gönderme" />
+</Frame>
+
+### SQL editor'dan
+
+[SQL editor](/tr/platform/sql-editor) içinde herhangi bir sorgu çalıştırın, ardından **Export → Export to Labeling Queue** öğesini açın. Her sonuç sütununu **Data**, **Target** veya **Metadata** üzerine sürükleyin ve gönderin. Gerçek trace'lerin bir dilimini etiketleme grubuna dönüştürmenin en hızlı yolu budur: önemsediğiniz hataları SQL ile süzün, bir kuyruğa gönderin, etiketleyin.
+
+<Frame caption="SQL sorgu sonuçlarını doğrudan bir etiketleme kuyruğuna dışa aktarın.">
+  <img src="/images/queues/export-sql-to-queue.png" alt="SQL sonuçlarını etiketleme kuyruğuna dışa aktarma" />
+</Frame>
+
+### API ile
+
+`POST https://api.lmnr.ai/v1/labeling_queues/{queue_id}/items` öğeleri programatik olarak ekler. Aşağıdaki [API referansı](#api-referansı) bölümüne bakın.
+
+## Açıklama şemaları
+
+Bir açıklama şeması, Target sekmesini yapılandırılmış bir forma dönüştürür; böylece etiketleyiciler klavye hızında çalışabilir. Alanları kuyruk ayarlarında tanımlayın; her alanın bir `key`, bir `type` (`string`, `number`, `boolean`, `enum`), bir açıklaması ve türe özgü seçenekleri (number için `min`/`max`, enum için `values`) vardır.
+
+<Tip>
+Şemalar bir arayüz kolaylığıdır. Hedef yine JSON olarak saklanır ve şeması olmayan öğeler JSON sekmesiyle etiketlenir. Mevcut bir kuyrukta şema tanımlayabilirsiniz; Fields sekmesi hemen oluşmaya başlar. Hedefi şemadan sapan öğeler form görünümünde bir başlık gösterir.
+</Tip>
+
+## API referansı
+
+### Bir etiketleme kuyruğuna öğe gönderme
+
+`POST https://api.lmnr.ai/v1/labeling_queues/{queue_id}/items`
+
+Mevcut bir etiketleme kuyruğuna bir veya daha fazla öğe ekler. `queue_id`, kuyruğun UUID değeridir; kuyruk sayfasının URL'sinde bulabilirsiniz.
+
+**Başlıklar**
+
+| Başlık | Değer |
+|--------|-------|
+| `Authorization` | `Bearer <PROJECT_API_KEY>` |
+| `Content-Type` | `application/json` |
+
+**Gövde**
+
+```json
+{
+  "items": [
+    {
+      "data": { ... },
+      "target": { ... },
+      "metadata": { ... },
+      "idempotencyKey": "optional-unique-string"
+    }
+  ]
+}
+```
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `items` | array | yes | Eklenecek bir veya daha fazla öğe. |
+| `items[].data` | any JSON | yes | Etiketleyiciye gösterilen girdi. |
+| `items[].target` | any JSON | yes | Başlangıç hedefi. Etiketleyiciler bunu düzenler. |
+| `items[].metadata` | object | no | Öğeyle birlikte taşınan rastgele bir JSON nesnesi. |
+| `items[].idempotencyKey` | string | no | Öğe için kararlı bir kimlik. Aynı `(queue_id, idempotencyKey)` ile yeniden denemek işlem yapmaz. |
+
+**Yanıt**
+
+Eklenen öğelerin dizisiyle `201 Created`:
+
+```json
+[
+  { "id": "018f...-uuid", "createdAt": "2026-05-14T12:34:56.789Z" }
+]
+```
+
+**Örnek**
+
+```bash
+export QUEUE_ID="<your queue id>"
+export LMNR_PROJECT_API_KEY="<your project API key>"
+
+curl --location "https://api.lmnr.ai/v1/labeling_queues/${QUEUE_ID}/items" \
+  --header "Authorization: Bearer ${LMNR_PROJECT_API_KEY}" \
+  --header "Content-Type: application/json" \
+  --data-raw '{
+    "items": [
+      {
+        "data": {
+          "input": "What is the capital of France?",
+          "context": "Geography question"
+        },
+        "target": "Paris",
+        "metadata": { "model": "gpt-5.1" },
+        "idempotencyKey": "geo-capital-france-001"
+      }
+    ]
+  }'
+```
+
+<Tip>
+Yeniden deneyebilecek bir işlem hattından geri doldurma yapıyorsanız `idempotencyKey` kullanın. Bu olmadan bir yeniden deneme yinelenen bir satır ekler; bununla ikinci yazma ilkinin üzerine düşer.
+</Tip>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Bir veri kümesine öğe ekleyin" href="/tr/datasets/adding-data" icon="database">
+    Onaylanan kuyruk öğelerini değerlendirmeler veya ince ayar için bir veri kümesine gönderin.
+  </Card>
+  <Card title="Trace'leri SQL ile sorgulayın" href="/tr/platform/sql-editor" icon="terminal">
+    Etiketlenmesini istediğiniz trace'leri süzün, ardından bir kuyruğa dışa aktarın.
+  </Card>
+</CardGroup>

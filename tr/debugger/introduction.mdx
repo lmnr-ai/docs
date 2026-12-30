@@ -1,0 +1,56 @@
+---
+title: "Yapay zeka ajanı Debugger: Kaydet, yeniden oynat, değerlendir"
+sidebarTitle: Giriş
+---
+
+Bir ajan geliştirmek bir döngüdür: çalıştırın, ne yaptığını görün, bir şeyi değiştirin, yeniden çalıştırın. Bu döngüyü kodlama ajanınız yürüttüğünde, ajanın ne yaptığını sizin göreceğiniz kadar net görmesi gerekir ve her değişiklikte tam bir çalıştırma için dakikalarca beklemeyi göze alamaz.
+
+**Laminar debugger, bir kodlama ajanının çalıştırması için kurulmuş bu döngüdür.** Claude Code, Cursor veya Codex ajanınızı çalıştırır, neyin işe yarayıp yaramadığını anlamak için ortaya çıkan trace'i Laminar'da okur, kodunuzu değiştirir ve yeniden çalıştırır; her yeniden çalıştırma, test ettiği noktaya kadar önbellekten sunulduğu için tur hızlı ve ucuzdur. Her çalıştırma, değerlendirme ve not, canlı izlediğiniz tek bir [oturuma](/tr/debugger/process) düşer.
+
+<Frame>
+  <img src="/images/debugger-session-view.png" alt="Span başvurusu içeren bir not, bir yeniden oynatma çalıştırması, puan başına sonuçları olan bir değerlendirme kartı ve kapanış notunu gösteren Debugger oturum zaman çizelgesi" />
+</Frame>
+
+## Yineleme döngüsü
+
+Döngünün bir turunda dört adım vardır. [Laminar skill](https://github.com/lmnr-ai/lmnr-skills) yüklü bir kodlama ajanı dördünü de kendi başına çalıştırır; herhangi birini elle de çalıştırabilirsiniz.
+
+1. **Çalıştırın.** Ajanınızı `LMNR_DEBUG=true` ile başlatın. Çalıştırma izlenir ve oturuma kaydedilir.
+2. **Okuyun.** Trace'i Laminar'da açın ve transkripti okuyun: ajanın girdileri, her LLM turu, her araç çağrısı, kartlara katlanmış alt ajanlar. *Neyin işe yarayıp yaramadığı* burada hem sizin hem de aynı trace'i okuyan kodlama ajanı için belirginleşir.
+3. **Değiştirin.** Ajanı düzenleyin: prompt, bir araç, kontrol akışı, trace'in işaret ettiği her neyse.
+4. **Yeniden çalıştırın.** Kaydedilmiş trace'e karşı yeniden çalıştırın. Test ettiğiniz çağrıdan önceki her şey önbellekten anında gelir; yalnızca değişikliğiniz ve ardından gelenler canlı çalışır. Yeni çalıştırma, aynı oturumda bir öncekinin yanında yeni bir trace'tir.
+
+Önemli olan geri dönüş süresidir. Bir ajan çalıştırması uçtan uca dakikalar sürebilir ve düzelttiğiniz çağrı çoğu zaman yolun dörtte üçündedir. Öneki önbelleğe almak, kodlama ajanının o turu, tek bir canlı çalıştırmanın bitmesi kadar sürede onlarca kez atabileceği anlamına gelir. Mekanizma için [önbelleklemenin nasıl çalıştığına](/tr/debugger/caching) bakın veya gerçek bir hata üzerinde tüm döngüyü [uçtan uca kılavuzda](/tr/guides/debugger-end-to-end) izleyin.
+
+## Düzeltmeyi bir değerlendirmeyle kanıtlayın
+
+Tek bir yeniden oynatma, düzeltmenin bir girdide işe yaradığını gösterir. Genel olarak işe yaradığını göstermek için [değerlendirmenizi](/tr/evaluations/introduction) `LMNR_DEBUG=true` ile çalıştırın: değerlendirme aynı oturuma otomatik olarak katılır ve puan başına ortalamaları olan bir kart olarak görünür; her puan, oturumdaki önceki değerlendirmeye göre değişimiyle işaretlenir. Düzeltin, yeniden oynatın, değerlendirin, karşılaştırın: bir incelemenin tüm yayı tek bir zaman çizelgesinde durur. Komutlar için [debugger sürecine](/tr/debugger/process#5-düzeltmeyi-bir-değerlendirmeyle-kanıtlayın) bakın.
+
+## Döngüyü kim yürütür
+
+Döngü, kim çalıştırırsa çalıştırsın aynıdır ve her iki durumda da aynı oturum görünümünden izlersiniz. Bunu bir **kodlama ajanına** verin ve izleyin: [Laminar skill](https://github.com/lmnr-ai/lmnr-skills) ile ajanınızı çalıştırır, trace'i okur, kodunuzu düzenler ve kendi başına yeniden çalıştırır; terminale dokunmadan takip edebilmeniz için notlar bırakır. Her çalıştırmayı düştüğü anda okuyup ajanı yanlış olan span'e yönlendirerek **döngünün içinde** kalın veya **kendiniz yürütün**: her adım bir CLI komutu veya bir ortam değişkenidir, kodlama ajanı gerekmez.
+
+## Oturumlar, yeniden oynatma ve bloklar
+
+Döngüyü üç ilkel çalıştırır:
+
+- **Oturumlar**, bir incelemeden gelen her şeyi gruplar. İlk `LMNR_DEBUG=true` çalıştırması bir oturum başlatır ve `.lmnr/debug-session.json` yazar; aynı dizindeki (veya herhangi bir alt dizindeki) sonraki her çalıştırma buna otomatik olarak yeniden katılır; böylece ne siz ne de ajan çalıştırmalar arasında bir oturum kimliği kopyalar.
+- **Yeniden oynatma**, bir turu hızlı kılan şeydir. Kaydedilmiş bir trace'e karşı yeniden çalıştırmak, seçtiğiniz sınıra kadar önbelleğe alınmış LLM yanıtlarını sunar ve ötesindeki her şeyi canlı çalıştırır; böylece yalnızca değişikliğinizin gerçekten dokunduğu çağrıların bedelini ödersiniz. Bkz. [önbellekleme nasıl çalışır](/tr/debugger/caching).
+- **Bloklar**, bir oturumun içerdiği şeylerdir: çalıştırmalar (trace'ler), değerlendirmeler, notlar ve ajanın çalıştırdığı CLI komutlarının (`sql query` veya `ask` gibi) zamana göre sıralanmış bir zaman çizelgesi. Arayüz, CLI'nin [`lmnr-cli debug session summary`](/tr/platform/cli#debug-session-summary) ile yazdırdığı zaman çizelgesinin aynısını gösterir; böylece bir insan ve bir kodlama ajanı aynı hikayeyi okur.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Kurulum" href="/tr/debugger/setup" icon="wrench">
+    CLI'yi kurun, kurulumu çalıştırın ve gerisini kodlama ajanınıza bırakın.
+  </Card>
+  <Card title="Debugger süreci" href="/tr/debugger/process" icon="repeat">
+    Tam çalıştırma, okuma, değiştirme, yeniden çalıştırma ve değerlendirme döngüsü, adım adım.
+  </Card>
+  <Card title="Önbellekleme nasıl çalışır" href="/tr/debugger/caching" icon="database">
+    Nelerin önbelleğe alındığı, girdi hash'inin nasıl çalıştığı ve hangi entegrasyonların bunu desteklediği.
+  </Card>
+  <Card title="CLI başvurusu" href="/tr/platform/cli" icon="terminal">
+    `lmnr-cli debug session` komutlarının tam başvurusu.
+  </Card>
+</CardGroup>

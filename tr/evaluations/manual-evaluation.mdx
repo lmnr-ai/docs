@@ -1,0 +1,500 @@
+---
+title: Manuel değerlendirme API'si
+sidebarTitle: Manuel API
+---
+
+`evaluate()`, durumların %95'i için doğru giriş noktasıdır. Diğer %5 için (değerlendirmeleri mevcut bir pipeline'a bağlamak, uzun süren bir işten veri noktalarını akış halinde göndermek, üretim trafiğini sonradan puanlamak) daha düşük seviyeli `LaminarClient.evals` API'sini kullanın veya bir Laminar SDK kullanmıyorsanız HTTP uç noktalarını doğrudan çağırın.
+
+## Bunu ne zaman kullanmalısınız
+
+Aşağıdakilere ihtiyacınız olduğunda manuel API'ye başvurun:
+
+- Değerlendirmeyi şimdi oluşturup iş tamamlandıkça saatler veya günler boyunca ona veri noktaları eklemek.
+- Executor çalışmadan *önce* UI'da bir veri noktası kaydetmek; böylece çalıştırma hâlâ sürerken bir satır görünür olur.
+- Executor'ı bir süreçte çalıştırıp puanları başka bir süreçten yazmak (örneğin, sonuçları daha sonra geri gönderen asenkron bir yargıç).
+- Çağrıyı yeniden çalıştırmadan üretim trace'lerini puanlamak: executor çıktısını ve puanları yeni bir veri noktasına kaydedin.
+- Laminar SDK'si olmayan bir dilden veya çalışma zamanından değerlendirme yazmak. Aşağıdaki SDK yöntemleri, doğrudan çağırabileceğiniz dört HTTP uç noktasının ince sarmalayıcılarıdır: [HTTP API referansı](#http-api-referansı) bölümüne bakın.
+
+Bunlardan hiçbiri geçerli değilse [`evaluate()`](/tr/evaluations/quickstart) kullanın.
+
+## Üç aşamalı desen
+
+Manuel API, bir değerlendirmenin yaşam döngüsündeki üç ayrı an etrafında tasarlanmıştır. Bunları sırayla çağırın:
+
+1. **Değerlendirmeyi oluşturun**: `create_evaluation` / `create`. Bir `eval_id` döndürür. Bunu her çalıştırma için bir kez yapın.
+2. **Her veri noktasını önceden kaydedin**: `create_datapoint`. Bir `datapoint_id` döndürür. Executor henüz çalışmamış olsa da UI'da hemen bir satır görünür.
+3. **Veri noktasını güncelleyin**: `update_datapoint`. Veri noktasını bir trace'e bağlayın, ardından (executor ve değerlendiriciler bittiğinde) executor çıktısını ve puanları yazın.
+
+Asıl önemli olan desen, önceden kaydetmektir. Uzun süren bir değerlendirmenin çalışırken gözlemlenebilir kalmasını ve ayrı bir puanlama sürecinin executor tarafından oluşturulan satırlara sonuçları geri yazmasını sağlar.
+
+Her aşama arka planda bir HTTP çağrısıdır; bu nedenle aynı yaşam döngüsü SDK olmadan da kullanılabilir. Tam istek ve yanıt şekilleri için [HTTP API referansı](#http-api-referansı) bölümüne bakın.
+
+| Aşama | SDK yöntemi | Uç nokta |
+|-------|-----------|----------|
+| Değerlendirmeyi oluştur | `create` / `create_evaluation` | [`POST /v1/evals`](#değerlendirme-oluşturma) |
+| Veri noktalarını önceden kaydet | `create_datapoint` | [`POST /v1/evals/{eval_id}/datapoints`](#veri-noktaları-ekleme) |
+| Çıktıyı ve puanları yaz | `update_datapoint` | [`POST /v1/evals/{eval_id}/datapoints/{datapoint_id}`](#veri-noktasını-güncelleme) |
+| Değerlendirmeyi güncelle | `update` / `update_evaluation` | [`POST /v1/evals/{eval_id}`](#değerlendirmeyi-güncelleme) |
+
+## Kurulum
+
+<CodeGroup>
+```typescript TypeScript
+import { Laminar, LaminarClient, observe } from '@lmnr-ai/lmnr';
+import { OpenAI } from 'openai';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: { OpenAI },
+});
+
+const client = new LaminarClient({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+});
+
+const openai = new OpenAI();
+```
+
+```python Python
+import os
+from lmnr import Laminar, LaminarClient, observe
+from openai import AsyncOpenAI
+
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+
+client = LaminarClient(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+openai_client = AsyncOpenAI()
+```
+</CodeGroup>
+
+## Executor ve değerlendirici span'lerini oluşturun
+
+Executor'ı ve her değerlendiriciyi eşleşen `spanType` ile `observe()` içine alın. Değerlendirme UI'sı, her satırın girdisini, çıktısını ve puanını hangi span'lerin tuttuğunu bilmek için `EXECUTOR` ve `EVALUATOR` kullanır.
+
+<CodeGroup>
+```typescript TypeScript
+const runExecutor = async (testCase: { data: { country: string }; target: string }) =>
+  observe(
+    { name: 'executor', spanType: 'EXECUTOR', input: testCase.data },
+    async () => {
+      const response = await openai.chat.completions.create({
+        model: 'gpt-5-mini',
+        messages: [
+          {
+            role: 'user',
+            content:
+              `What is the capital of ${testCase.data.country}? ` +
+              'Answer only with the capital, no other text.',
+          },
+        ],
+      });
+      return response.choices[0].message.content ?? '';
+    },
+  );
+
+const accuracy = async (output: string, target: string) =>
+  observe(
+    { name: 'accuracy', spanType: 'EVALUATOR', input: { output, target } },
+    async () => (output.toLowerCase().includes(target.toLowerCase()) ? 1 : 0),
+  );
+
+const lengthOk = async (output: string) =>
+  observe(
+    { name: 'length_ok', spanType: 'EVALUATOR', input: { output } },
+    async () => (output.length > 0 && output.length < 50 ? 1 : 0),
+  );
+```
+
+```python Python
+@observe(name="executor", span_type="EXECUTOR")
+async def run_executor(test_case):
+    response = await openai_client.chat.completions.create(
+        model="gpt-5-mini",
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"What is the capital of {test_case['data']['country']}? "
+                    "Answer only with the capital, no other text."
+                ),
+            }
+        ],
+    )
+    return response.choices[0].message.content or ""
+
+
+@observe(name="accuracy", span_type="EVALUATOR")
+async def accuracy(output, target):
+    return 1 if target.lower() in output.lower() else 0
+
+
+@observe(name="length_ok", span_type="EVALUATOR")
+async def length_ok(output, target=None):
+    return 1 if 0 < len(output) < 50 else 0
+```
+</CodeGroup>
+
+## Değerlendirmeyi ve veri noktalarını oluşturun
+
+Değerlendirmeyi baştan açın, ardından test verisi üzerinde döngüye girin. Her satır için veri noktasını önceden kaydedin, executor'ı bir `EVALUATION` span'i içinde çalıştırın ve değerlendiriciler bittiğinde puanları geri yazın.
+
+<CodeGroup>
+```typescript TypeScript
+const testData = [
+  { data: { country: 'France' }, target: 'Paris' },
+  { data: { country: 'Germany' }, target: 'Berlin' },
+  { data: { country: 'Japan' }, target: 'Tokyo' },
+];
+
+const evalId = await client.evals.createEvaluation(
+  'Manual capitals eval',
+  'capitals-manual',
+  { model: 'gpt-5-mini', run_by: 'manual-api-demo' },
+);
+
+for (let i = 0; i < testData.length; i++) {
+  const testCase = testData[i];
+
+  await observe(
+    { name: 'evaluation', spanType: 'EVALUATION', input: { testCase } },
+    async () => {
+      // Pre-register the datapoint with the current trace ID.
+      // The row shows up in the UI now, before the executor runs.
+      const datapointId = await client.evals.createDatapoint({
+        evalId,
+        data: testCase.data,
+        target: testCase.target,
+        index: i,
+        traceId: Laminar.getTraceId(),
+      });
+
+      const output = await runExecutor(testCase);
+      const accuracyScore = await accuracy(output, testCase.target);
+      const lengthOkScore = await lengthOk(output);
+
+      await client.evals.updateDatapoint({
+        evalId,
+        datapointId,
+        scores: { accuracy: accuracyScore, length_ok: lengthOkScore },
+        executorOutput: { response: output, model: 'gpt-5-mini' },
+      });
+    },
+  );
+}
+
+await Laminar.flush();
+```
+
+```python Python
+test_data = [
+    {"data": {"country": "France"}, "target": "Paris"},
+    {"data": {"country": "Germany"}, "target": "Berlin"},
+    {"data": {"country": "Japan"}, "target": "Tokyo"},
+]
+
+
+async def run_one(eval_id, index, test_case):
+    # Phase 2: pre-register the datapoint. A row appears in the UI now.
+    datapoint_id = client.evals.create_datapoint(
+        eval_id=eval_id,
+        data=test_case["data"],
+        target=test_case["target"],
+        index=index,
+    )
+
+    @observe(name="evaluation", span_type="EVALUATION")
+    async def run_inside_span():
+        # Link the datapoint to the evaluation trace that is now active.
+        trace_id = Laminar.get_trace_id()
+        client.evals.update_datapoint(
+            eval_id=eval_id,
+            datapoint_id=datapoint_id,
+            scores={},
+            trace_id=trace_id,
+        )
+
+        output = await run_executor(test_case)
+        accuracy_score = await accuracy(output, test_case["target"])
+        length_ok_score = await length_ok(output, test_case["target"])
+        return output, {"accuracy": accuracy_score, "length_ok": length_ok_score}
+
+    output, scores = await run_inside_span()
+
+    # Phase 3: write the final executor output and scores.
+    client.evals.update_datapoint(
+        eval_id=eval_id,
+        datapoint_id=datapoint_id,
+        executor_output={"response": output, "model": "gpt-5-mini"},
+        scores=scores,
+    )
+
+
+async def main():
+    eval_id = client.evals.create_evaluation(
+        name="Manual capitals eval",
+        group_name="capitals-manual",
+        metadata={"model": "gpt-5-mini", "run_by": "manual-api-demo"},
+    )
+
+    for index, test_case in enumerate(test_data):
+        await run_one(eval_id, index, test_case)
+
+    Laminar.flush()
+```
+</CodeGroup>
+
+<Note>
+İki SDK, trace'leri veri noktalarına biraz farklı yerlerde bağlar. TypeScript, `traceId` değerini yalnızca `createDatapoint` üzerinde kabul eder; bu nedenle onu `EVALUATION` span'inin içinden çağırın ve orada `Laminar.getTraceId()` geçirin. Python'un `update_datapoint` yöntemi `trace_id` kabul eder; böylece veri noktasını span açılmadan *önce* kaydedebilir ve trace çalışmaya başladığında bağlayabilirsiniz. Satırın, hangi trace'in ona sahip olacağını bilmeden önce görünür olması gerektiğinde istediğiniz desen Python desenidir.
+</Note>
+
+## Bitmiş bir çalıştırmayı yeniden adlandırma veya yeniden etiketleme
+
+Uzun süren bir iş, çalıştırma oluşturulduğunda kendisi hakkında her şeyi çoğu zaman bilmez: nihai durum, sonunda test ettiği git SHA, kaç satır işlediği. `update` (TypeScript) / `update_evaluation` (Python), değerlendirmenin `name` ve `metadata` alanlarını `create` sonrasında istediğiniz zaman yazar:
+
+<CodeGroup>
+```typescript TypeScript
+await client.evals.update({
+  evalId,
+  name: 'Manual capitals eval (complete)',
+  metadata: { model: 'gpt-5-mini', run_by: 'manual-api-demo', status: 'complete' },
+});
+```
+
+```python Python
+client.evals.update_evaluation(
+    eval_id=eval_id,
+    name="Manual capitals eval (complete)",
+    metadata={"model": "gpt-5-mini", "run_by": "manual-api-demo", "status": "complete"},
+)
+```
+</CodeGroup>
+
+Dışarıda bıraktığınız alanlar değişmez; böylece bir çalıştırmayı metadata'sına dokunmadan yeniden adlandırabilirsiniz. `metadata` gönderdiğinizde, birleştirmek yerine saklanan nesneyi bütünüyle değiştirir: yukarıdaki örneklerde olduğu gibi tutmak istediğiniz anahtarları da ekleyin. Grup değiştirilemez.
+
+## Executor'ı puanlayıcıdan ayırma
+
+`update_datapoint`, `create_datapoint` sonrasında istediğiniz zaman çağrılabildiği için executor ve puanlayıcı farklı süreçlerde çalışabilir. Yaygın bir yapı:
+
+1. Bir worker ajanı çalıştırır, bir trace üretir ve `executor_output` ile boş bir `scores={}` sözlüğüyle `update_datapoint` çağırır.
+2. Bir yargıç süreci, `executor_output` değerini veri kümesinden veya ajanın çıktı deposundan okur, puanlar ve doldurulmuş `scores` ile `update_datapoint` yöntemini yeniden çağırır.
+
+Her iki yazma da aynı `datapoint_id` hedefine gider. UI her seferinde yerinde güncellenir.
+
+## Executor'ı çalıştırmadan geriye dönük çalıştırma
+
+Saf geriye dönük çalıştırmalar için (çıktı ve puanları zaten elinizde olan, canlı executor olmayan satırlar), önceden puanlanmış satırlar üzerinde `create_datapoint` + `update_datapoint` döngüsü çalıştırın:
+
+```python
+eval_id = client.evals.create_evaluation(
+    name="Backfilled capitals",
+    group_name="capitals",
+)
+
+for i, row in enumerate(rows):
+    datapoint_id = client.evals.create_datapoint(
+        eval_id=eval_id,
+        data=row["data"],
+        target=row["target"],
+        index=i,
+    )
+    client.evals.update_datapoint(
+        eval_id=eval_id,
+        datapoint_id=datapoint_id,
+        executor_output=row["output"],
+        scores=row["scores"],
+    )
+```
+
+HTTP üzerinden bir geriye dönük çalıştırma, güncelleme aşamasını tamamen atlar: [`POST /v1/evals/{eval_id}/datapoints`](#veri-noktaları-ekleme) her noktada `executorOutput` ve `scores` kabul eder; böylece tamamen puanlanmış satırlar tek bir toplu çağrıda yazılır.
+
+Hiçbir `EVALUATION` span'i açılmaz, bu nedenle hiçbir trace bağlanmaz. Satır `data`, `target`, `executor_output` ve `scores` gösterir; bu, liste görünümü, ilerleme grafiği ve yan yana karşılaştırma için yeterlidir. Sayıları Laminar'da istediğiniz ama satır bazında transcript incelemesine ihtiyaç duymadığınızda bunu kullanın.
+
+## HTTP API referansı
+
+Dört uç noktanın tümü, Bearer token olarak bir proje API anahtarıyla kimlik doğrular ve bir JSON gövdesi alır. Taban URL, Laminar Cloud'da `https://api.lmnr.ai` veya [kendi sunucunuzda barındırırken](/tr/evaluations/self-hosted) app-server'ınızın HTTP origin'idir (port dahil).
+
+**Başlıklar**
+
+| Başlık | Değer |
+|--------|-------|
+| `Authorization` | `Bearer <PROJECT_API_KEY>` |
+| `Content-Type` | `application/json` |
+
+Tüm istek ve yanıt alan adları camelCase'tir. Hatalı veya iptal edilmiş bir anahtar `401` döndürür.
+
+Aşağıdaki örnekler şunları varsayar:
+
+```bash
+export LMNR_PROJECT_API_KEY="<your project API key>"
+export LMNR_BASE_URL="https://api.lmnr.ai"
+
+AUTH="Authorization: Bearer ${LMNR_PROJECT_API_KEY}"
+JSON="Content-Type: application/json"
+```
+
+Span'ler, bu uç noktaların taşımadığı tek şeydir: bunları herhangi bir [OpenTelemetry](/tr/tracing/otel) SDK'siyle yayınlayın ve satır bazında transcript almak için o trace'in kimliğini veri noktasında `traceId` olarak geçirin.
+
+### Değerlendirme oluşturma
+
+`POST /v1/evals`
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `name` | string | hayır | UI'da gösterilen ad. Atlandığında okunabilir bir ad üretilir. |
+| `groupName` | string | hayır | Grup tanımlayıcısı. Yalnızca aynı grup adını paylaşan çalıştırmalar karşılaştırılabilir. Varsayılan `default`. |
+| `metadata` | object | hayır | Değerlendirme satırında, UI'da filtrelenebilen isteğe bağlı JSON. |
+
+```bash
+curl -sS -X POST "${LMNR_BASE_URL}/v1/evals" \
+  -H "${AUTH}" -H "${JSON}" \
+  --data-raw '{
+    "name": "HTTP capitals eval",
+    "groupName": "capitals-http",
+    "metadata": { "model": "gpt-5-mini", "runBy": "http-api-demo" }
+  }'
+```
+
+Oluşturulan değerlendirme ile `200` döndürür:
+
+```json
+{
+  "id": "c381a582-6ae0-4b62-81a4-55d450d9d65d",
+  "createdAt": "2026-07-27T12:42:33.209382Z",
+  "name": "HTTP capitals eval",
+  "projectId": "0cce3ee3-d6bb-437d-a2fa-bbfd72a935e2",
+  "groupId": "capitals-http",
+  "metadata": { "model": "gpt-5-mini", "runBy": "http-api-demo" }
+}
+```
+
+`id` değerini saklayın: sonraki her çağrı buna bağlıdır.
+
+### Değerlendirmeyi güncelleme
+
+`POST /v1/evals/{eval_id}`
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `name` | string | hayır | Yeni ad. Değişmeden bırakmak için atlayın. |
+| `metadata` | object | hayır | Mevcut metadata nesnesini bütünüyle değiştirir. Değişmeden bırakmak için atlayın. |
+
+```bash
+curl -sS -X POST "${LMNR_BASE_URL}/v1/evals/${EVAL_ID}" \
+  -H "${AUTH}" -H "${JSON}" \
+  --data-raw '{
+    "name": "capitals @ a1b2c3d",
+    "metadata": { "model": "gpt-5-mini", "commit": "a1b2c3d", "status": "complete" }
+  }'
+```
+
+Oluşturma ile aynı şekilde güncellenmiş değerlendirme ile `200` veya kimlik projede yoksa `404` döndürür.
+
+Dışarıda bıraktığınız alanlar değişmez; böylece bir çalıştırmayı metadata'sına dokunmadan yeniden adlandırabilirsiniz. `metadata`, birleştirilmek yerine bütünüyle değiştirilir: tutmak istediğiniz anahtarlar dahil tüm nesneyi gönderin. `groupId` değiştirilemez.
+
+### Veri noktaları ekleme
+
+`POST /v1/evals/{eval_id}/datapoints`
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `points` | array | evet | Bir veya daha fazla veri noktası. Satır başına bir istek göndermek yerine bunları toplu gönderin. |
+| `points[].data` | any JSON | evet | Veri noktası tablosunda gösterilen executor girdisi. |
+| `points[].id` | UUID | hayır | Veri noktası kimliği. Satırı daha sonra güncelleyebilmek için kendiniz üretin; aksi halde sunucu bir tane üretir ve döndürmez. |
+| `points[].taskId` | string | hayır | Aynı `taskId` değerini paylaşan noktalar bir Görevin Denemeleridir: tablo bunları gruplar ve ortalamalarını gösterir. İki çalıştırma karşılaştırılırken satırların eşleştirildiği anahtar da budur. Her zaman gönderin. |
+| `points[].index` | integer | hayır | **Kullanımdan kaldırıldı.** `taskId` kullanın. `taskId` olmayan bir nokta, görev kimliği olarak `index` değerine geri düşer. |
+| `points[].target` | any JSON | hayır | Değerlendiriciler ve yan yana fark karşılaştırması için beklenen çıktı. |
+| `points[].executorOutput` | any JSON | hayır | Güncelleme aşamasını atlayın ve çıktıyı şimdi yazın. |
+| `points[].scores` | object | hayır | Puan adı → sayı. `executorOutput` ile aynı kısayol. |
+| `points[].metadata` | object | hayır | Veri noktasındaki isteğe bağlı JSON. |
+| `points[].traceId` | UUID | hayır | Bu satıra sahip olan trace. Satıra tıklamak o trace'in transcript'ini açar. |
+| `groupName` | string | hayır | Bu veri noktalarına yazılan grup. Değerlendirmenin grup adını geçirin: her istekte varsayılan `default` olur ve uyuşmazlık satırları grubun ilerleme grafiğinin dışında bırakır. |
+
+```bash
+curl -sS -X POST "${LMNR_BASE_URL}/v1/evals/${EVAL_ID}/datapoints" \
+  -H "${AUTH}" -H "${JSON}" \
+  --data-raw '{
+    "groupName": "capitals-http",
+    "points": [
+      {
+        "id": "9d7efa44-77d2-4dde-a1e3-9e8e1b7bfaa6",
+        "taskId": "france",
+        "data": { "country": "France" },
+        "target": "Paris"
+      },
+      {
+        "id": "d5936651-31a2-4c24-bb5f-44eac6bf5e26",
+        "taskId": "germany",
+        "data": { "country": "Germany" },
+        "target": "Berlin"
+      }
+    ]
+  }'
+```
+
+Değerlendirme kimliği ile `200` döndürür.
+
+Her vakayı birkaç kez çalıştırmak için, aynı `taskId` ve kendi `id` ile `traceId` değerleriyle her çalıştırma için bir nokta gönderin.
+
+<Warning>
+SDK'lerin sizin için doldurduğu, API'nin ise doldurmadığı iki alan:
+
+- **`groupName` değerlendirmeden miras alınmaz.** Her istekte varsayılan `default` olur; bu nedenle değerlendirmeyi bir `groupName` ile oluşturduysanız, her veri noktası çağrısında aynı değeri gönderin. Aksi halde satırlar farklı bir gruba düşer ve grubun ilerleme grafiğinde görünmez.
+- **`taskId` sizin için üretilmez.** Bu değeri olmayan bir nokta, varsayılanı `0` olan `index` değerine geri düşer; böylece bu tür her nokta aynı Görevin bir Denemesi olur. [Çalıştırmaları karşılaştırma](/tr/evaluations/comparing-runs) çalıştırmalar arasında Görevleri `taskId` üzerinden eşleştirdiği için, aynı vakanın her çalıştırmada hizalanması adına test vakası başına kararlı bir kimlik kullanın.
+</Warning>
+
+### Veri noktasını güncelleme
+
+`POST /v1/evals/{eval_id}/datapoints/{datapoint_id}`
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `scores` | object | evet | Puan adı → sayı. Şu ana kadar yalnızca çıktınız varsa `{}` gönderin. |
+| `executorOutput` | any JSON | hayır | Executor'ın çıktısı. Saklanan değeri korumak için atlayın. |
+| `traceId` | UUID | hayır | Satırı bir trace'e bağlar (veya yeniden bağlar). |
+
+```bash
+# Executor: record the output before any scores exist.
+curl -sS -X POST \
+  "${LMNR_BASE_URL}/v1/evals/${EVAL_ID}/datapoints/${DATAPOINT_ID}" \
+  -H "${AUTH}" -H "${JSON}" \
+  --data-raw '{ "executorOutput": { "response": "Paris" }, "scores": {} }'
+
+# Judge, later: fill in the scores. The stored output is preserved.
+curl -sS -X POST \
+  "${LMNR_BASE_URL}/v1/evals/${EVAL_ID}/datapoints/${DATAPOINT_ID}" \
+  -H "${AUTH}" -H "${JSON}" \
+  --data-raw '{ "scores": { "accuracy": 1, "length_ok": 1 } }'
+```
+
+Veri noktası kimliği ile `200` döndürür. Puanlar mevcut puanlara birleştirilir; bu nedenle yeni bir puan adı ekleyen ikinci bir çağrı önceki puanları korur. Aynı `datapoint_id` için istediğiniz kadar çağırın; UI yerinde güncellenir.
+
+## Sonuç
+
+Manuel değerlendirmeler, `evaluate()` çalıştırmalarıyla aynı değerlendirme listesinde, ilerleme grafiğinde ve karşılaştırma UI'sında görünür. Gruplar, veri noktası başına deltalar ve CSV dışa aktarma aynı şekilde çalışır.
+
+<Frame caption="Manuel değerlendirme ayrıntı sayfası. İlerleme grafiği ve veri noktası tablosu, evaluate() ile üretilenle eşleşir">
+  <img src="/images/evaluations/manual-evaluation-trace.png" alt="Manual capitals eval için değerlendirme ayrıntı sayfası; length_ok altı veri noktası genelinde ortalama 1.00" />
+</Frame>
+
+Bir satıra tıklamak, o veri noktasının trace'i için transcript'i açar; `evaluate()` ile bekleyeceğiniz tam `EVALUATION` kökü, `EXECUTOR` ve `EVALUATOR` iç içe yapısıyla.
+
+<Frame caption="Bir veri noktasının transcript'i: EVALUATION kökü, executor, gpt-5-mini çağrısı ve accuracy / length_ok puanları">
+  <img src="/images/evaluations/manual-evaluation.png" alt="EVALUATION, EXECUTOR, gpt-5-mini, accuracy ve length_ok span'leri olan manuel değerlendirme trace'i" />
+</Frame>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" href="/tr/evaluations/quickstart" icon="play">
+    Üst düzey `evaluate()` API'si; çoğu durum için doğru başlangıç noktasıdır.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırın" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Manuel çalıştırmaları, diğer değerlendirmeler gibi karşılaştırabilmek için gruplayın.
+  </Card>
+  <Card title="Kavramlar" href="/tr/evaluations/concepts" icon="boxes">
+    Manuel API'nin üzerine oturduğu veri noktası / executor / değerlendirici / grup modeli.
+  </Card>
+  <Card title="SDK referansı" href="/tr/sdk/client" icon="code">
+    `LaminarClient.evals` yöntemlerinin tüm parametreleri.
+  </Card>
+</CardGroup>

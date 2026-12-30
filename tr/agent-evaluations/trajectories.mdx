@@ -1,0 +1,76 @@
+---
+title: Her değerlendirme denemesinde ajan trajectory'lerini yakalayın
+sidebarTitle: Trajectory'yi yakalayın
+---
+
+Trajectory, uygulamanızın bir deneme sırasında yaptığı şeydir: LLM çağrıları ve araç çağrıları. Laminar bunu denemenin trace'inde, `verify()` skorlarının yanında gösterir. Böylece bir [ajan değerlendirmesi](/tr/agent-evaluations/introduction) vakası başarısız olduğunda, nedenini tek tıklamayla görürsünüz.
+
+Trace yalnızca uygulamanın bildirdiği şeyi gösterir. Trajectory olmadan ödülü görürsünüz ama ardındaki çağrıları görmezsiniz. Trajectory'yi nasıl yakalayacağınız, uygulamanın Laminar ile izlenip izlenmediğine bağlıdır.
+
+## İzlenen uygulamalar
+
+Uygulama Laminar ile izleniyorsa (`Laminar.initialize()` çağırıyorsa) dönüştürülecek bir şey yoktur.
+
+Bir çalıştırma sırasında runner'ın konteynere gönderdiği her komut, ortamında `LMNR_TRAJECTORY_PATH=/logs/agent/trajectory.json` alır. Bu değişken ayarlandığında SDK, uygulamanın span'lerini Laminar'a göndermek yerine o dosyaya yazar. Laminar ardından span'leri denemenin trace'ine ekler:
+
+- her LLM çağrısı, token'ları ve maliyetiyle;
+- araç çağrıları, otomatik izlendiklerinde veya `observe` ile sarıldıklarında `TOOL` span'leri olarak.
+
+- Uygulamanın Laminar API anahtarına ve Laminar'a ağ erişimine ihtiyacı yoktur.
+- Python SDK (`lmnr` 0.8.4 ve sonrası) ve TypeScript SDK (`@lmnr-ai/lmnr` 0.8.54 ve sonrası) ile çalışır. Daha eski sürümler dosyayı yazmaz. Düz bir OpenTelemetry dışa aktarıcısı üzerinden dışa aktaran uygulamalar da yazmaz.
+- Uygulamanın süreci değişkeni almalıdır. Uygulamayı `env -i` ve açık bir ortamla başlatıyorsanız `LMNR_TRAJECTORY_PATH` değişkenini geçirin.
+
+## İzlenmeyen uygulamalar
+
+**Uygulama izlenmiyorsa trajectory'yi kendi geçmişinden yeniden kurabilirsiniz.** Çoğu ürün konuşmayı zaten bir yerde saklar: UI için, denetim için veya ajan belleği olarak. Bu, mesaj tablolarında, çalıştırma ve adım tablolarında, LangGraph checkpoint'lerinde veya JSONL transcript'lerinde olabilir.
+
+Geçmişi runner'ın `collect()` metodunda dışa aktarın. `collect()`, çalıştırma `failed` veya `timeout` olarak bitse bile `run()` sonrasında çalışır. Kısmi bir trajectory çoğu zaman en yararlı olanıdır. Bir dışa aktarma betiği yazın ve `ctx.container.run_file` ile çalıştırın. Betik bu vakanın geçmişini konteyner içinde okur. Ardından `/logs/agent/trajectory.json` dosyasını Harbor'ın [ATIF](https://docs.harborframework.com/agents/atif) biçiminde yazar:
+
+```python Example: evals/support/agent/eval.py
+async def collect(self, ctx):
+    # export_trajectory.py sits next to eval.py and runs in the container.
+    await ctx.container.run_file("export_trajectory.py", "/logs/agent/trajectory.json", check=False)
+```
+
+Dosya örneğin şöyle görünür:
+
+```json /logs/agent/trajectory.json
+{
+  "schema_version": "ATIF-v1.8",
+  "agent": {"name": "support-agent", "version": "1.0", "model_name": "claude-sonnet-5"},
+  "notes": "Rebuilt from the tickets and messages tables after the run.",
+  "steps": [
+    {"step_id": 1, "source": "user", "timestamp": "2026-11-03T10:15:02Z",
+     "message": "I was charged twice for my October invoice. Can you refund one?"},
+    {"step_id": 2, "source": "agent", "timestamp": "2026-11-03T10:15:05Z",
+     "model_name": "claude-sonnet-5",
+     "message": "Let me look at your charges.",
+     "tool_calls": [{"tool_call_id": "call_1", "function_name": "list_charges",
+                     "arguments": {"email": "maria.lopez@example.com"}}],
+     "observation": {"results": [{"source_call_id": "call_1", "content": "3 charges found"}]}}
+  ]
+}
+```
+
+Her mesaj bir adımdır. Bir adımın sıralı bir `step_id` değeri, bir `source` değeri (`user`, `agent` veya `system`), bir `message` değeri ve bir zaman damgası vardır. Araç çağrıları ve sonuçları, onları yapan ajan adımına aittir. Saklanan geçmişte genellikle token sayıları veya maliyetler yoktur. Bu yüzden `metrics` alanını tahmin etmek yerine dışarıda bırakın. Trajectory'nin nereden geldiğini söylemek için `notes` kullanın.
+
+<Tip>
+İzlenen bir uygulama için yeniden kurulmuş bir trajectory yazmayın; aksi halde ajanın adımları iki kez görünür.
+</Tip>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Başarısız bir denemeyi okuyun" href="/tr/platform/viewing-traces" icon="scroll-text">
+    Düşük puanlı bir veri noktasını açın ve uygulamanın çalıştırmasını transcript olarak okuyun.
+  </Card>
+  <Card title="Hataları Sinyaller ile izleyin" href="/tr/signals/introduction" icon="radar">
+    Üretim trace'lerinde bir hatayı tespit edin, ardından işaretlenen trace'leri vakalara dönüştürün.
+  </Card>
+  <Card title="Sorun giderme" href="/tr/agent-evaluations/troubleshooting" icon="life-buoy">
+    Eski imajlar, eksik ortam değişkenleri ve boş trace'ler için düzeltmeler.
+  </Card>
+</CardGroup>

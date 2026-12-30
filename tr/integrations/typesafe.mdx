@@ -1,0 +1,224 @@
+---
+title: TypeSafe AI Jev gözlemlenebilirliği
+sidebarTitle: TypeSafe AI
+description: "Her TypeSafe AI Jev çağrısını durumu, soruları, tipleştirilmiş yanıtları ve token kullanımıyla birlikte izleyin; hepsi Laminar'ın transcript görünümünde okunabilir."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry yerel bir gözlemlenebilirlik platformudur. Ajanınızın yaptığı her TypeSafe AI Jev çağrısını, her span'de durum, sorduğunuz sorular, tipleştirilmiş yanıtlar ve token kullanımıyla birlikte hem TypeScript hem de Python'da izleyin, ayıklayın ve izlemeye alın.
+
+[Jev](https://typesafe.ai), TypeSafe AI'nin System One modelidir. Metin üretmek yerine uygulama durumunuzu okur ve tipleştirilmiş soruları yanıtlar: evet/hayır olasılığı (`Noul`), seçilen bir seçenek (`Choice`) veya bir rubrik puanı (`Score`). Ajanlar bunu yönlendirme, guardrail ve puanlama için kullanır; bunlar tam da bir trace'te görünmesini istediğiniz kararlardır. Laminar, TypeSafe SDK'yı otomatik olarak enstrümante eder: Laminar'ı bir kez başlatın, her System One çağrısı izlensin.
+
+## Başlarken
+
+<Note>
+Jev erken erişimdedir: anahtarınızı [TypeSafe konsolunda](https://console.typesafe.ai) oluşturun. Henüz hesabınız yok mu? Bunun yerine `TYPESAFE_BASE_URL=https://openrouter.ai/api` ile bir [OpenRouter](/tr/integrations/openrouter) API anahtarı kullanın.
+</Note>
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ### 1. Laminar ve TypeSafe SDK'yı yükleyin
+
+    ```bash
+    npm install @lmnr-ai/lmnr@latest @typesafe-ai/sdk
+    ```
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    TYPESAFE_API_KEY=your-typesafe-api-key
+    ```
+
+    Ardından bunları [dotenv](https://www.npmjs.com/package/dotenv) gibi bir paketle uygulamanızda yükleyin.
+
+    ### 3. Laminar'ı başlatın
+
+    `@typesafe-ai/sdk` çoğu projede ES modülü olarak yüklenir, bu yüzden Laminar'ın yamalaması için istemci sınıfını `instrumentModules`'a geçirin:
+
+    ```typescript {5-7}
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import { TypeSafeClient } from '@typesafe-ai/sdk';
+    import 'dotenv/config';
+
+    Laminar.initialize({
+      instrumentModules: { typesafe: TypeSafeClient },
+    });
+
+    const client = new TypeSafeClient({ defaultModel: 'jev-1.13.0' });
+    ```
+
+    ### 4. TypeSafe SDK'yı her zamanki gibi kullanın
+
+    ```typescript
+    import { choice, noul } from '@typesafe-ai/sdk';
+
+    const result = await client.systemOne({
+      state:
+        'I was charged twice for my annual plan. Please refund one of the charges.',
+      questions: {
+        wants_refund: noul('Does the customer ask for money back?'),
+        queue: choice('Which team should handle this?', {
+          billing: 'Charges, invoices, refunds',
+          technical: 'Bugs and integration problems',
+          other: null,
+        }),
+      },
+    });
+
+    console.log(result.answers.wants_refund.noul);
+    console.log(result.answers.queue.choice);
+    ```
+
+    Artık tüm `systemOne` çağrıları Laminar'da izlenir.
+  </Tab>
+  <Tab title="Python">
+    ### 1. Laminar ve TypeSafe SDK'yı yükleyin
+
+    <CodeGroup>
+    ```bash uv
+    uv add lmnr typesafe-sdk python-dotenv
+    ```
+    ```bash pip
+    pip install -U lmnr typesafe-sdk python-dotenv
+    ```
+    </CodeGroup>
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    TYPESAFE_API_KEY=your-typesafe-api-key
+    ```
+
+    ### 3. Laminar'ı başlatın
+
+    `typesafe-sdk` paketi yüklüyken Laminar, TypeSafe SDK'yı otomatik olarak enstrümante eder:
+
+    ```python {8}
+    import os
+
+    from dotenv import load_dotenv
+    from lmnr import Laminar
+    from typesafe_sdk import TypeSafeClient
+
+    load_dotenv()
+
+    Laminar.initialize()
+
+    client = TypeSafeClient(model="jev-1.13.0")
+    ```
+
+    ### 4. TypeSafe SDK'yı her zamanki gibi kullanın
+
+    ```python
+    from typesafe_sdk import Choice, Noul
+
+    response = client.system_one(
+        state="I was charged twice for my annual plan. Please refund one of the charges.",
+        questions={
+            "wants_refund": Noul(instructions="Does the customer ask for money back?"),
+            "queue": Choice(
+                instructions="Which team should handle this?",
+                criteria={
+                    "billing": "Charges, invoices, refunds",
+                    "technical": "Bugs and integration problems",
+                    "other": None,
+                },
+            ),
+        },
+    )
+
+    print(response.answers["wants_refund"].noul)
+    print(response.answers["queue"].choice)
+    ```
+
+    Artık tüm `system_one` çağrıları, `AsyncTypeSafeClient` ile yapılan çağrılar dahil, Laminar'da izlenir.
+  </Tab>
+</Tabs>
+
+## Laminar neleri kaydeder
+
+Her çağrı, `typesafe.system_one` adlı bir LLM span'ine dönüşür. Her span şunları taşır:
+
+- Yanıtlayan model (`jev-1.13.0` veya `jev-latest`'e güvendiğinizde çözümlenen varsayılan).
+- Span girdisi olarak gösterilen, gönderdiğiniz durum.
+- Tam soru kümesi: her `Noul`, `Choice` ve `Score` için talimatlar ve ölçütler.
+- Olasılıklar ve güven korunmuş halde, span çıktısı olarak gösterilen tipleştirilmiş yanıtlar.
+- Girdi ve çıktı token sayıları.
+
+Başarısız çağrılar (bilinmeyen bir model adı, kimlik doğrulama hatası) istisna kaydedilerek span üzerinde hata olarak işaretlenir; böylece yanlış yapılandırılmış bir guardrail, bir yeniden deneme döngüsünde kaybolmak yerine trace'te görünür.
+
+<Frame caption="Bir destek ajanı trace'i: seçili Jev span'i tipleştirilmiş yanıtları taşır; seçilen kuyruk, aciliyet olasılığı ve rubrik puanı span çıktısında, soru kümesi ise çıktı şemasındadır. Taslak yanıt ve ikinci bir Jev doğrulama çağrısı aynı trace içinde satır içi durur.">
+<img src="/images/integrations/typesafe-trace-view.png" alt="system_one span'inde tipleştirilmiş yanıtlarla Laminar'daki TypeSafe AI Jev trace'i" />
+</Frame>
+
+## Trace'te ne olduğunu görün
+
+Laminar'da bir trace açtığınızda transcript görünümüne gelirsiniz: Laminar ajan girdisini, modelin turlarını ve varsa araç çağrılarını bir konuşmaya çıkarır; böylece span adlarından oluşan bir ağaçta tıklamak yerine ne olduğunu okursunuz. Bir Jev çağrısı, yönlendirdiği veya koruduğu LLM çağrılarıyla satır içi durur; böylece sınıflandırmayı, tetiklediği eylemin yanında görebilirsiniz.
+
+Trace UX hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *guardrail ne sıklıkla tetikleniyor, en çok bileti hangi kuyruk alıyor, güven ayarladığınız eşiğin altına ne zaman düşüyor*. Bir sinyal, sade dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geri doldurur (Jobs) ve eşleştiği her seferinde yapılandırılmış bir olay kaydeder. Buradan her trace'teki olayları [sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts).
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgulama ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor, Codex veya MCP uyumlu herhangi bir istemciden sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## TypeSafe trace'lerinizi zenginleştirin
+
+- [SDK referansı](/tr/sdk/reference) üzerinden TypeSafe span'lerine oturum, kullanıcı kimliği, metadata ve etiket ekleyin.
+- Jev çağrılarınızın etrafındaki fonksiyonları `observe` ile sarmalayın ve transcript'te görünmeleri için bunları [TOOL span'leri](/tr/tracing/structure/span-types) olarak işaretleyin.
+- Modeli ve token sayılarını koruyup durum, sorular ve yanıtları span'lerden çıkarmak için `LMNR_TRACE_CONTENT=false` ayarlayın.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, metadata ve etiketler ekleyin ve çağrıları kendi span'leriniz altında gruplayın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="LiteLLM" href="/tr/integrations/litellm">
+    LiteLLM'in yönlendirdiği her model için tek entegrasyon.
+  </Card>
+  <Card title="OpenRouter" href="/tr/integrations/openrouter">
+    Jev dahil, OpenRouter üzerinden çağrılan her modeli izleyin.
+  </Card>
+  <Card title="Gemini" href="/tr/integrations/gemini">
+    Google Gen AI SDK ile yapılan Gemini çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

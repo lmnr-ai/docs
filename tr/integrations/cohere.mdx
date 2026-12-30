@@ -1,0 +1,217 @@
+---
+title: Cohere gözlemlenebilirliği
+sidebarTitle: Cohere
+description: "Her Cohere chat, embed ve rerank çağrısını izleyin: prompt'lar, token kullanımı, maliyet ve gecikme; hepsi Laminar'ın transcript görünümünde okunabilir."
+---
+
+## Genel bakış
+
+Laminar, resmi Cohere Python SDK'yı tek satır kodla otomatik olarak enstrümante eder; böylece mevcut kodunuzu değiştirmeden tüm Cohere API çağrılarınızı izleyebilir ve izlemeye alabilirsiniz. Bu, AI uygulamanızın performansı, maliyetleri ve davranışı hakkında eksiksiz görünürlük sağlar.
+
+## Başlarken (Python)
+
+### 1. Laminar ve Cohere'i yükleyin
+
+<CodeGroup>
+```bash uv
+uv add lmnr cohere python-dotenv
+```
+```bash pip
+pip install -U lmnr cohere python-dotenv
+```
+</CodeGroup>
+
+### 2. Ortam değişkenlerinizi ayarlayın
+
+API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+```bash
+# .env file
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+COHERE_API_KEY=your-cohere-api-key
+```
+
+### 3. Laminar'ı ve Cohere istemcisini başlatın
+
+Cohere'i Laminar ile enstrümante etmek için uygulamanızın veya dosyanızın başına tek bir satır eklemeniz yeterlidir.
+
+```python
+from lmnr import Laminar
+import cohere
+import os
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
+# This single line instruments all Cohere API calls
+Laminar.initialize()
+
+# Initialize Cohere client as usual (v2 client)
+co = cohere.ClientV2(os.environ["COHERE_API_KEY"])
+```
+
+## Cohere'i her zamanki gibi kullanın
+
+Başlatmadan sonra Cohere'e tam olarak her zamanki gibi API çağrıları yapın. Laminar, Chat, Embed ve Rerank uç noktaları için trace'leri otomatik olarak yakalar.
+
+### Chat (Command ailesi)
+
+```python
+response = co.chat(
+    model="command-a-03-2025",
+    messages=[
+        {"role": "user", "content": "Write a one-sentence intro for my new startup teammates."}
+    ],
+)
+
+print(response.message.content[0].text)
+```
+
+### Akışlı Chat
+
+```python
+res = co.chat_stream(
+    model="command-a-03-2025",
+    messages=[
+        {"role": "user", "content": "Write a one-sentence intro for my new startup teammates."}
+    ],
+)
+
+for chunk in res:
+    if chunk and getattr(chunk, "type", None) == "content-delta":
+        print(chunk.delta.message.content.text, end="")
+```
+
+### Belgelerle RAG (gözlemlenen pipeline)
+
+```python
+from lmnr import observe
+
+@observe(name="retrieve_documents")
+def retrieve_documents(query: str):
+    return [
+        {"data": {"text": "Reimbursing Travel Expenses: Submit expenses via the finance tool."}},
+        {"data": {"text": "Working from Abroad: Coordinate with your manager and keep core hours."}},
+        {"data": {"text": "Health Benefits: Gym memberships, on-site yoga, and health insurance."}},
+    ]
+
+@observe(name="generate_answer")
+def generate_answer(query: str, documents: list):
+    return co.chat(
+        model="command-a-03-2025",
+        messages=[{"role": "user", "content": query}],
+        documents=documents,
+    )
+
+@observe(name="rag_pipeline")
+def rag_pipeline(query: str):
+    docs = retrieve_documents(query)
+    return generate_answer(query, docs)
+
+resp = rag_pipeline("Are there health benefits?")
+print(resp.message.content[0].text)
+
+if resp.message.citations:
+    for citation in resp.message.citations:
+        print(citation, "\n")
+```
+
+### Rerank
+
+```python
+query = "observability for LLM applications"
+documents = [
+    "Cohere provides an Embed API for creating vector representations of text.",
+    "Laminar enables tracing and monitoring of LLM calls.",
+    "OpenAI offers GPT models for chat and text generation."
+]
+
+rerank_response = co.rerank(
+    model="rerank-v3.5",
+    query=query,
+    documents=documents,
+    top_n=3,
+)
+
+for result in rerank_response.results:
+    print(result.index, result.relevance_score, documents[result.index])
+```
+
+### Anlamsal arama (embedding'ler)
+
+```python
+import numpy as np
+
+docs = [
+    "Laminar provides LLM tracing and analytics.",
+    "Cohere offers models for chat, embedding, and reranking.",
+    "OpenTelemetry is an observability framework for cloud software.",
+]
+
+# Embed documents
+doc_emb = co.embed(
+    model="embed-v4.0",
+    texts=docs,
+    input_type="search_document",
+).embeddings
+
+# Embed query
+query_emb = co.embed(
+    model="embed-v4.0",
+    texts=["observability for LLM applications"],
+    input_type="search_query",
+).embeddings[0]
+
+# Compute cosine similarity
+def cosine(a, b):
+    a = np.array(a)
+    b = np.array(b)
+    return float(a.dot(b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+sims = [(i, cosine(query_emb, e)) for i, e in enumerate(doc_emb)]
+for i, score in sorted(sims, key=lambda x: x[1], reverse=True):
+    print(i, round(score, 4), docs[i])
+```
+
+Artık tüm Cohere API çağrıları Laminar'da otomatik olarak izlenir.
+
+## Cohere kullanımını izleme
+
+Cohere çağrılarınızı Laminar ile enstrümante ettikten sonra şunları yapabilirsiniz:
+
+1. **Ayrıntılı trace'leri görüntüleyin**: her Cohere API çağrısının isteği ve yanıtı dahil
+2. **Token kullanımını ve maliyeti izleyin**: farklı modeller genelinde
+3. **Gecikmeyi** ve performans metriklerini **izleyin**
+4. Prompt mühendisliği için **LLM span'ini Playground'da açın**
+5. Başarısız API çağrıları veya beklenmeyen model çıktılarıyla ilgili **sorunları ayıklayın**
+
+Cohere trace'lerinizi ve analizlerinizi görüntülemek için Laminar dashboard'unuzu ziyaret edin.
+
+## Cohere trace'lerinizi zenginleştirin
+
+- [SDK referansı](/tr/sdk/reference) üzerinden Cohere span'lerine oturum, kullanıcı kimliği, metadata ve etiket ekleyin.
+- Cohere çağrılarınızın etrafındaki fonksiyonları `observe` ile sarmalayın ve transcript'te görünmeleri için bunları [TOOL span'leri](/tr/tracing/structure/span-types) olarak işaretleyin.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Gemini" href="/tr/integrations/gemini">
+    Google Gen AI SDK ile yapılan Gemini çağrılarını izleyin.
+  </Card>
+  <Card title="LiteLLM" href="/tr/integrations/litellm">
+    LiteLLM'in yönlendirdiği her model için tek entegrasyon.
+  </Card>
+  <Card title="TypeSafe AI" href="/tr/integrations/typesafe">
+    Tipleştirilmiş Jev kararlarını izleyin: yönlendirme, guardrail ve puanlama.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

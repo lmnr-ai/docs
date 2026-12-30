@@ -1,0 +1,97 @@
+---
+title: Claude Code gözlemlenebilirliği
+sidebarTitle: Claude Code
+description: "Her Claude Code oturumunu bir eklentiyle izleyin: her prompt, LLM çağrıları ve araç çağrılarıyla bir trace olur ve bir Laminar oturumu olarak gruplanır."
+---
+
+## Genel bakış
+
+Claude Code eklentisi, her yerel [Claude Code](https://claude.com/claude-code) oturumunu izler: her tur, LLM çağrıları, araç çalıştırmaları ve alt ajanlarıyla birlikte tam bir trace olur ve Laminar'a gönderilir.
+
+## Kurulum
+
+<Steps>
+<Step title="Yükleyiciyi çalıştırın">
+
+```bash
+npx lmnr-cli@latest plugin add claude-code
+```
+
+CLI sizi oturum açtırır (tarayıcı cihaz akışı), Claude Code trace'lerinizi alacak Laminar projesini seçmenizi sağlar, eklenti ve makinenizin adını taşıyan bir proje API anahtarı üretir, bunu `~/.config/lmnr/claude-code-plugin.json` dosyasına yazar ve eklentiyi Claude Code'un kendi eklenti pazar yeri üzerinden yükler.
+
+<Tip>
+Kodlama ajanı trace'leri için ayrı bir proje seçin; böylece uygulamanızın trace'leriyle karışmazlar. Kurulum geneldir ve dizinden bağımsızdır: `.lmnr/project.json` dosyasına veya `.env` dosyanıza asla dokunmaz.
+</Tip>
+
+</Step>
+<Step title="Eklentiyi etkinleştirin">
+
+Açık bir Claude Code oturumunda `/reload-plugins` çalıştırın veya Claude Code'dan çıkıp yeni bir terminal penceresinde başlatın.
+
+</Step>
+<Step title="Claude Code'u her zamanki gibi kullanın">
+
+Her tur, seçtiğiniz projede bir trace olur. Gerçek zamanlı olarak düşmelerini izlemek için Laminar dashboard'unu açın.
+
+</Step>
+</Steps>
+
+<Note>
+**Laminar'ı kendi sunucunuzda mı barındırıyorsunuz?** Aynı komut örneğinizde de çalışır: frontend URL'nizi (kimlik doğrulama yayıncısı) ve API portunu içeren API URL'nizi geçirin:
+
+```bash
+npx lmnr-cli@latest plugin add claude-code \
+  --frontend-url https://laminar.example.com \
+  --base-url https://api.laminar.example.com
+```
+</Note>
+
+### Elle kurulum
+
+`lmnr-cli` kullanmak istemiyorsanız eklentiyi Claude Code'un eklenti komutlarıyla yükleyin ve yapılandırma dosyasını kendiniz oluşturun:
+
+```bash
+claude plugin marketplace add lmnr-ai/lmnr-claude-code-plugin
+claude plugin install lmnr@lmnr --scope user
+```
+
+Ardından bir proje API anahtarıyla `~/.config/lmnr/claude-code-plugin.json` dosyasını oluşturun. Anahtarı Laminar dashboard'unda **Settings → Project API Keys** altından alın (eklentiye ait olduğu belli olsun diye ayrı bir anahtar oluşturun):
+
+```json ~/.config/lmnr/claude-code-plugin.json
+{ "projectApiKey": "your-project-api-key", "baseUrl": "https://api.lmnr.ai" }
+```
+
+`projectApiKey` zorunludur. `baseUrl` isteğe bağlıdır ve varsayılanı `https://api.lmnr.ai` değeridir; kendi sunucusunda barındıranlar bunu örneklerinin API URL'sine ayarlar (örneğin `http://localhost:8000`).
+
+## Claude Code eklentisini yapılandırın
+
+Eklenti yapılandırmasını, `lmnr-cli plugin add claude-code` tarafından yazılan `~/.config/lmnr/claude-code-plugin.json` dosyasından okur:
+
+```json
+{ "projectApiKey": "...", "baseUrl": "https://api.lmnr.ai" }
+```
+
+`LMNR_PROJECT_API_KEY` ve `LMNR_BASE_URL` ortam değişkenleri ayarlandığında dosyanın üzerine yazar; bu, CI veya zaten yapılandırdığınız bir kabuk için kullanışlıdır. Trace'ler, varsa `lmnr-cli login` kimliğine atfedilir; trace'lere eklenen kullanıcı kimliğini geçersiz kılmak için `LMNR_USER_ID` ayarlayın.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Codex" href="/tr/integrations/codex">
+    Codex CLI oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="OpenCode" href="/tr/integrations/opencode">
+    OpenCode kodlama ajanı oturumlarını izleyin.
+  </Card>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="Pi" href="/tr/integrations/pi">
+    Pi kodlama ajanı oturumlarını tek komutluk bir uzantıyla izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

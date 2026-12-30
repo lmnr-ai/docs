@@ -1,0 +1,450 @@
+---
+title: LangSmith gözlemlenebilirliği
+sidebarTitle: LangSmith
+description: "LangSmith izlemenizi koruyun ve aynı çalıştırmaları Laminar'a da kaydedin, ardından geçiş yapmadan önce ikisini yan yana karşılaştırın."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry tabanlı bir gözlemlenebilirlik platformudur. Ajanınızı zaten LangSmith ile izliyorsanız, Laminar LangSmith köprüsü aynı çalıştırmaları `Laminar.initialize()` üzerindeki tek bir seçenekle Laminar'a da kaydeder. Böylece herhangi bir karar vermeden önce iki aracı kendi çalıştırmalarınızda karşılaştırabilirsiniz:
+
+- **Kod değişikliği yok.** `traceable` fonksiyonlarınız, LangSmith OpenAI ve Anthropic sarmalayıcıları ve LangChain veya LangGraph kodunuz olduğu gibi kalır.
+- **LangSmith etkilenmez.** LangSmith, daha önce aldığı çalıştırmaların aynısını, aynı yolla alır. Laminar her çalıştırmanın kendi kopyasını sürecinizin içinde okur ve ayrı olarak Laminar'a gönderir.
+- **Geri alınabilir.** Seçeneği kaldırdığınızda Laminar çalıştırmaları kaydetmeyi bırakır.
+
+[LangSmith](https://smith.langchain.com), LangChain'in izleme ve değerlendirme platformudur. SDK'sı OpenTelemetry kullanmak yerine çalıştırmaları LangSmith API'sine gönderir. Köprü, LangSmith SDK'nın gönderdiği her çalıştırmayı alır ve Laminar span'lerine çevirir:
+
+- Her LangSmith çalıştırması: `traceable` fonksiyonları, OpenAI ve Anthropic sarmalayıcıları, LangChain ve LangGraph çalıştırmaları ve `RunTree` ile oluşturduğunuz çalıştırmalar.
+- Prompt'lar, yanıtlar, araç tanımları, araç çağrıları, model, token sayıları ve maliyet içeren LLM çağrıları. Bunlar Laminar'ın mesaj biçiminde kaydedilir, böylece transcript görünümünde görünür.
+- Araç çalıştırmaları araç span'leri olarak, başarısız çalıştırmalar hata olarak.
+- Oturum kimliği, kullanıcı kimliği ve etiketler Laminar trace'ine eşlenir. Diğer çalıştırma metadata'sı kaydedilmez; ihtiyacınız varsa Laminar API'si ile [trace metadata](/tr/tracing/structure/metadata) ekleyin.
+- Bir Laminar `observe` span'i içinde başlayan çalıştırmalar onun altında iç içe geçer.
+
+<Note>
+Desteklenen sürümler: `lmnr` 0.9.4 veya üzeri ile Python `langsmith` 0.4.15 veya üzeri; `@lmnr-ai/lmnr` 0.9.9 veya üzeri ile TypeScript `langsmith` paketi 0.3.60 veya üzeri.
+</Note>
+
+## Başlarken
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `langsmith` zaten var. Laminar'ı ekleyin:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.9"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+LangSmith ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing LangSmith settings stay untouched.
+export LANGSMITH_TRACING=true
+export LANGSMITH_API_KEY=lsv2_...
+```
+
+</Step>
+<Step title="Laminar'ı LangSmith köprüsüyle başlatın">
+
+Başlangıçta `Laminar.initialize()` çağrısını `bridges: ["langsmith"]` ile yapın. LangSmith bu çağrıdan önce veya sonra içe aktarılsa da çalışır:
+
+```typescript agent.ts {1,6}
+import { Laminar } from "@lmnr-ai/lmnr";
+import { traceable } from "langsmith/traceable";
+import { wrapOpenAI } from "langsmith/wrappers";
+import OpenAI from "openai";
+
+Laminar.initialize({ bridges: ["langsmith"] });
+
+const client = wrapOpenAI(new OpenAI());
+```
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+LangSmith ile izlenen ajanınız LangSmith'e rapor vermeye devam eder ve aynı çalıştırmalar artık Laminar'a da düşer. `session_id` ve `user_id` metadata'sı Laminar oturumu ve kullanıcısı olur:
+
+```typescript agent.ts
+const tools: OpenAI.Chat.ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "get_weather",
+      description: "Get the current weather for a city.",
+      parameters: {
+        type: "object",
+        properties: { city: { type: "string" } },
+        required: ["city"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "convert_currency",
+      description: "Convert an amount of USD to another currency.",
+      parameters: {
+        type: "object",
+        properties: { amount: { type: "number" }, to: { type: "string" } },
+        required: ["amount", "to"],
+      },
+    },
+  },
+];
+
+const getWeather = traceable(
+  async ({ city }: { city: string }) =>
+    ({ Tokyo: "75F, clear", Paris: "59F, rain" })[city] ?? "unknown",
+  { name: "get_weather", run_type: "tool" },
+);
+
+const convertCurrency = traceable(
+  async ({ amount, to }: { amount: number; to: string }) => {
+    const rates: Record<string, number> = { EUR: 0.92, JPY: 158.0, GBP: 0.79 };
+    return `${(amount * (rates[to] ?? 1)).toFixed(2)} ${to}`;
+  },
+  { name: "convert_currency", run_type: "tool" },
+);
+
+const dispatch: Record<string, (args: any) => Promise<string>> = {
+  get_weather: getWeather,
+  convert_currency: convertCurrency,
+};
+
+const agent = traceable(
+  async (question: string) => {
+    const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+      { role: "system", content: "You are a concise travel assistant. Use tools when needed." },
+      { role: "user", content: question },
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const response = await client.chat.completions.create({
+        model: "gpt-5-mini",
+        messages,
+        tools,
+      });
+      const msg = response.choices[0].message;
+      messages.push(msg);
+
+      if (!msg.tool_calls?.length) return msg.content;
+
+      for (const call of msg.tool_calls) {
+        if (call.type !== "function") continue;
+        const args = JSON.parse(call.function.arguments);
+        const result = await dispatch[call.function.name](args);
+        messages.push({ role: "tool", tool_call_id: call.id, content: result });
+      }
+    }
+    return "stopped";
+  },
+  { name: "travel_agent", metadata: { session_id: "trip-42", user_id: "user-7" } },
+);
+
+console.log(await agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"));
+```
+
+</Step>
+<Step title="Betiğiniz çıkmadan önce Laminar'ı flush edin">
+
+Laminar span'leri arka planda toplu gönderir, bu yüzden uzun süre çalışan bir sunucunun ek bir şey yapması gerekmez. Ajan bittikten hemen sonra çıkan bir betik, CLI veya serverless fonksiyon önce Laminar'ı flush etmelidir:
+
+```typescript agent.ts {2}
+// At the end of your script:
+await Laminar.shutdown();
+```
+
+Süreç bu noktadan sonra çalışmaya devam ediyorsa, örneğin serverless çağrıları arasında, bunun yerine `await Laminar.flush()` çağırın: bekleyen span'leri gönderir ve Laminar'ı çalışır durumda tutar.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `langsmith` zaten var. Yanına `lmnr` ekleyin:
+
+<CodeGroup>
+```bash uv
+uv add "lmnr>=0.9.4"
+```
+```bash pip
+pip install -U "lmnr>=0.9.4"
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+LangSmith ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing LangSmith settings stay untouched.
+export LANGSMITH_TRACING=true
+export LANGSMITH_API_KEY=lsv2_...
+```
+
+</Step>
+<Step title="Laminar'ı LangSmith köprüsüyle başlatın">
+
+`Laminar.initialize()` çağrısını `bridges=["langsmith"]` ile yapın. LangSmith istemcisi bu çağrıdan önce veya sonra oluşturulsa da çalışır:
+
+```python {1,3}
+from lmnr import Laminar
+
+Laminar.initialize(bridges=["langsmith"])
+
+from langsmith import traceable
+from langsmith.wrappers import wrap_openai
+from openai import OpenAI
+
+client = wrap_openai(OpenAI())
+```
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+LangSmith ile izlenen ajanınız LangSmith'e rapor vermeye devam eder ve aynı çalıştırmalar artık Laminar'a da düşer. `session_id` ve `user_id` metadata'sı Laminar oturumu ve kullanıcısı olur:
+
+```python
+import json
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+                "type": "object",
+                "properties": {"city": {"type": "string"}},
+                "required": ["city"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "convert_currency",
+            "description": "Convert an amount of USD to another currency.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": "number"},
+                    "to": {"type": "string"},
+                },
+                "required": ["amount", "to"],
+            },
+        },
+    },
+]
+
+
+@traceable(run_type="tool")
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@traceable(run_type="tool")
+def convert_currency(amount: float, to: str) -> str:
+    rates = {"EUR": 0.92, "JPY": 158.0, "GBP": 0.79}
+    return f"{amount * rates.get(to, 1.0):.2f} {to}"
+
+
+DISPATCH = {"get_weather": get_weather, "convert_currency": convert_currency}
+
+
+@traceable(name="travel_agent", metadata={"session_id": "trip-42", "user_id": "user-7"})
+def agent(question: str) -> str:
+    messages = [
+        {"role": "system", "content": "You are a concise travel assistant. Use tools when needed."},
+        {"role": "user", "content": question},
+    ]
+
+    for _ in range(4):
+        response = client.chat.completions.create(
+            model="gpt-5-mini",
+            messages=messages,
+            tools=TOOLS,
+        )
+        msg = response.choices[0].message
+        messages.append(msg)
+
+        if not msg.tool_calls:
+            return msg.content
+
+        for call in msg.tool_calls:
+            args = json.loads(call.function.arguments)
+            result = DISPATCH[call.function.name](**args)
+            messages.append(
+                {"role": "tool", "tool_call_id": call.id, "content": str(result)}
+            )
+
+    return "stopped"
+
+
+print(agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"))
+```
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### `bridges` seçeneğinin Laminar'da değiştirdikleri
+
+- **Laminar'ın kendi LLM ve LangChain enstrümantasyonları kapatılır**, böylece LangSmith'in zaten kaydettiği bir çağrı ikinci kez kaydedilmez. LangSmith'in kapsamadığı enstrümantasyonlar açık kalır, örneğin tarayıcı oturumu kaydı. Python'da LangGraph enstrümantasyonu da açık kalır ve grafın düğümlerini ile kenarlarını trace'e ekler. Açık bir `instruments` (Python) veya `instrumentModules` (TypeScript) geçirirseniz Laminar tam olarak listelediğiniz şeyi kullanır ve köprüyle örtüşen her şey için bir uyarı günlüğe yazar.
+- **LangSmith çalıştırmaları Laminar span'lerinin altında iç içe geçer.** Laminar'ın kendi `observe` çağrısı içinde çağrılan bir `traceable` fonksiyonu veya LangGraph çalıştırması, Laminar'da o span'in çocuğu olarak görünür.
+- **Python'da Laminar, tracer provider'ını global OpenTelemetry provider'ından ayrı tutar**, böylece LangSmith'in isteğe bağlı OpenTelemetry kipleri LangSmith'e göndermeye devam eder.
+
+### Laminar LangSmith verisinden neleri kaydeder
+
+Laminar, LangSmith'in kendi ayarları uygulandıktan sonra çalıştırmaları LangSmith'in gönderdiği haliyle kaydeder:
+
+- **Gizleme taşınır.** `hide_inputs` / `hide_outputs` (TypeScript'te `hideInputs` / `hideOutputs`), `LANGSMITH_HIDE_INPUTS` / `LANGSMITH_HIDE_OUTPUTS` değişkenleri veya bir anonymizer ile gizlediğiniz girdiler ve çıktılar Laminar'a aynı şekilde gizli gelir.
+- **Örnekleme taşınır.** `LANGSMITH_TRACING_SAMPLING_RATE` değerinin düşürdüğü çalıştırmalar Laminar'da da kaydedilmez.
+- **İzleme açık olmalıdır.** `LANGSMITH_TRACING` ayarlanmamışsa veya `false` ise LangSmith çalıştırma oluşturmaz, bu yüzden Laminar'ın kaydedeceği bir şey yoktur.
+- **Ekler kaydedilmez.** Bir çalıştırmaya eklenen dosyalar yalnızca LangSmith'e gider.
+- **Bir çalıştırma bittiğinde Laminar'da görünür.** Bir istisna ile başarısız olan çalıştırma hata ile biter (Python'da buna Ctrl-C ve `sys.exit()` de dahildir). `Laminar.shutdown()` çağırdığınızda veya süreç çıktığında hâlâ açık olan bir çalıştırma, örneğin çağıranın okumayı bıraktığı bir generator, o anda span özniteliği `langsmith.run.incomplete` değeri `true` olarak kaydedilir. LangSmith aynı çalıştırmayı hâlâ çalışıyor olarak gösterir. TypeScript'te uygulamanız bunları işlemiyorsa bu Ctrl-C ve `SIGTERM` için de geçerlidir; işliyorsa handler içinde `await Laminar.shutdown()` çağırın. Doğrudan öldürülen bir süreç (`kill -9`, bellek yetersizliği, Python'da `os._exit()`, Python'da handler olmadan `SIGTERM`) veya TypeScript'te `process.exit()` ile sonlanan bir süreç açık çalıştırmalarını kaydedemez.
+
+LangChain ve LangGraph çalıştırmaları, [Laminar'ın LangChain entegrasyonunun](/tr/integrations/langchain#laminar-neleri-kaydeder) kaydettiği şekilde kaydedilir:
+
+- Span'ler, LangSmith'te gördüğünüz çalıştırma adlarını taşır: graf, her düğüm, her araç ve her model çağrısı.
+- LLM span'leri mesajları, araç tanımlarını, yanıtı, modeli, token kullanımını ve maliyeti tutar. Araç ve retriever span'leri tam girdi ve çıktılarını korur.
+- Zincir, graf düğümü, prompt şablonu ve çıktı ayrıştırıcı span'leri tam girdi ve çıktılarını kaydetmez. Graf durumu her adımda tekrarlanır ve prompt'lar ile ayrıştırılmış mesajlar zaten LLM span'lerindedir. Yalnızca `max_steps` veya `token_usage` gibi birkaç küçük anahtar tutulur.
+- Bir zincir içindeki `RunnableSequence` ve `RunnableLambda` gibi iç adımlar kendi span'lerini almaz: çocukları, span'i olan en yakın adımın altında görünür.
+- LangGraph'ın `thread_id` değeri Laminar oturumu olur. Python'da grafın düğümleri ve kenarları [LangGraph görünümünü](/tr/tracing/langgraph-visualization) de besler.
+
+## Trace'te ne olduğunu görün
+
+Köprülenmiş bir çalıştırmayı Laminar'da açtığınızda transcript görünümüne düşersiniz: üstte kullanıcı prompt'u, her model turu bir konuşma satırı olarak ve her araç çağrısı argümanları ve sonucuyla satır içinde. Köprü, LangSmith çalıştırmalarını Laminar'ın mesaj biçimine yeniden yazar, böylece araç çağrıları olan bir LLM turu ham bir JSON yükü yerine bir konuşma gibi okunur.
+
+<Frame caption="Laminar'a köprülenen, LangSmith ile izlenen bir ajanın transcript görünümü: oturumu ve kullanıcısıyla `travel_agent` çalıştırması, iki `gpt-5-mini` turu ve `get_weather` ile `convert_currency` araç çağrıları.">
+<img src="/images/traces/langsmith-transcript.png" alt="Laminar'da LangSmith köprülü ajan trace'i, araç çağrılarıyla transcript görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Yalnızca Laminar kullanmaya hazır olduğunuzda
+
+Köprü, baştan bağlanmadan Laminar'ı değerlendirmenizi sağlar. Yalnızca Laminar kullanmaya karar verdiğinizde LangSmith'e özgü kodu kendi hızınızda kaldırın:
+
+1. `bridges` seçeneğini kaldırın. Laminar'ın kendi enstrümantasyonları yeniden açılır, böylece varsayılanlarla `Laminar.initialize()` OpenAI SDK'yı ve LangChain'i izler. TypeScript'te ek kurulum gerekebilir, [LangChain ve LangGraph](/tr/integrations/langchain) sayfasına bakın.
+2. LangSmith sarmalayıcılarını düz sağlayıcı istemcileriyle değiştirin ve `traceable` çağrısını [Laminar'ın kendi `observe` çağrısıyla](/tr/tracing/structure/observe-decorator) değiştirin.
+3. `LANGSMITH_TRACING=false` ayarlayın veya LangSmith ayarlarınızı kaldırın.
+
+O zamana kadar LangSmith kurulumunuz değişmeden çalışmaya devam eder.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan çağırması gereken bir aracı ne sıklıkla atlıyor, ne zaman döngüye giriyor, hangi çalıştırmalar kullanıcıya yanıt vermeden bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geriye dönük uygular (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Köprülenen trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran süreçte ayarlı olduğunu doğrulayın.
+    - Köprü isteğe bağlıdır. `langsmith` yüklemek onu açmaz: `Laminar.initialize()` çağrısına `bridges=["langsmith"]` (Python) veya `bridges: ["langsmith"]` (TypeScript) geçirin.
+    - LangSmith izlemenin açık olduğunu doğrulayın (`LANGSMITH_TRACING=true`). Laminar yalnızca LangSmith'in gönderdiği çalıştırmaları kaydeder.
+    - Bu sayfanın üstündeki notta desteklenen sürümleri kontrol edin. Yüklü LangSmith SDK köprü için çok eskiyse Laminar bir uyarı günlüğe yazar.
+    - TypeScript'te ajan bittikten hemen sonra çıkan bir betik, [yukarıdaki kurulumda](#başlarken) gösterildiği gibi önce Laminar'ı flush etmelidir.
+  </Accordion>
+  <Accordion title="Laminar'da bazı girdiler veya çıktılar boş">
+    Laminar, LangSmith'in gizlemesinden sonra LangSmith'in gönderdiğini kaydeder. Girdileri veya çıktıları LangSmith'ten gizlerseniz Laminar'da da gizlenir. LangChain ve LangGraph'tan gelen zincir ve graf düğümü span'leri, [Laminar LangSmith verisinden neleri kaydeder](#laminar-langsmith-verisinden-neleri-kaydeder) bölümünde anlatıldığı gibi graf durumunu da dışarıda bırakır.
+  </Accordion>
+  <Accordion title="Aynı çağrı Laminar'da iki kez görünüyor">
+    Köprü, Laminar'ın örtüşen enstrümantasyonlarını yalnızca `instruments` (Python) veya `instrumentModules` (TypeScript) geçirmediğinizde kapatır. Bunları geçiriyorsanız, LangSmith sarmalayıcıları veya LangChain üzerinden çağırdığınız sağlayıcıları kaldırın.
+  </Accordion>
+  <Accordion title="Bir betiğin ilk LangChain çalıştırmasının girdisi yok (tsx ile TypeScript)">
+    Kodunuz tsx üzerinden çalıştığında Laminar, LangChain ve LangGraph çalıştırmalarını ancak `Laminar.initialize()` sonrasında Node.js olay döngüsünün bir turu geçtikten sonra kaydedebilir. Bir betik başlatmadan hemen sonra bir model veya graf çağırırsa, ilk çalıştırmaları Laminar'da girdileri olmadan görünebilir. `traceable` fonksiyonları ve LangSmith'in OpenAI ile Anthropic sarmalayıcıları her iki durumda da tam kaydedilir. Başlatmadan çok sonra başlayan bir sunucudaki her çalıştırma da öyledir.
+
+    Betiği düz `node` ile çalıştırın. Güncel Node.js sürümlerinde TypeScript dosyalarını doğrudan çalıştırır. Ya da ilk çağrıdan önce olay döngüsünün bir kez dönmesine izin verin:
+
+    ```typescript
+    Laminar.initialize({ bridges: ["langsmith"] });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    await graph.invoke({ messages: [{ role: "user", content: "Hi" }] });
+    ```
+  </Accordion>
+  <Accordion title="Bir LangSmith çalıştırmasının içindeki Laminar span'leri altında değil, yanında görünüyor">
+    Laminar bir LangSmith çalıştırmasını çalıştırma bittiğinde kaydeder, bu yüzden Laminar'ın kendi `observe` çağrısının bir `traceable` fonksiyonu içinde oluşturduğu span'ler çalıştırmanın altında değil, en yakın Laminar span'inin altında iç içe geçer. Bir Laminar span'i içinde başlayan çalıştırmalar doğru iç içe geçer.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["langsmith"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/observe-decorator">
+    LangSmith'ten geçiş yaptıktan sonra Laminar'ın kendi `observe` çağrısını, oturumları, metadata'yı ve etiketleri kullanın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Braintrust" href="/tr/integrations/braintrust">
+    Braintrust'ı koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="Langfuse" href="/tr/integrations/langfuse">
+    Langfuse'u koruyun ve aynı span'leri Laminar'a da gönderin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Arize / OpenInference" href="/tr/integrations/arize">
+    Phoenix veya Arize AX'i koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

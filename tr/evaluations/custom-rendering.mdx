@@ -1,0 +1,173 @@
+---
+title: Değerlendirme trace'leri için özel görselleştirme
+sidebarTitle: Özel görselleştirme
+---
+
+Bir değerlendirme çalıştırmasındaki her veri noktası aynı trace biçimini üretir; bu yüzden bir çalıştırmayı incelemek aynı birkaç alanı tekrar tekrar okumak demektir: girdi, çıktı, hedef, puanlar. [Trace görselleştirme şablonları](/tr/platform/render-templates#trace-şablonları), varsayılan trace görünümünü tam olarak bunun için kurulmuş bir görünümle değiştirmenizi sağlar: çalıştırmanın executor ve değerlendirici span'lerini alan ve bir satırı bir bakışta yargılamanız için gerekeni görselleştiren küçük bir JSX bileşeni. İstediğiniz görünümü tarif edin; Laminar şablonu trace'in gerçek span'lerinden üretir.
+
+<Frame caption="Özel bir şablonla görselleştirilmiş bir text-to-SQL değerlendirme veri noktası: soru, her iki puan ve modelin SQL'i ile hedef arasındaki kelime farkı">
+  <img src="/images/evaluations/eval-custom-renderer.png" alt="Model çıktısı ile hedef arasında yan yana bir SQL farkı gösteren, özel bir şablonla görselleştirilmiş değerlendirme trace'i" />
+</Frame>
+
+Veri noktaları arasında tıkladıkça görünüm yerinde kalır; böylece tüm bir çalıştırmayı incelemek, her trace'te span'leri genişletmek yerine satır başına saniyeler sürer.
+
+## Bir değerlendirme trace'i size ne verir
+
+Her veri noktası, öngörülebilir bir yapıya sahip bir trace olur:
+
+- Bir `EVALUATION` kök span'i.
+- Bir `EXECUTOR` span'i: `input` değeri veri noktasının `data` alanıdır, `output` değeri executor'ınızın döndürdüğü şeydir.
+- Executor'ın altında iç içe, otomatik olarak enstrümante edilmiş herhangi bir LLM veya araç span'i.
+- Puanlama fonksiyonu başına bir `EVALUATOR` span'i: `input` değeri `[output, target]`, `output` değeri puandır.
+
+Yani bir satırı yargılamak için gereken üç şey (girdi, çıktı, hedef) her zaman aynı iki span türündedir. Bunları okuyan bir şablon, o değerlendirmenin her çalıştırmasındaki her veri noktasında çalışır.
+
+## Bir değerlendirme trace'inden şablon oluşturun
+
+1. Çalıştırmanın herhangi bir veri noktasını açın: trace'i sağ panelde görünür.
+2. Trace panelindeki görünüm açılır menüsüne tıklayın (**Transcript** ve **Tree** burada yer alır) ve **+ New template** seçeneğini seçin.
+
+<Frame caption="Bir değerlendirme trace'indeki trace görünümü açılır menüsü: üstte Tree ve Transcript, Custom altında mevcut şablonlar ve altta + New template.">
+  <img src="/images/render-templates/trace-view-dropdown.png" alt="Varsayılan modları ve özel trace şablonlarını gösteren trace görünümü açılır menüsü" />
+</Frame>
+
+3. Şablona bir ad verin ve görmek istediğinizi tarif edin; örneğin "soruyu, her iki puanı ve modelin SQL'i ile hedef arasındaki kelime farkını göster".
+4. **Generate** düğmesine tıklayın. Laminar değerlendirme trace'inin bir taslağını okur ve hem span filtresini hem de JSX'i yazar: bunun gibi bir şablon için `span_type IN ('EXECUTOR', 'EVALUATOR')` filtresini uygular, gerçek span'leri çeker ve önizlemeyi bunlara karşı görselleştirir. Görünüm doğru değilse değişikliği tarif edin ve **Request changes** düğmesine tıklayın.
+5. **Save** düğmesine tıklayın.
+
+<Frame caption="Üretimden sonra bir değerlendirme trace'indeki şablon düzenleyicisi. Açıklama span filtresini ve JSX'i üretti ve önizleme, trace'in gerçek executor ve değerlendirici span'lerine karşı görselleştiriliyor.">
+  <img src="/images/render-templates/trace-template-dialog.png" alt="Bir açıklama alanı, Generate düğmesi ve canlı önizleme içeren görselleştirme şablonu iletişim kutusu" />
+</Frame>
+
+Elle ince ayar yapmak için **Code** sekmesi JSX'i, **Sample data** sekmesi span filtresini tutar; **Test**, filtreyi bu trace'e karşı yeniden çalıştırır ve önizleme verisini yeniden yükler.
+
+Oluşturulduktan sonra şablon, projedeki her trace için görünüm açılır menüsünde **Custom** altında görünür.
+
+## Örnek: çıktıyı hedefle karşılaştırın
+
+Üstteki ekran görüntüsü bir text-to-SQL değerlendirmesinden gelir: executor bir analitik sorudan SQL üretir ve `exact_match` / `token_f1` değerlendiricileri bunu bir hedef sorguya karşı puanlar. `token_f1`, çıktının hedeften *ne kadar* uzak olduğunu söyler, ancak *nerede* farklılaştığını söylemez. Aşağıdaki şablon tam olarak nerede olduğunu gösterir: soruyu executor girdisinden, üretilen SQL'i çıktısından ve hedefi değerlendirici girdisinden alır, ardından kelime düzeyinde bir fark görselleştirir.
+
+```jsx
+function({ data }) {
+  const spans = data?.spans ?? [];
+  const executor = spans.find((s) => s.spanType === "EXECUTOR");
+  const evaluators = spans.filter((s) => s.spanType === "EVALUATOR");
+
+  const question = executor?.input?.question ?? "";
+  const output = typeof executor?.output === "string" ? executor.output : "";
+  const evalWithTarget = evaluators.find((s) => Array.isArray(s.input) && s.input.length > 1);
+  const target = evalWithTarget ? String(evalWithTarget.input[1] ?? "") : "";
+
+  const tokenize = (sql) => sql.split(/(\s+)/).filter((t) => t.length > 0);
+
+  // Word-level LCS diff between output and target
+  const diff = (a, b) => {
+    const n = a.length, m = b.length;
+    const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i][j] = a[i].trim().toLowerCase() === b[j].trim().toLowerCase()
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const left = [], right = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[i].trim().toLowerCase() === b[j].trim().toLowerCase()) {
+        left.push({ t: a[i], k: "same" });
+        right.push({ t: b[j], k: "same" });
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        left.push({ t: a[i], k: "del" });
+        i++;
+      } else {
+        right.push({ t: b[j], k: "add" });
+        j++;
+      }
+    }
+    while (i < n) { left.push({ t: a[i], k: "del" }); i++; }
+    while (j < m) { right.push({ t: b[j], k: "add" }); j++; }
+    return { left, right };
+  };
+
+  const { left, right } = diff(tokenize(output), tokenize(target));
+
+  const Chunk = ({ part }) => {
+    if (part.k === "same") return <span>{part.t}</span>;
+    if (part.k === "del")
+      return <span className="bg-destructive/20 text-destructive rounded-sm">{part.t}</span>;
+    return <span className="bg-primary/20 text-primary rounded-sm">{part.t}</span>;
+  };
+
+  return (
+    <div className="w-full min-h-full p-4 space-y-4 text-sm text-foreground bg-background">
+      <div>
+        <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-1">
+          Question
+        </div>
+        <div className="text-base">{question}</div>
+      </div>
+
+      <div className="flex gap-2">
+        {evaluators.map((s) => (
+          <div key={s.spanId} className="rounded-md border border-border px-2 py-1 text-xs">
+            <span className="text-muted-foreground mr-1">{s.name}</span>
+            <span className="font-medium">{String(s.output)}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-md border border-border">
+          <div className="border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">
+            Model output
+          </div>
+          <pre className="p-3 text-xs whitespace-pre-wrap font-mono">
+            {left.map((part, idx) => <Chunk key={idx} part={part} />)}
+          </pre>
+        </div>
+        <div className="rounded-md border border-border">
+          <div className="border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">
+            Target
+          </div>
+          <pre className="p-3 text-xs whitespace-pre-wrap font-mono">
+            {right.map((part, idx) => <Chunk key={idx} part={part} />)}
+          </pre>
+        </div>
+      </div>
+
+      {data?.truncated && (
+        <div className="text-xs text-destructive">Span list truncated.</div>
+      )}
+    </div>
+  );
+}
+```
+
+Şablon `{ spans, truncated }` alır: filtrenizin eşleştirdiği span'ler (`spanType`, `input`, `output` ve daha fazlasıyla, mümkün olduğunda JSON olarak ayrıştırılmış) ve trace'te 256'dan fazla eşleşen span olduğunda `true` olan bir bayrak. Tam yük sözleşmesi için [Trace şablonları](/tr/platform/render-templates#trace-şablonları) sayfasına bakın.
+
+Aynı kalıp, çıktı ile hedefin karşılaştırılabilir metin veya yapı olduğu her değerlendirmeyi kapsar: çıkarım pipeline'ları (her iki JSON nesnesini yan yana görselleştirin), çeviri (cümle farkı), sınıflandırma (tahmin edilen ve beklenen etiket, altında modelin gerekçesiyle).
+
+## Bunun karşılığını verdiği yerler
+
+- **Yeni bir çalıştırmayı incelemek**: satırlar arasında tıklayın ve her trace'te executor ve değerlendirici span'lerini genişletmek yerine görselleştirilmiş görünümü okuyun.
+- **Bir gerilemeyi ayıklamak**: [iki çalıştırmayı karşılaştırdıktan](/tr/evaluations/comparing-runs#yan-yana-karşılaştırma) sonra puanları düşen satırları açın; şablon çıktıda neyin değiştiğini gösterir. [Gerileme iş akışına](/tr/evaluations/comparing-runs#bir-görselleştirme-şablonuyla-puanın-neden-değiştiğini-görün) bakın.
+- **Bir çalıştırmayı paylaşmak**: projedeki herkes aynı açılır menüden aynı şablonu alır; yerel kurulum gerekmez.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Görselleştirme şablonları" href="/tr/platform/render-templates" icon="paintbrush">
+    Tam mekanizma: span şablonları, trace şablonları, yük sözleşmesi ve yapay zeka destekli düzenleyici.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    İlerleme grafikleri, yan yana farklar ve özel görselleştirmenin inceleme döngüsüne nerede uyduğu.
+  </Card>
+  <Card title="Hızlı başlangıç" href="/tr/evaluations/quickstart" icon="play">
+    İlk değerlendirmenizi yazın ve çalıştırın.
+  </Card>
+  <Card title="Kavramlar" href="/tr/evaluations/concepts" icon="boxes">
+    Veri noktaları, executor'lar, değerlendiriciler ve bunların trace span'lerine nasıl karşılık geldiği.
+  </Card>
+</CardGroup>

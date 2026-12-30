@@ -1,0 +1,131 @@
+---
+title: Laminar ile bir Browser Use ajanında hata ayıklama
+sidebarTitle: Browser Use Debugger
+---
+
+Bu kılavuz, bir `browser-use` ajanını [Laminar debugger](/tr/debugger/introduction) ile uçtan uca kurar: bir çalıştırmayı kaydedin, yanlış giden adımı bulun ve önceki LLM çağrıları önbellekten sunulacak şekilde o noktadan yeniden çalıştırın. Tarayıcı çalıştırmaları yavaştır ve her yeniden çalıştırma gerçek dakikalara mal olur; bu da Browser Use'u debugger'ın tam olarak tasarlandığı ajan türü yapar.
+
+## 1. Ön koşulları yükleyin
+
+`uv` henüz yoksa yükleyin:
+
+```bash
+pip install -U uv
+```
+
+Sanal bir ortam oluşturun ve bağımlılıkları yükleyin:
+
+```bash
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install lmnr browser-use python-dotenv
+```
+
+Browser Use Chromium paketini yükleyin:
+
+```bash
+uvx browser-use install
+```
+
+Browser Use LLM sağlayıcınız ek paketler veya ortam değişkenleri gerektiriyorsa, Browser Use dokümanlarındaki sağlayıcı kurulumunu izleyin.
+
+## 2. Laminar kurulumunu çalıştırın
+
+```bash
+npx lmnr-cli@latest setup
+```
+
+`setup` sizi oturum açtırır, dizini bir Laminar projesine bağlar ve `LMNR_PROJECT_API_KEY` değerini `.env` dosyanıza yazar. Diğer yaptıkları için [debugger kurulumuna](/tr/debugger/setup) bakın.
+
+LLM sağlayıcı anahtarınızı aynı `.env` dosyasına ekleyin. **Claude** için:
+
+```bash
+ANTHROPIC_API_KEY=your_anthropic_api_key
+```
+
+<Note>
+Replay önbelleği, Laminar'ın [sağlayıcı entegrasyonları](/tr/debugger/caching#desteklenen-önbellekleme-entegrasyonları) üzerinden sunulur. `ChatAnthropic` veya `ChatOpenAI` ile, bir replay çalıştırmasındaki önbelleğe alınmış çağrılar anında döner. Diğer sağlayıcılarda (`ChatBrowserUse` dahil) kayıt ve yeniden çalıştırma yine işe yarar, ancak yeniden çalıştırmadaki her LLM çağrısı canlı gider.
+</Note>
+
+## 3. Giriş noktasını oluşturun
+
+Enstrümantasyon tek bir çağrıdır: ajan oluşturulmadan önce `Laminar.initialize()`. Browser Use otomatik enstrümante edilir; böylece her LLM adımı ve tarayıcı eylemi, trace ile senkronize bir tarayıcı oturum kaydıyla birlikte trace'e düşer.
+
+```python agent.py {5,8}
+import asyncio
+from dotenv import load_dotenv
+
+from browser_use import Agent, ChatAnthropic
+from lmnr import Laminar
+
+load_dotenv()
+Laminar.initialize()
+
+async def main(prompt: str):
+    llm = ChatAnthropic(model="claude-opus-4-5", temperature=0.0)
+    agent = Agent(task=prompt, llm=llm)
+    history = await agent.run()
+    print(history.final_result())
+
+if __name__ == "__main__":
+    asyncio.run(
+        main("go to ycombinator.com, summarize 3 startups from the summer 2025 batch.")
+    )
+```
+
+## 4. Bir çalıştırmayı kaydedin
+
+Ajanı debug modu açıkken çalıştırın:
+
+```bash
+LMNR_DEBUG=true python agent.py 2>&1 | tee run.log
+grep 'LMNR_DEBUG_RUN' run.log
+```
+
+SDK bir debug oturumu başlatır, bunu tarayıcınızda açar ve `.lmnr/debug-session.json` dosyasını yazar; böylece bu dizindeki sonraki çalıştırmalar aynı oturuma otomatik olarak yeniden katılır. Çalıştırma bittiğinde `LMNR_DEBUG_RUN` satırı çalıştırmanın `trace_id` değerini taşır.
+
+## 5. Yanlış giden adımı bulun
+
+Trace'i oturum görünümünden açın ve transcript'i okuyun: her Browser Use adımı, seçtiği eylemlerle birlikte bir LLM turudur ve senkronize tarayıcı kaydı o anda sayfanın gerçekte nasıl göründüğünü gösterir. Değiştirmek istediğiniz adımdan **önceki** LLM çağrısını bulun ve span id'sini kopyalayın (span satırının üzerine gelin ve **Copy span ID** düğmesine tıklayın) veya SQL ile bulun:
+
+```bash
+npx lmnr-cli sql query "
+  SELECT span_id, name, start_time
+  FROM spans
+  WHERE trace_id = '<trace-id>' AND span_type = 'LLM'
+  ORDER BY start_time ASC"
+```
+
+## 6. Kontrol noktasından değiştirin ve yeniden çalıştırın
+
+Ajanı düzenleyin (görev prompt'u, model, `Agent` ayarları, kendi araç kodunuz), ardından replay etkinleştirilmiş olarak yeniden çalıştırın:
+
+```bash
+LMNR_DEBUG=true \
+LMNR_DEBUG_REPLAY_TRACE_ID=<trace-id> \
+LMNR_DEBUG_CACHE_UNTIL=<span-id> \
+python agent.py 2>&1 | tee run.log
+```
+
+O span'e kadar ve o span dahil LLM çağrıları kaydedilmiş trace'ten sunulur; sonrasındaki her şey gerçek tarayıcıya karşı canlı çalışır. Yeniden çalıştırma, aynı oturumda orijinalin yanında yeni bir trace olarak düşer; böylece denemeleri yan yana karşılaştırırsınız. Adım düzgün davranana kadar tekrarlayın, ardından yeni bir sorun çıktığında döngüyü 4. adımdan yeniden çalıştırın.
+
+<Tip>
+Bu döngünün tamamı, [Laminar skill](https://github.com/lmnr-ai/lmnr-skills) yüklüyken bir kodlama ajanının sizin için çalıştırdığı şeydir: kaydeder, trace'i okur, kodu düzenler ve kendi başına replay yapar. [Debugger sürecine](/tr/debugger/process) bakın.
+</Tip>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Debugger süreci" href="/tr/debugger/process" icon="repeat">
+    Oturumlar, notlar, SQL incelemesi, replay ve değerlendirmeler, adım adım.
+  </Card>
+  <Card title="Önbellekleme nasıl çalışır" href="/tr/debugger/caching" icon="database">
+    Neyin önbelleğe alındığı, girdi hash'i ve hangi entegrasyonların bunu desteklediği.
+  </Card>
+  <Card title="Browser Use entegrasyonu" href="/tr/integrations/browser-use" icon="globe">
+    Oturum kayıtları dahil Browser Use için tam izleme başvurusu.
+  </Card>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces" icon="eye">
+    Transcript görünümünü okuyun: girdiler, LLM turları, araç çağrıları ve kayıtlar.
+  </Card>
+</CardGroup>

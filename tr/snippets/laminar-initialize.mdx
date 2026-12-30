@@ -1,0 +1,40 @@
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+
+```javascript
+import { Laminar } from '@lmnr-ai/lmnr';
+import OpenAI from 'openai';
+Laminar.initialize({
+    projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    instrumentModules: {
+        OpenAI: OpenAI,
+        // add other libraries as you need
+    }
+});
+```
+</Tab>
+<Tab title="Python">
+
+```python
+from lmnr import Laminar
+Laminar.initialize(project_api_key="LMNR_PROJECT_API_KEY")
+```
+</Tab>
+</Tabs>
+
+<Tip>
+Laminar uygulamanızda bir kez başlatılmalıdır. Bu, sunucu başlangıcında
+veya uygulamanızın giriş noktasında olabilir.
+</Tip>
+
+`instrumentModules` atlanırsa Laminar, zaten yüklenmiş olan desteklenen SDK'ları
+otomatik olarak enstrümante eder. Node.js'te en iyi sonuç için enstrümante etmek istediğiniz SDK'ları
+açıkça geçirin veya istemcilerinizi oluşturduğunuz modülde `Laminar.patch(...)` çağırın.
+
+<Tip>
+Node.js kurulumlarında OpenAI gibi enstrümante etmek istediğiniz modülleri geçirmelisiniz
+veya başlatma SDK içe aktarılmadan önce gerçekleşiyorsa `Laminar.patch(...)` kullanın.
+[SDK referansı](/tr/sdk/reference) içindeki `instrumentModules` bölümüne bakın.
+</Tip>
+
+Daha fazla bilgi için [SDK referansı](/tr/sdk/reference) sayfasının enstrümantasyon bölümüne bakın.

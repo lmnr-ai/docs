@@ -1,0 +1,197 @@
+---
+title: Debugger nasıl çalışır
+sidebarTitle: Debugger süreci
+---
+
+Bu, kodlama ajanınızın sizin için çalıştırdığı döngüdür. [Laminar skill](https://github.com/lmnr-ai/lmnr-skills) kuruluyken Claude Code, Cursor veya Codex aşağıdaki her adımı kendi başına yürütür: bir çalıştırmayı kaydeder, oturumu adlandırır ve notlar ekler, trace'leri SQL ile inceler, hızlı yinelemek için bir kontrol noktasından yeniden oynatır ve düzeltmeyi kanıtlamak için bir değerlendirme çalıştırır. Her adım aynı zamanda düz bir CLI komutu veya ortam değişkenidir; böylece herhangi bir adımı elle çalıştırabilir veya istediğiniz noktada devralabilirsiniz. Önce [kurulumu](/tr/debugger/setup) tamamladığınızdan emin olun. Altı adımın tamamının gerçek çıktılarla tek bir gerçek hataya uygulandığını görmek için [uçtan uca kılavuzu](/tr/guides/debugger-end-to-end) izleyin.
+
+## Ajan çalıştırmalarınızı tarayıcıda görün
+
+Döngüyü terminalden yürütürken ajanınızın çalışmasını Laminar arayüzünden izleyin. Projenizde **Debugger** öğesini açın ve oturumu seçin veya SDK'nın yazdırdığı `debugger_url` değerine tıklayın (bir hata ayıklama çalıştırması başladığında otomatik açılır).
+
+Bir oturum, bloklardan oluşan bir zaman çizelgesidir: çalıştırmalar (trace'ler), değerlendirmeler, notlar ve ajanın çalıştırdığı CLI komutları, zamana göre iç içe. Görünüm, kodlama ajanınız çalışırken her bloğu canlı akıtır. Her çalıştırma Laminar'ın otomatik çıkardığı kullanıcı girdilerini, LLM turlarını, araç çağrılarını ve katlanmış alt ajan kartlarını işler. Değerlendirmeler puan başına ortalamaları olan kartlar olarak, notlar aralarında markdown olarak, izlenen komutlar ise terminal tarzı satırlar olarak işlenir; böylece ajanın akıl yürütmesini gerçek zamanlı izleyebilirsiniz.
+
+<Frame>
+  <img src="/images/debugger-session-view.png" alt="Span başvurusu içeren bir not, bir yeniden oynatma çalıştırması, puan başına sonuçları olan bir değerlendirme kartı ve kapanış notunu gösteren Debugger oturum zaman çizelgesi" />
+</Frame>
+
+## 1. Bir çalıştırma kaydedin
+
+Ajanınızın çalıştırma komutuna `LMNR_DEBUG=true` ekleyin:
+
+```bash
+LMNR_DEBUG=true npx tsx my_agent.ts 2>&1 | tee run.log
+grep 'LMNR_DEBUG_RUN' run.log
+```
+
+```bash
+LMNR_DEBUG=true python my_agent.py 2>&1 | tee run.log
+grep 'LMNR_DEBUG_RUN' run.log
+```
+
+Başlangıçta SDK, Laminar'a yeni bir hata ayıklama oturumu kaydeder, oturumun `debugger_url` değerini günlüğe yazar, bunu tarayıcınızda açar ve çalışma dizinine `.lmnr/debug-session.json` yazar. Çalıştırma bittiğinde SDK, çalıştırmanın kimlikleriyle bir `LMNR_DEBUG_RUN` satırı yazdırır. Diğer çıktılar onu boğacağı için stdout/stderr'i her zaman yönlendirin ve açıkça grep edin.
+
+O satırdaki JSON şöyle görünür:
+
+```json
+{
+  "session_id": "…",
+  "trace_id": "…",
+  "replay_trace_id": null,
+  "cache_until": null,
+  "debugger_url": "https://laminar.sh/project/<projectId>/debugger-sessions/<sessionId>",
+  "started_at": "…"
+}
+```
+
+Bu kimliklerden hiçbirini kopyalamanız gerekmez. Aynı yük `.lmnr/debug-session.json` dosyasına kaydedilir ve bu dizindeki (veya herhangi bir alt dizindeki) sonraki her `LMNR_DEBUG=true` çalıştırması o dosyayı okur ve aynı oturuma otomatik olarak yeniden katılır (tarayıcı yeniden açılmaz). Trace'leriniz bir oturum kimliği dolaştırmadan gruplu kalır.
+
+<Note>
+Sürdürme, yeniden oynatma değildir. Oturuma yeniden katılmak başka bir taze çalıştırma kaydeder; önceki trace'i yeniden oynatmaz. Yeniden oynatma [4. adımda](#4-hızlı-yinelemek-için-yeniden-oynatın) açıkça kurulur. Sürdürmek yerine temiz bir oturum başlatmak için yeni bir oturum oluşturan ve dosyayı sıfırlayan `npx lmnr-cli debug session new` komutunu çalıştırın.
+</Note>
+
+## 2. Oturumu adlandırın ve not yazın
+
+Daha sonra kolay bulunması için incelemeyi adlandırın. Oturum görünümü üst bilgisindeki oturum başlığına tıklayıp satır içi bir ad yazın veya CLI'den ayarlayın. Aşağıdaki CLI komutları varsayılan olarak `.lmnr/debug-session.json` içindeki oturumu hedefler; bu yüzden bir oturum kimliği geçirmezsiniz:
+
+```bash
+npx lmnr-cli debug session set-name "Fix report length + search tool"
+```
+
+Her çalıştırmadan önce neyi test etmek üzere olduğunuzu açıklayan bir not, ardından çalıştırmanın gösterdiği şeyle başka bir not yazın:
+
+```bash
+npx lmnr-cli debug session add-note "## Testing the length cap
+Replaying calls 1-3, running call 4 live with the new cap."
+
+LMNR_DEBUG=true npx tsx my_agent.ts 2>&1 | tee run.log
+
+npx lmnr-cli debug session add-note "## What this run showed
+Length cap is working (~180 words, was ~600). Next: check citations."
+```
+
+Notlar markdown'dır. Her `add-note` çağrısı oturuma bağımsız bir not ekler; yorumladığı çalıştırmalar ve değerlendirmeler arasına, yazıldığı anda zaman çizelgesine yerleştirilir. Oturum görünümünü izleyen kişi, bir terminal açmadan notlarınızın sırayla canlı göründüğünü görür.
+
+Notlarda belirli bir span'e bir XML etiketiyle başvurun. Arayüz bunu, o span'i açan tıklanabilir bir çip olarak işler:
+
+```text
+<span id='<spanId>' name='synthesis call' />
+```
+
+Span kimliğini oturum görünümünden (span satırının üzerine gelin ve **Copy span ID** düğmesine tıklayın) veya bir SQL sorgusundan alın.
+
+## 3. SQL ile inceleyin
+
+Oturumun trace'lerini CLI'den sorgulayın:
+
+```bash
+npx lmnr-cli sql query "
+  SELECT id AS trace_id, start_time, status, total_tokens
+  FROM traces
+  WHERE simpleJSONExtractString(metadata, 'rollout.session_id') = '<session-id>'
+  ORDER BY start_time DESC
+  LIMIT 10" --reasoning "listing this session's runs to find the failing trace"
+```
+
+Hatalı span'i bulun:
+
+```bash
+npx lmnr-cli sql query "
+  SELECT span_id, name, span_type, start_time, status
+  FROM spans
+  WHERE trace_id = '<trace-id>'
+  ORDER BY start_time ASC" --reasoning "finding the LLM call before the buggy one to set the replay boundary"
+```
+
+`span_type` değeri `LLM`, `TOOL`, `DEFAULT` veya `CACHED` (yeniden oynatma çalıştırmasında yeniden oynatılmış bir çağrı) olur. Hatalı olandan **önceki** LLM çağrısını bulun; onun `span_id` değeri, `LMNR_DEBUG_CACHE_UNTIL` olarak geçireceğiniz yeniden oynatma sınırıdır.
+
+Etkin bir hata ayıklama oturumu olan bir dizinde çalıştırılan her `sql query` (ve `ask`), o oturuma bir `command` bloğu olarak kaydedilir; böylece bir inceleyici ajanın neyi araştırdığını görür. Komutun amacına kısa bir açıklama eklemek için `--reasoning "<why you're running this>"` kullanın; bu, arayüzde komut bloğunda (ve [oturum özetinde](#6-oturum-özetiyle-yeniden-yönlenin)) işlenir; böylece oturumu izleyen bir kişi ham sorguyu okumadan ajanın akıl yürütmesini izleyebilir. Bunu kısa bir ifadeyle (yaklaşık 15 sözcük) tutun. Bir komutun kaydını atlamak için `--no-track` geçirin (veya `LMNR_NO_COMMAND_TRACKING=1` ayarlayın).
+
+Kullanılabilir tüm tabloları görmek için `npx lmnr-cli sql schema` çalıştırın.
+
+## 4. Hızlı yinelemek için yeniden oynatın
+
+Ajanı düzenledikten sonra yeniden oynatma ile yeniden çalıştırın:
+
+```bash
+LMNR_DEBUG=true \
+LMNR_DEBUG_REPLAY_TRACE_ID=<trace-id> \
+LMNR_DEBUG_CACHE_UNTIL=<span-id> \
+npx tsx my_agent.ts 2>&1 | tee run.log
+grep 'LMNR_DEBUG_RUN' run.log
+```
+
+Çalıştırma oturuma otomatik olarak yeniden katılır; bu yüzden yalnızca yeniden oynatma değişkenlerini ayarlarsınız. `LMNR_DEBUG_REPLAY_TRACE_ID`, yeniden oynatmak istediğiniz çalıştırmanın `trace_id` değeridir. `LMNR_DEBUG_CACHE_UNTIL`, yeniden oynatılacak son LLM çağrısının span kimliğidir: debugger o çağrıya kadar (dahil) önbelleğe alınmış yanıtları sunar ve ötesinde canlı çalışır. Hatalı olandan **önceki** çağrının kimliğini geçirin; debugger düzeltmenizi canlı çalıştırırken ondan önceki her şeyi önbelleğe alır. Arama mekanizması için [önbellekleme nasıl çalışır](/tr/debugger/caching) sayfasına bakın.
+
+Her yeniden oynatma aynı oturumda yeni bir trace üretir; böylece denemeler arayüzde sırayla görünür.
+
+<Note>
+Bir yeniden oynatma çalıştırması `replay_trace_id` ve `cache_until` değerlerini `.lmnr/debug-session.json` içine kalıcı olarak yazar; böylece aynı dizindeki sonraki `LMNR_DEBUG=true` çalıştırmaları ortam değişkenlerini yeniden geçirmeden aynı trace'e karşı yeniden oynatır. Ortam değişkenleri her alan için her zaman dosyayı geçersiz kılar. `npx lmnr-cli debug session new`, taze bir oturum oluşturmanın yanında yeniden oynatma durumunu da temizler.
+</Note>
+
+## 5. Düzeltmeyi bir değerlendirmeyle kanıtlayın
+
+Bir yeniden oynatma, düzeltmenin bir girdide işe yaradığını gösterir. Genel olarak geçerli olduğunu göstermek için [değerlendirmenizi](/tr/evaluations/introduction) aynı hata ayıklama oturumu altında çalıştırın:
+
+```bash
+LMNR_DEBUG=true npx lmnr eval my_agent.eval.ts
+```
+
+```bash
+LMNR_DEBUG=true lmnr eval my_agent_eval.py
+```
+
+Değerlendirmeye özel kurulum yoktur: `LMNR_DEBUG=true` ile çalıştırılan herhangi bir Laminar değerlendirmesi, ajan çalıştırmalarının yaptığı gibi oturumu `.lmnr/debug-session.json` dosyasından çözer ve kendisini ona bağlar. Değerlendirme, oturum zaman çizelgesinde adını ve puan başına ortalamalarını gösteren bir kart olarak görünür. Oturumda birden fazla değerlendirme olduğunda her puan, önceki değerlendirmeye göre değişimini de gösterir; artış yeşil, düşüş kırmızı; böylece *düzeltme sayıları hareket ettirdi mi* bir bakışta yanıtlanır. Veri noktaları ve trace'leriyle tam değerlendirmeyi açmak için karta tıklayın.
+
+Tipik bir kapanış sırası: doğrulamak üzere olduğunuz şeyi not edin, değerlendirmeyi çalıştırın, sonucu not edin.
+
+```bash
+npx lmnr-cli debug session add-note "Running the report-quality eval to confirm the length fix."
+LMNR_DEBUG=true npx lmnr eval report_quality.eval.ts
+npx lmnr-cli debug session add-note "Accuracy 0.82 → 0.91, length_ok 1.0. Fix confirmed."
+```
+
+## 6. Oturum özetiyle yeniden yönlenin
+
+Bir bağlam sıfırlamasından sonra veya süregelen bir oturumu yakalamak için oturumun tam zaman çizelgesini dökün:
+
+```bash
+npx lmnr-cli debug session summary
+npx lmnr-cli debug session summary --json
+```
+
+Bu, varsayılan olarak geçerli oturumu kullanır; başka bir oturum için `--session-id <session-id>` geçirin. Çıktı, en eskiden başlayarak blok başına bir girdidir: trace'ler ve değerlendirmeler SQL sorgularına besleyebileceğiniz kendi kendini kapatan etiketler olarak, komutlar çıkış kodlarını ve varsa `--reasoning` değerini taşıyan `<command>` etiketleri olarak, notlar ise ham markdown olarak yazdırılır.
+
+```text
+<trace id="…"/>
+
+## Testing the length cap
+Replaying calls 1-3, running call 4 live with the new cap.
+
+<command exitCode="0" reasoning="finding the LLM call before the buggy one to set the replay boundary">sql query SELECT span_id, name, span_type FROM spans WHERE trace_id = '…'</command>
+
+<trace id="…"/>
+
+<evaluation id="…"/>
+
+Accuracy 0.82 → 0.91, length_ok 1.0. Fix confirmed.
+```
+
+Bu, oturum görünümünün işlediği zaman çizelgesinin aynısıdır; böylece özeti okuyan bir kodlama ajanı ile tarayıcıyı izleyen bir insan aynı hikayeyi görür.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces" icon="eye">
+    Tam transkript görünümünü okuyun: girdiler, LLM turları, araç çağrıları ve alt ajan kartları.
+  </Card>
+  <Card title="Değerlendirmeler" href="/tr/evaluations/introduction" icon="flask-conical">
+    Debugger'ın çalıştırdığı değerlendirmeleri yazın: veri noktaları, yürütücüler ve değerlendiriciler.
+  </Card>
+  <Card title="SQL düzenleyici" href="/tr/platform/sql-editor" icon="database">
+    Span'leri, trace'leri ve sinyal olaylarını doğrudan tarayıcıda ClickHouse SQL ile sorgulayın.
+  </Card>
+  <Card title="CLI başvurusu" href="/tr/platform/cli" icon="terminal">
+    `lmnr-cli sql`, `dataset` ve `debug session` komutlarının tam başvurusu.
+  </Card>
+</CardGroup>

@@ -1,0 +1,78 @@
+---
+title: Span'leri boşaltma ve kapatma
+---
+
+Serverless fonksiyonlar ve CLI betikleri hızla sonlanır. Laminar performans için span'leri toplu gönderir; bu da sürecin çıkmasından önce span'lerin gönderilmeyebileceği anlamına gelir.
+
+## Sorun
+
+Uzun süre çalışan sunucularda arka plan toplu gönderimi sorunsuz çalışır: span'ler birikir ve periyodik olarak boşaltılır. Lambda veya bir CLI betiğinde süreç, toplu gönderim yapılmadan çıkabilir.
+
+## Çözüm
+
+**Çıkmadan önce boşaltın.** İşleyicinizin veya betiğinizin sonunda boşaltma yöntemini çağırın. Bu, bekleyen tüm span'leri eşzamanlı olarak gönderir.
+
+Python'da serverless için özellikle `force_flush()` kullanın: daemon iş parçacıkları sonlandırılacak olsa bile span'lerin gönderilmesini sağlar.
+
+## Ne zaman boşaltmalı
+
+| Senaryo | Eylem |
+|----------|--------|
+| Web sunucusu (uzun süre çalışan) | Bir şey gerekmez; toplu gönderim çalışır |
+| CLI betiği | Sonda boşaltın |
+| Lambda / serverless | Her çağrının sonunda boşaltın |
+| Düzgün kapatma | SDK'yı kapatın |
+
+Sıcak yollarda (örneğin bir web isteği işleyicisinin içinde) boşaltmayın. Gecikme ekler. Yalnızca süreç çıkmak üzereyken boşaltın.
+
+## Örnekler
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize();
+
+    // ... your work ...
+
+    // End of script / serverless handler
+    await Laminar.flush();
+
+    // Or: flush + release resources
+    await Laminar.shutdown();
+    ```
+
+    Ayrıca bakın: [`Laminar.flush`](/tr/sdk/lifecycle#ts-laminar-flush) ve [`Laminar.shutdown`](/tr/sdk/lifecycle#ts-laminar-shutdown)
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize()
+
+    # ... your work ...
+
+    # End of script
+    Laminar.flush()
+
+    # AWS Lambda / other serverless (recommended)
+    Laminar.force_flush()
+
+    # Or: flush + shut down tracing (cannot re-initialize in same process)
+    Laminar.shutdown()
+    ```
+
+    Ayrıca bakın: [`Laminar.force_flush`](/tr/sdk/lifecycle#py-laminar-force-flush) ve [`Laminar.shutdown`](/tr/sdk/lifecycle#py-laminar-shutdown)
+  </Tab>
+</Tabs>
+
+## Python serverless uyarısı (`force_flush()` neden vardır)
+
+Python'da `Laminar.flush()` dışa aktarımı tetikler, ancak dışa aktarımın kendisi bir arka plan iş parçacığında çalışır. Kısa ömürlü süreçlerde (Lambda gibi) süreç o iş parçacığı tamamlanmadan çıkabilir ve span'ler kaybolabilir.
+
+`Laminar.force_flush()`, izleme hattını dahili olarak sıfırlayarak dışa aktarım tamamlanana kadar bekler; bu yüzden her serverless çağrısının sonunda en güvenli seçenektir.
+
+## Toplu gönderimlerin ne zaman yapılacağını denetleme
+
+Çıkışta boşaltmak hikayenin bir yarısıdır; diğer yarısı, süreciniz çalışırken toplu gönderimlerin nasıl oluştuğudur. Her iki SDK de span sayısına veya zamanlanmış bir gecikmeye göre dışa aktarır ve span'leri büyük prompt ve tamamlamalar taşıyan ajanlar için yük boyutuna göre de dışa aktarabilir. Bkz. [Toplu gönderim](/tr/sdk/batching).

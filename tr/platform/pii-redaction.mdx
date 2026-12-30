@@ -1,0 +1,110 @@
+---
+title: Yapay zeka ajanı trace'leri için PII redaksiyonu
+sidebarTitle: PII redaksiyonu
+---
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry yerlisi bir gözlemlenebilirlik platformudur. PII redaksiyonu, **her span'i saklamadan önce bir PII tespit modelinden geçiren** ve adları, e-postaları, sırları, telefon numaralarını ve tespit edilen diğer varlıkları `[REDACTED_<LABEL>]` yer tutucularıyla değiştiren proje düzeyinde bir ayardır. Üç modu vardır: hiçbir şeyi redakte etme, herkes için redakte et veya özgün metni bir kez saklayıp okuyucuya göre redakte et.
+
+Tespit, trace işlemenin geri kalanıyla aynı hatta, alım sırasında çalışır. Bir span aranabilir, trace görünümünde veya SQL'den sorgulanabilir hale geldiğinde, neyin PII olduğu kararı çoktan verilmiştir.
+
+## Modlar
+
+| Mod | Ne saklanır | Özgün metni kim görür |
+| --- | --- | --- |
+| **Off** | Span'ler alındığı gibi. | Herkes. |
+| **On** | Yalnızca redakte edilmiş metin. Tespit edilen PII saklamadan önce yer tutucularla değiştirilir; özgün metin hiç kalıcılaştırılmaz. | Hiç kimse. |
+| **Dual** | Özgün metin bir kez saklanır, tespit edilen PII işaretlenir. Redaksiyon span okunduğunda uygulanır. | Çalışma alanı sahipleri ve yöneticileri. Diğer herkes yer tutucuları görür. |
+
+Ham kullanıcı verisinin trace deponuza, arama dizinine veya dışa aktarmalara hiç düşmemesi gerektiğinde doğru seçim **On**'dur. **Dual**, birkaç kişinin bir olayı ayıklamak için gerçek konuşmaya ihtiyaç duyduğu, çalışma alanının geri kalanının ve herhangi bir API anahtarının veya CLI oturumunun ise yalnızca redakte edilmiş sürüme ihtiyaç duyduğu ekipler içindir.
+
+## Etkinleştirme
+
+**Project Settings → Security**'ye gidin ve **PII in spans** altında bir mod seçin. Bunu yalnızca çalışma alanı sahipleri ve yöneticileri değiştirebilir. Değişiklik, o proje için alınan her yeni span'e uygulanır; mevcut trace'ler geriye dönük yeniden yazılmaz.
+
+<Frame caption="PII in spans Dual olarak ayarlanmış Security sekmesi. Bu proje için alınan her span artık alımda taranır ve okuyucuya göre redakte edilir.">
+  <img src="/images/platform/pii-redaction-enabled.png" alt="PII in spans mod seçicisi olan Security sekmesi" />
+</Frame>
+
+Ayar çalışma alanı bazında değil, proje bazındadır. Bir çalışma alanı modları karıştırabilir (örneğin üretim projesi **Dual**, staging projesi **Off**).
+
+## Neler redakte edilir
+
+Dedektör, her span'in **input** ve **output** alanları üzerinde çalışır: LLM iletileri, araç çağrısı argümanları ve sonuçları, işlev girdileri ve çıktıları. Şunları tespit eder ve değiştirir:
+
+- Kişi adları
+- E-posta adresleri
+- Telefon numaraları
+- Hesap numaraları, kart numaraları ve benzer tanımlayıcılar
+- Modelin PII olarak sınıflandırdığı diğer varlıklar
+
+Tespit edilen her varlık etiketli bir yer tutucuyla değiştirilir, örneğin `[REDACTED_PRIVATE_EMAIL]`, `[REDACTED_PRIVATE_PERSON]`, `[REDACTED_ACCOUNT_NUMBER]`. Span girdi/çıktınızın yapısı (JSON şekli, ileti rol alanları, araç çağrısı kimlikleri) korunur: yalnızca sorunlu alt dizeler yeniden yazılır. Yer tutucular **On** ve **Dual** modlarında aynı görünür.
+
+## Hiç redakte edilmeyenler
+
+Bazı alanlar yapısal olarak anlamlıdır ve her modda dokunulmadan geçer:
+
+- JSON girdi ve çıktılarındaki **nesne anahtarları**. `email` adlı bir anahtar kalır; e-posta *değeri* redakte edilir.
+- Girdi ve çıktı dışındaki **span öznitelikleri**: span adı, tür, durum, süre, token sayıları, maliyet, model adı.
+- **Trace ve span kimlikleri**, üst kimlikler ve modelin konuşma yapısını izlemek için ihtiyaç duyduğu ileti rolü / araç çağrısı kimliği alanları.
+
+Redaksiyon yalnızca span girdisi ve çıktısını kapsar. Sinyal olayları, veri kümeleri, değerlendirme veri noktaları ve tarayıcı oturum kayıtları hiçbir modda redakte edilmez; bir span'i bir veri kümesine eklerseniz kopya, o anda size gösterilen metindir.
+
+`setTraceUserId` / `set_trace_user_id` ile bir kullanıcı tanımlayıcısı geçirdiyseniz (bkz. [Kullanıcı kimliği](/tr/tracing/structure/user-id)), bu değer trace meta verisidir ve bu ayardan etkilenmez. Uyumluluk duruşunuz gerektiriyorsa kullanıcı kimliklerini yukarı akışta çıkarın.
+
+## Dual mod: kim neyi görür
+
+**Dual** modda aynı span, okuyana göre farklı görünür:
+
+- **Çalışma alanı sahipleri ve yöneticileri** özgün veriyi görür.
+- **Çalışma alanı üyeleri** PII'nin yer tutucularla değiştirildiğini görür.
+- **Herkese açık paylaşım bağlantıları** yer tutucuları görür.
+- **Proje API anahtarları** (genel API, `/v1/sql/query` ve [MCP server](/tr/platform/mcp)) ve **CLI oturumları** (`lmnr-cli sql`, `lmnr-cli ask`), anahtarı oluşturan veya oturum açan kişinin rolünden bağımsız olarak her zaman yer tutucuları görür. Bir kodlama ajanına bir projeye erişim vermeyi güvenli kılan budur.
+
+Bu, span girdisi ve çıktısının okunduğu her yerde geçerlidir: trace ve oturum görünümleri, traces ve spans tabloları, [SQL editor](/tr/platform/sql-editor) (`spans` ve `traces`), dışa aktarmalar ve MCP araçları.
+
+<Note>
+  **Dual**'a geçmeden önce alınan span'ler hiç taranmamıştır: kısıtlı okuyucular girdi veya çıktı yerine `"[PII_MASKED_UNAVAILABLE]"` görür, özgün metni asla görmez.
+</Note>
+
+## Trace'lerde ne görürsünüz
+
+Redaksiyonla alınan trace'ler [transcript görünümünde](/tr/platform/viewing-traces) aynı görünür: aynı yapı, aynı iç içe geçme, aynı araç çağrıları. Fark içerik hücrelerindedir. Daha önce şöyle olan bir kullanıcı iletisi:
+
+```json
+"Hi, my name is Sarah Chen and my email is sarah.chen@example.com"
+```
+
+şöyle gösterilir:
+
+```json
+"Hi, my name is [REDACTED_PRIVATE_PERSON] and my email is [REDACTED_PRIVATE_EMAIL]"
+```
+
+Aynı durum LLM çıktıları, araç çağrısı argümanları ve araç çağrısı sonuçları için de geçerlidir. Token sayıları ve zamanlama değişmez. Tam metin [arama](/tr/platform/search), hem **On** hem **Dual** modunda redakte edilmiş metni dizine ekler; özgün e-posta için yapılan bir arama hiçbir şey döndürmez. Amaç da budur.
+
+<Note>
+  Tespit alım sırasında çalışır; modu değiştirmek mevcut trace'leri geriye dönük redakte etmez. Geçiş yaptığınız andan itibaren yeni trace'ler taranır; eski trace'ler saklandıkları gibi kalır (ve **Dual** altında, yukarıda anlatıldığı gibi kısıtlı okuyuculardan gizlenir).
+</Note>
+
+## Kullanılabilirlik
+
+PII redaksiyonu, Laminar Cloud'da **Scale** ve **Enterprise** planlarında, üç modun tümünde kullanılabilir.
+
+[Kendi sunucunda barındırılan](/tr/self-hosting/overview) dağıtımlar, yığının geri kalanının yanında PII redaktör hizmetini çalıştırarak aynı ayarı kullanabilir; bu hizmet hem **On** hem **Dual** için gereklidir. Kurulum için [kendi sunucunda barındırma yapılandırması](/tr/self-hosting/configuration#pii-redaksiyonu) sayfasına bakın.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Redakte edilmiş span'lerin transcript görünümünde nasıl göründüğünü inceleyin.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Redakte edilmiş trace'ler üzerinde çalışan sonuç ve hata dedektörleri tanımlayın.
+  </Card>
+  <Card title="SQL editor" href="/tr/platform/sql-editor">
+    Redakte edilmiş trace'ler genelinde SQL ile sorgulayın. Yer tutucu dizeler aranabilir.
+  </Card>
+  <Card title="Kendi sunucunda barındırma" href="/tr/self-hosting/configuration#pii-redaksiyonu">
+    Laminar'ı PII redaktör hizmeti dahil kendi kümenizde çalıştırın.
+  </Card>
+</CardGroup>

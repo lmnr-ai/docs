@@ -1,0 +1,83 @@
+---
+title: İzleme yapısı
+sidebarTitle: Genel bakış
+---
+
+Laminar'ı başlattınız. LLM çağrılarınız otomatik olarak izleniyor. Şimdi ne olacak?
+
+Bu bölüm, otomatik enstrümantasyon yetmediğinde ne yapacağınızı kapsar:
+
+- **Kendi fonksiyonlarınızı izleyin.** Ajanınızın LLM çağrılarının ötesinde mantığı vardır. Bunları trace'lerde görmek için fonksiyonları `@observe` ile sarın.
+- **Bağlam ekleyin.** Etkili filtreleme ve ayıklama için kullanıcı kimlikleri, oturum kimlikleri, metadata ve etiketler ekleyin.
+- **Nelerin yakalandığını denetleyin.** Hassas işlemlerde girdi/çıktı kaydını atlayın.
+
+Yalnızca LLM çağrılarını ve çerçeve işlemlerini izlemek istiyorsanız bu bölüme ihtiyacınız yoktur; [Entegrasyonlar](/tr/integrations) sizi karşılar. Kendi kodunuza daha derin görünürlük istediğinizde buraya dönün.
+
+## Yapı neden önemlidir
+
+Yapı olmadan her LLM çağrısı yalıtılmış bir trace olur ve şunları zorlaştırır:
+
+- Çağrılar arasındaki ilişkileri anlamak (yönlendirme → araç kullanımı → nihai yanıt)
+- Çok adımlı iş akışlarını baştan sona izlemek
+- Konuşmaları turlar boyunca takip etmek
+- Doğru trace'i hızlıca bulmak (kullanıcı/oturum/metadata ile)
+
+İyi yapılandırılmış trace'ler her istek için net bir span ağacı ve ilgili işi aramanıza ve gruplamanıza yardımcı olan kararlı tanımlayıcılar gösterir.
+
+## Hızlı başlangıç
+
+İsteğiniz/turunuz için bir **üst span** oluşturarak başlayın, ardından o span içinde **kullanıcı kimliği**, **oturum kimliği** ve **metadata** ayarlayın; böylece aşağı akıştaki her şey bunları devralır.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    });
+
+    export async function handleRequest(userId: string, requestId: string) {
+      return observe({ name: 'handleRequest' }, async () => {
+        Laminar.setTraceUserId(userId);
+        Laminar.setTraceSessionId(`session-${requestId}`);
+        Laminar.setTraceMetadata({ environment: process.env.NODE_ENV });
+
+        // ... your LLM calls / tools / business logic ...
+      });
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+    import os
+
+    Laminar.initialize()
+
+    @observe()
+    def handle_request(user_id: str, request_id: str):
+        Laminar.set_trace_user_id(user_id)
+        Laminar.set_trace_session_id(f"session-{request_id}")
+        Laminar.set_trace_metadata({"environment": os.getenv("ENVIRONMENT")})
+
+        # ... your LLM calls / tools / business logic ...
+    ```
+  </Tab>
+</Tabs>
+
+## Hızlı başvuru
+
+| Şunu yapmak istiyorum... | Kullanın |
+|--------------|-----|
+| Yazdığım bir fonksiyonu izlemek | [Fonksiyonları izleyin](/tr/tracing/structure/observe-decorator) |
+| Fonksiyon olmayan kodu izlemek | [Kodunuzun parçalarını izleyin](/tr/tracing/structure/manual-span-creation) |
+| Bir fonksiyonun transkript görünümünde araç çağrısı olarak görünmesini sağlamak | [Span türleri](/tr/tracing/structure/span-types) |
+| Trace'leri konuşmaya/iş akışına göre gruplamak | [Oturumlar](/tr/tracing/structure/sessions) |
+| Trace'leri kullanıcılarla ilişkilendirmek | [Kullanıcı kimliği](/tr/tracing/structure/user-id) |
+| Trace'lere anahtar-değer bağlamı eklemek | [Metadata](/tr/tracing/structure/metadata) |
+| Span'lere kategorik etiketler eklemek | [Etiketler](/tr/tracing/structure/tags) |
+| LLM'lere gönderilen görüntüleri izlemek | [Görüntüleri izleme](/tr/tracing/structure/images) |
+| Trace'leri servisler arasında sürdürmek | [Trace'leri sürdürme](/tr/tracing/structure/continuing-traces) |
+| Özel LLM span'leri için maliyetleri izlemek | [LLM maliyet izleme](/tr/tracing/cost-tracking) |
+| Serverless/CLI ortamında span'lerin gönderilmesini sağlamak | [Boşaltma ve kapatma](/tr/tracing/structure/flushing-and-shutdown) |

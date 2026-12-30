@@ -1,0 +1,125 @@
+---
+title: Pi gözlemlenebilirliği
+sidebarTitle: Pi
+description: "Her Pi kodlama ajanı oturumunu izleyin: her prompt, LLM çağrıları ve araç çağrılarıyla bir trace olur ve bir Laminar oturumu olarak gruplanır."
+---
+
+## Genel bakış
+
+Pi uzantısı, her yerel [Pi](https://pi.dev) kodlama ajanı oturumunu izler: her prompt, LLM çağrıları ve araç çalıştırmalarıyla birlikte tam bir trace olur ve Laminar'a gönderilir. Aynı Pi oturumundan gelen trace'ler tek bir Laminar [oturumunda](/tr/tracing/structure/sessions) gruplanır.
+
+Uzantı, Pi'nin kendi yaşam döngüsü olaylarına abone olur; böylece span'ler süreç içinde açılır ve kapanır. Trace'ler, çalıştırma hâlâ sürerken Laminar'da görünür.
+
+<Note>
+Bu sayfa Pi kodlama ajanını kapsar. Pi Durable SDK (`@earendil-works/pi-durable`) üzerine kurulu bir uygulamayı izlemek için [Pi Durable](/tr/integrations/pi-durable) sayfasına bakın.
+</Note>
+
+## Kurulum
+
+<Steps>
+<Step title="Yükleyiciyi çalıştırın">
+
+```bash
+npx lmnr-cli@latest plugin add pi
+```
+
+CLI sizi oturum açtırır (tarayıcı cihaz akışı), Pi trace'lerinizi alacak Laminar projesini seçmenizi sağlar, uzantı ve makinenizin adını taşıyan bir proje API anahtarı üretir, bunu `~/.config/lmnr/pi-extension.json` dosyasına yazar ve uzantıyı `pi install npm:@lmnr-ai/pi-extension` ile yükler.
+
+<Tip>
+Kodlama ajanı trace'leri için ayrı bir proje seçin; böylece uygulamanızın trace'leriyle karışmazlar. Kurulum geneldir ve dizinden bağımsızdır: `.lmnr/project.json` dosyasına veya `.env` dosyanıza asla dokunmaz.
+</Tip>
+
+</Step>
+<Step title="Pi'yi yeniden başlatın">
+
+Pi uzantıları başlangıçta yükler; uzantıyı etkinleştirmek için yeniden başlatın.
+
+</Step>
+<Step title="Pi'yi her zamanki gibi kullanın">
+
+Her prompt, seçtiğiniz projede bir trace olur. Gerçek zamanlı olarak düşmelerini izlemek için Laminar dashboard'unu açın.
+
+</Step>
+</Steps>
+
+<Note>
+**Laminar'ı kendi sunucunuzda mı barındırıyorsunuz?** Aynı komut örneğinizde de çalışır: frontend URL'nizi (kimlik doğrulama yayıncısı) ve API portunu içeren API URL'nizi geçirin:
+
+```bash
+npx lmnr-cli@latest plugin add pi \
+  --frontend-url https://laminar.example.com \
+  --base-url https://api.laminar.example.com
+```
+</Note>
+
+### Elle kurulum
+
+`lmnr-cli` kullanmak istemiyorsanız paketi Pi'nin kendi komutuyla yükleyin ve anahtarı ortamınıza ayarlayın:
+
+```bash
+pi install npm:@lmnr-ai/pi-extension
+export LMNR_PROJECT_API_KEY="..."
+```
+
+Anahtarı Laminar dashboard'unda **Settings → Project API Keys** altından alın (uzantıya ait olduğu belli olsun diye ayrı bir anahtar oluşturun).
+
+`pi install` paketi genel ayarlarınıza (`~/.pi/agent/settings.json`) ekler ve `~/.pi/agent/npm/` altına yükler. Bunun yerine geçerli projeye (`.pi/settings.json`) sınırlamak için `-l` ekleyin. Paketi `settings.json` dosyasına elle de ekleyebilirsiniz:
+
+```json ~/.pi/agent/settings.json
+{ "packages": ["npm:@lmnr-ai/pi-extension"] }
+```
+
+## Ne elde edersiniz
+
+Bir trace bir prompt'u kapsar. Pi, tek bir prompt için ajan döngüsünü birden fazla kez çalıştırabilir: otomatik yeniden deneme, otomatik sıkıştırma yeniden denemesi ve kuyruğa alınmış bir takip, her biri yeni bir geçiş başlatır. Her geçiş aynı trace'e düşer. İçinde model çağrısı başına bir LLM span'i ve araç çağrısı başına bir araç span'i alırsınız.
+
+Span'ler iş bittiğinde değil, iş başladığında açılır. Bir LLM span'i, Pi isteği modele verdiği anda açılır; böylece süresi gerçek çağrı gecikmesidir.
+
+## Pi uzantısını yapılandırın
+
+Uzantı yapılandırmasını, `lmnr-cli plugin add pi` tarafından yazılan `~/.config/lmnr/pi-extension.json` dosyasından okur:
+
+```json
+{ "projectApiKey": "...", "baseUrl": "https://api.lmnr.ai" }
+```
+
+`projectApiKey` zorunludur. `baseUrl` isteğe bağlıdır ve varsayılanı `https://api.lmnr.ai` değeridir; kendi sunucusunda barındıranlar bunu örneklerinin API URL'sine ayarlar (örneğin `http://localhost:8000`).
+
+Bu ortam değişkenleri ayarlandığında dosyanın üzerine yazar; bu, CI veya zaten yapılandırdığınız bir kabuk için kullanışlıdır. Uzantı fail-open çalışır: her iki kaynaktan da anahtar yoksa kendini kapatır ve Pi dokunulmadan çalışır. Trace'ler, varsa `lmnr-cli login` kimliğine atfedilir; trace'lere eklenen kullanıcı kimliğini geçersiz kılmak için `LMNR_USER_ID` ayarlayın.
+
+| Değişken | Varsayılan | Amaç |
+| --- | --- | --- |
+| `LMNR_PROJECT_API_KEY` | yapılandırma dosyası | Laminar proje API anahtarı. |
+| `LMNR_BASE_URL` | yapılandırma dosyası, yoksa `https://api.lmnr.ai` | Kendi sunucunuzda barındırılan dağıtımlar için Laminar API temel URL'si. |
+| `LMNR_USER_ID` | `lmnr-cli login` kimliği | Her trace'e eklenecek kullanıcı kimliği. |
+| `LMNR_MAX_CHARS` | `20000` | Span girdi ve çıktı değerleri için karakter sınırı. Sistem prompt'u bu boyutta kendi bütçesini alır; böylece bir turun girdisi sınırın yaklaşık iki katına ulaşabilir. |
+| `LMNR_DEBUG` | yok | Çalıştırmaları bir debugger oturumuna bağlamak ve bir günlük dosyası yazmak için `true` olarak ayarlayın. |
+
+## Debugger oturumları
+
+`LMNR_DEBUG=true` ayarlayın; her çalıştırma ayrıca bir Laminar [debugger oturumuna](/tr/debugger/introduction) katılır, böylece onu inceleyebilir ve yeniden oynatabilirsiniz. Laminar SDK oturum kimliğini şu sırayla çözer: `LMNR_DEBUG_SESSION_ID`, ardından `lmnr-cli debug session new` tarafından yazılan en yakın `.lmnr/debug-session.json`, ardından yeni bir kimlik.
+
+`LMNR_DEBUG=true` ayrıca `~/.pi/agent/lmnr-pi-extension.log` dosyasına günlük kaydını açar. Pi bir terminal UI'sidir; bu yüzden uzantı tanılama çıktısını asla stdout'a yazmaz. Trace'ler gelmediğinde o dosyayı okuyun.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Claude Code" href="/tr/integrations/claude-code">
+    Claude Code oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="Codex" href="/tr/integrations/codex">
+    Codex CLI oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="OpenCode" href="/tr/integrations/opencode">
+    OpenCode kodlama ajanı oturumlarını izleyin.
+  </Card>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="Pi Durable" href="/tr/integrations/pi-durable">
+    Pi Durable Harness çalıştırmalarını, model isteklerini ve araç çağrılarını yeniden başlatmalar boyunca izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

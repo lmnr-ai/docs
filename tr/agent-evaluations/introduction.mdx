@@ -1,0 +1,84 @@
+---
+title: Laminar ile gerçek ortamlarda ajan değerlendirmeleri
+sidebarTitle: Giriş
+---
+
+Ajan değerlendirmeleri, ajanınızı üretimde çalıştığı gibi uçtan uca test eder. Her değerlendirme vakası kendi konteynerinde çalışır. Konteynerde gerçek uygulamanız ve konuştuğu servisler bulunur; örneğin Postgres, ClickHouse veya simüle edilmiş bir Slack çalışma alanı. Servisler vakanın verisiyle seed edilir ve bu, belirli bir senaryoyu yeniden üretir.
+
+Bir veri kümesini tek bir Python dosyasında, `eval.py` içinde tarif edersiniz. Bu dosya imajı ve servisleri ayarlar, ajanı çalıştırır ve ajanın yaptığını notlar. Değerlendirmeleri [`lmnr-cli eval run`](/tr/agent-evaluations/running-evals) ile çalıştırırsınız; ya yerel olarak Docker üzerinde ya da Laminar'ın bulut sandbox'larında. Her çalıştırma, skorlarıyla birlikte ajanın [tam trace](/tr/platform/viewing-traces)'inin yanında Laminar'da görünür.
+
+<Note>
+Ajan değerlendirmeleri beta aşamasındadır. `lmnr-cli eval run` komutu, `eval.py` API'si ve klasör düzeni hâlâ değişebilir.
+</Note>
+
+## Ne yazarsınız
+
+Her veri kümesi için tek bir Python dosyası, `eval.py` yazarsınız. Bu dosya Laminar'ın Python SDK'sından bir runner sınıfı tutar. Uygulamanız herhangi bir dilde olabilir. Runner şunları bildirir:
+
+- **imaj**: uygulamanız ve bağımlılıkları. Tanımladığınız şeylerden oluşturulur. Dockerfile isteğe bağlıdır.
+- uygulamanızın konuştuğu **servisler**, örneğin Postgres veya simüle edilmiş bir Slack çalışma alanı. Her vaka bunları kendi verisiyle seed eder.
+- **`run()`**, uygulamanızı üretimin yaptığı gibi çağırır.
+- **`verify()`**, uygulamanın yaptığını notlar ve skorları döndürür.
+
+Her vaka, seed edilecek satırlar ve referans yanıt gibi vakanın verisini tutan bir klasördür. Vaka eklemek için yeni bir klasör eklersiniz; `eval.py` aynı kalır. Diğer dosyaları `lmnr-cli` üretir. Bkz. [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar). Çalıştırıp okuyabileceğiniz eksiksiz bir örnek proje için [hızlı başlangıç](/tr/agent-evaluations/quickstart) sayfasına bakın.
+
+## Ajan değerlendirmeleri ve LLM değerlendirmeleri
+
+Laminar'da, değerlendirmelerin neye baktığına göre iki değerlendirme yolu vardır:
+
+- **Ajan değerlendirmeleri** (bu bölüm) ajan için çalışan bir ortam kurar ve onu çalıştırır. Ardından tüm sonucu notlar: durum değişiklikleri ve ajanın yörüngesi.
+- **[LLM değerlendirmeleri](/tr/evaluations/introduction)** sürecinizdeki bir fonksiyonu `evaluate()` ile çağırır. Ardından değerlendirici fonksiyonlar çıktıyı hedef veriyle karşılaştırır.
+
+LLM değerlendirmeleri ajanlar için de işe yarar. Bir prompt, bir sınıflandırıcı veya kısa bir pipeline için çoğu zaman en hızlı seçenektir. Ajan araç kullandığında ve gerçek sistemler üzerinde işlem yaptığında ajan değerlendirmeleri daha uygun olur.
+
+| | LLM değerlendirmeleri | Ajan değerlendirmeleri |
+| --- | --- | --- |
+| Test edilen birim | Sürecinizdeki bir fonksiyon | Konteynerde uygulamanız ve servisleri |
+| Vaka verisi | Bir veri noktasında `data` / `target` | Vakaya özel dosyalar: bir referans yanıt ve servislere seed edilen veri |
+| Notlama | _Çıktı_ üzerinde değerlendirici fonksiyonlar | Ortaya çıkan durum, tam yörünge (trace) ve artifact'ler üzerinde bir `verify()` fonksiyonu |
+| Nerede çalışır | Makineniz veya CI | Yerel Docker, veya `--remote` ile Laminar sandbox'ları |
+| En uygun olduğu yer | Prompt'lar, tek LLM çağrıları, doğrudan çağırabildiğiniz pipeline'lar | Araçlı ajanlar, çok servisli uygulamalar, üretim hatalarını yeniden oynatma |
+
+İkisi aynı UI görünümlerini, [çalıştırma karşılaştırmasını](/tr/evaluations/comparing-runs) ve SQL erişimini paylaşır. İkisi de aynı projede birlikte durabilir.
+
+## Ajanı kendi ortamında neden değerlendirirsiniz
+
+Dünya üzerinde işlem yapan ajanlar için birim testleri zayıf bir uyumdur:
+
+- **Sonuç son mesajda değildir.** Ajanlar veritabanı satırları yazabilir ve çevrelerindeki dünyanın durumunu değiştirebilir. Yalnızca son mesajı notlamak, doğru şeyin gerçekten olup olmadığını kaçırır.
+- **Hatalar entegrasyondadır.** Aşağı akış servisleri geçici sorunlar yaşayabilir; ajanlar kendini toparlayabilir veya toparlamayabilir. Fixture'lar bu tür sorunları gizler.
+- **Üretim hatalarının tam bağlamı gerekir.** Bir hatayı yeniden üretmek, aynı konuşma ve veritabanı durumu demektir.
+
+Ajan değerlendirmeleri üçünü de karşılar. Her vaka, tüm yığının taze bir kopyasını alır: vakanın verisiyle seed edilmiş gerçek kodunuz ve servisleriniz.
+
+- **Yalıtım.** Her vaka kendi yığınını kendi verisiyle başlatır. Vakalar birbirine karışmaz, bu yüzden paralel ve herhangi bir sırada çalışabilirler.
+- **Tek klasörden yerel ve bulut.** `lmnr-cli eval run` denemeleri Docker'ınızda çalıştırır. Aynı değerlendirmeyi Laminar sandbox'larında, deneme başına bir sandbox ile çalıştırmak için `--remote` ekleyin.
+
+## Bir çalıştırma nasıl işler
+
+Kodunuzun yanında bir `evals/` klasörü tutarsınız. Vakalar git'te durabilir. Laminar'da bir [veri kümesi](/tr/datasets/overview) olarak da durabilirler; o zaman git yalnızca sabitlenmiş sürümlerin bir dosyasını tutar. `lmnr-cli eval run` çalıştırdığınızda şunları yapar:
+
+1. `eval.py` dosyasını okur ve imajı, servisler kurulu olarak, geçerli kaynak ağacınızdan oluşturur.
+2. Deneme başına bir konteyner başlatır. İçinde servisleri başlatır, migration'larını çalıştırır ve onları vakanın verisiyle seed eder.
+3. `run()` çalıştırır. Uygulamanızı bir giriş noktası üzerinden çağırır; ideal olarak zaten var olan bir giriş noktası.
+4. `verify()` çalıştırır ve döndürdüğü ödülleri denemenin skorları olarak kaydeder.
+5. Uygulamanın LLM ve araç çağrılarını denemenin trace'ine ekler, böylece başarısız skorları inceleyebilirsiniz.
+
+Bir veri kümesinin tüm çalıştırmaları tek bir değerlendirme grubunda grafiğe dökülür. [Kavramlar](/tr/agent-evaluations/concepts) bir denemeyi adım adım anlatır ve her parçayı Laminar'da gördüğünüz şeye eşler.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" href="/tr/agent-evaluations/quickstart" icon="play">
+    Kodlama ajanınızın kurmasını sağlayın veya örnek veri kümesini çalıştırın.
+  </Card>
+  <Card title="Kavramlar" href="/tr/agent-evaluations/concepts" icon="boxes">
+    Veri kümeleri, vakalar, runner ve denemeler, ve bunların Laminar'a nasıl eşlendiği.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Hataları Sinyaller ile izleyin" href="/tr/signals/introduction" icon="radar">
+    Vakaya dönüştürmeye değer üretim trace'lerini bulun.
+  </Card>
+</CardGroup>

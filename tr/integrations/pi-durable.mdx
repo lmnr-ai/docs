@@ -1,0 +1,277 @@
+---
+title: Pi Durable gözlemlenebilirliği
+sidebarTitle: Pi Durable
+description: "Pi Durable Harness çalıştırmalarını izleyin: her model isteği ve araç çağrısıyla çalıştırma başına bir trace; yeniden başlatmadan sonra aynı trace'te devam eder."
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry yerel bir gözlemlenebilirlik platformudur. Laminar TypeScript SDK'sında tek bir `Laminar.initialize()` çağrısıyla her [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable) çalıştırmasını, model isteğini ve araç çağrısını izleyin, hata ayıklayın ve takip edin. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+Pi Durable (`@earendil-works/pi-durable`), `@earendil-works/pi-ai` üzerine kurulu dayanıklı bir ajan harness'idir. Konuşmalar, model turları ve araç çağrıları çalışmadan önce depolamaya yazılır; böylece çalıştırmanın ortasında ölen bir süreç, depolamayı yeniden açtığında işi kaldığı yerden alır. Laminar, çalıştırmayı bu yeniden başlatma boyunca izler: devam eden iş, farklı bir süreçte bitse bile çalıştırmanın başladığı trace'e düşer.
+
+Laminar'ın yakaladıkları:
+
+- Çalıştırma başına bir trace; kullanıcının girdisini ve nihai yanıtı veya çalıştırma yanıtsız bittiğinde hatayı tutan bir kök span (`pi.run`) ile.
+- Model isteği başına bir LLM span'i (`pi.chat`): gönderildiği haliyle mesajlar, sistem prompt'u, araç tanımları, model, token sayıları ve maliyet dahil.
+- Araç çağrısı başına, aracın adını taşıyan bir TOOL span'i; argümanları ve sonucuyla.
+- Ayarladığınız oturum kimliği (varsayılan olarak Pi'nin konuşma başına oturum kimliği), kullanıcı kimliği ve metadata.
+
+<Note>
+Bu sayfa, kendi uygulamanıza gömdüğünüz Pi Durable SDK'yı kapsar. Terminalinizdeki Pi kodlama ajanını izlemek için [Pi](/tr/integrations/pi) sayfasına bakın.
+</Note>
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`@lmnr-ai/lmnr >= 0.8.57` ve `@earendil-works/pi-durable >= 1.4.0` (1.x) gerektirir.
+
+```bash
+npm install @lmnr-ai/lmnr @earendil-works/pi-durable @earendil-works/pi-ai @earendil-works/chord
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+<GetProjectApiKey />
+
+</Step>
+<Step title="Laminar'ı pi-durable modülüyle başlatın">
+
+İlk `Harness.open()` çağrısından önce pi-durable modülünü `Laminar.initialize()` fonksiyonuna geçirin. Laminar, `Harness.open` fonksiyonunu yamalar; böylece açtığınız her Harness, Laminar telemetrisini alır ve Laminar uzantısı, kayıt defterinde zaten bulunan uzantılardan sonra yüklenir. Kodunuzun geri kalanı olduğu gibi kalır.
+
+```typescript {5,8,10,60}
+import 'dotenv/config';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createModels } from '@earendil-works/pi-ai/models';
+import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import * as piDurable from '@earendil-works/pi-durable';
+import { AssistantEntry, createRegistry, Harness } from '@earendil-works/pi-durable';
+import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { Laminar } from '@lmnr-ai/lmnr';
+
+Laminar.initialize({ instrumentModules: { piDurable } });
+
+const context = BACKGROUND_CONTEXT;
+
+const weather = {
+  name: 'get_weather',
+  description: 'Get the current weather in a city',
+  parameters: {
+    type: 'object',
+    properties: { city: { type: 'string' } },
+    required: ['city'],
+  },
+  execute: async ({ city }) => ({
+    output: [{ type: 'text', text: `Sunny and 22°C in ${city}` }],
+  }),
+};
+
+const app = {
+  name: 'weather-app',
+  tools: [weather],
+  sections: [{ key: 'preamble', render: () => 'You are a concise weather assistant.', tag: false }],
+};
+
+const registry = createRegistry();
+registry.install(app);
+
+const models = createModels();
+models.setProvider(openaiProvider());
+
+const harness = await Harness.open(
+  await openNodeSqliteStorage('./session.sqlite'),
+  { models, registry },
+  context,
+);
+
+const root = await harness.root(context, {
+  agent: { model: { provider: 'openai', modelId: 'gpt-5.6-terra' } },
+});
+
+const submission = await root.submit(
+  { type: 'input', content: "What's the weather in Paris?" },
+  context,
+);
+const settled = await submission.wait(context);
+if (settled.status === 'done' && settled.type === 'input') {
+  const answer = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+  console.log(answer?.model?.[0]);
+}
+
+await harness.close(context);
+await Laminar.shutdown();
+```
+
+Bu çalıştırma bir trace üretir: soru ve yanıtı taşıyan bir `pi.run` kökü, `get_weather` çağrısını yapan istek için bir `pi.chat` span'i, bir `get_weather` TOOL span'i ve nihai yanıt için ikinci bir `pi.chat` span'i.
+
+</Step>
+</Steps>
+
+pi-durable yalnızca ESM'dir; bu yüzden içe aktarıldığında Laminar onu yamalayamaz: modülü yukarıdaki gibi `instrumentModules` ile geçirin. Yamanın kenara çekildiği birkaç durum:
+
+- Bir Harness'i kendi `telemetry` değerinizle açarsanız Laminar o Harness'e dokunmaz.
+- Kayıt defterinde Laminar'a ait olmayan, `@lmnr-ai/lmnr` adlı bir uzantı zaten varsa Laminar bir uyarı kaydeder ve onu yerinde bırakır.
+- Next.js ile `@earendil-works/pi-durable` paketini `serverExternalPackages` listesine ekleyin. Paketlendiğinde uygulamanızın çalıştırdığı kopya, Laminar'ın yamaladığı kopya olmaz.
+
+Bir konuşma uzantılarını açıkça seçiyorsa (`settings.extensions` veya `configure({ extensions: [...] })`), Laminar uzantısı o listede olmadığı için LLM ve TOOL span'leri eksik kalır. Aşağıdaki `laminarPiDurable()` fonksiyonunu kullanın ve `lmnr.extension` öğesini listeye ekleyin.
+
+## laminarPiDurable() ile kullanıcı kimliği, metadata veya span adları ayarlama
+
+`instrumentModules`, her Harness'i varsayılan ayarlarla izler. Trace'lerinize bir kullanıcı kimliği veya metadata ayarlamak, span'leri yeniden adlandırmak veya Laminar uzantısının nereye gideceğini denetlemek için Laminar'ı `laminarPiDurable()` ile kendiniz bağlayın. İki şey döndürür ve Harness her ikisine de ihtiyaç duyar:
+
+- `lmnr.telemetry`, `Harness.open({ telemetry })` çağrısına gider. Her çalıştırmaya trace'ini verir ve o trace'i yeniden başlatmalar boyunca taşır.
+- `lmnr.extension` kayıt defterine gider. Kancaları LLM ve TOOL span'lerini kaydeder.
+
+```typescript {1,3-6,10,14}
+import { Laminar, laminarPiDurable } from '@lmnr-ai/lmnr';
+
+const lmnr = laminarPiDurable({
+  userId: 'user-123',
+  metadata: { app: 'weather-bot' },
+});
+
+const registry = createRegistry();
+registry.install(app);
+registry.install(lmnr.extension); // install Laminar's extension last
+
+const harness = await Harness.open(
+  await openNodeSqliteStorage('./session.sqlite'),
+  { models, registry, telemetry: lmnr.telemetry },
+  context,
+);
+```
+
+`Laminar.initialize()` fonksiyonunu her zamanki gibi, `instrumentModules` olmadan çağırın. `instrumentModules` değerini de tutarsanız Laminar bu Harness üzerinde kendi telemetrisini görür ve onu yeniden yamalamaz.
+
+`lmnr.extension` öğesini diğer her uzantıdan sonra yükleyin veya listede en sona koyun. Pi, her `beforeRequest` kancasına, ondan önceki kancaların değiştirdiği haliyle mesajları geçirir; bu yüzden LLM span'i modele tam olarak neyin gönderildiğini yalnızca Laminar kancası en son çalıştığında gösterir.
+
+Uzantının adı `@lmnr-ai/lmnr` olur. Pi'nin `registry.install` çağrısı, aynı ada sahip yüklü bir uzantının yerine geçer; bu yüzden kendi uzantılarınızdan birine bu adı vermeyin.
+
+### Seçenekler
+
+```typescript
+const lmnr = laminarPiDurable({
+  sessionId: (conversation) => `chat-${conversation.conversationId}`, // default: Pi's session ID
+  userId: 'user-123',
+  metadata: { app: 'support-bot', env: 'prod' },
+  spanNames: { run: 'support.run', llm: 'support.llm' },
+  systemPrompt: 'You are a support assistant.',
+});
+```
+
+- `sessionId`: bir dize veya konuşmanın bir fonksiyonu. Varsayılanı, Pi'nin konuşma başına tuttuğu oturum kimliğidir; böylece bir konuşmadaki her çalıştırma aynı Laminar [oturumuna](/tr/tracing/structure/sessions) düşer.
+- `userId`: bir dize veya konuşmanın bir fonksiyonu.
+- `metadata`: her trace'e eklenen anahtar-değer çiftleri. [metadata](/tr/tracing/structure/metadata) sayfasına bakın.
+- `spanNames`: `{ run, llm, tool }`. Varsayılanlar `pi.run`, `pi.chat` ve aracın adıdır.
+- `systemPrompt`: LLM span'lerinde Pi'nin gönderdiği sistem prompt'u yerine bu sistem prompt'unu bildirin.
+- `projectApiKey` veya `tracerProvider`: Pi Durable trace'lerini uygulamanızın geri kalanından farklı bir projeye gönderin. Bu durumda `Laminar.initialize()` gerekmez; süreç çıkmadan önce `await lmnr.shutdown()` çağırın.
+
+## Yeniden başlatmadan sonra devam eden çalıştırmalar
+
+Süreç çalıştırmanın ortasında durduğunda ve yeni bir süreç depolamayı yeniden açtığında Pi, çalıştırmayı son kontrol noktasından devam ettirir. Laminar telemetrisi, çalıştırmanın trace bağlamını Pi'nin kaydettiği her gönderim ve görevle birlikte saklar; böylece devam eden model istekleri ve araç çağrıları özgün trace'e düşer ve çalıştırmayı hangi süreç bitirirse bitirsin trace'in tek bir `pi.run` kökü olur. Durdurma nedeniyle işi yarıda kesilen span'ler yarım dışa aktarılmak yerine düşürülür; Pi'nin yeniden gönderdiği bir istek yeni bir `pi.chat` span'i olarak görünür.
+
+Yeni sürecin Harness'inde de Laminar olmalıdır; `instrumentModules` veya `laminarPiDurable()` ile.
+
+Pi'nin kendi `pi.durable.*` telemetri span'leri dışa aktarılmaz. Model istekleri izleme bastırılmış olarak çalışır; böylece Laminar'ın OpenAI, Anthropic ve Google GenAI enstrümantasyonları, pi-ai'nin yaptığı SDK çağrıları için ikinci bir LLM span'i kaydetmez.
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açın; varsayılan görünüm transcript'tir: üstte kullanıcının girdisi, yanıtının bir önizlemesiyle her model turu ve çalıştırmanın yaptığı sırayla argümanları ve sonucuyla her araç çağrısı. Span bazında yapıyı görmek istediğinizde ağaç görünümüne geçin.
+
+Trace deneyimi hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan ihtiyaç duyduğu aracı çağırmadan ne sıklıkla yanıt veriyor, hangi çalıştırmalar yanıtsız bitiyor, hangi konuşmalar aynı araç çağrısında döngüye giriyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe yayarak doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları **[sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts)**.
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Pi Durable trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- **[SQL düzenleyici](/tr/platform/sql-editor)** trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için.
+- **SQL API** betiklerden ve işlem hatlarından programatik erişim için.
+- **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`) terminalden sorgular için.
+- **[MCP sunucusu](/tr/platform/mcp)** Laminar'ı Claude Code, Cursor veya Codex'ten sorgulamak için.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin, Harness'i açan süreçte ayarlandığını doğrulayın.
+    - `instrumentModules` ile ilk `Harness.open()` çağrısından önce `Laminar.initialize()` çağırın ve paketleyicinizin `@earendil-works/pi-durable` paketini paketlemediğini kontrol edin.
+    - `laminarPiDurable()` ile `Harness.open()` çağrısına `telemetry: lmnr.telemetry` geçirin. Bu olmadan Laminar kancaları bir kez uyarı kaydeder ve hiçbir şey kaydetmez.
+    - Tamponlanmış span'lerin gönderilmesi için süreç çıkmadan önce `await Laminar.shutdown()` (veya `projectApiKey` ile `await lmnr.shutdown()`) çağırın.
+  </Accordion>
+  <Accordion title="Bir pi.run kökü görüyorum ama LLM veya TOOL span'i yok">
+    Laminar telemetrisi Harness üzerindedir ama uzantısı çalışmaz.
+    - Konuşma uzantılarını açıkça seçiyorsa (`settings.extensions` veya `configure({ extensions: [...] })`), `laminarPiDurable()` kullanımına geçin ve `lmnr.extension` öğesini o listeye ekleyin.
+    - `laminarPiDurable()` ile `lmnr.extension` öğesinin kayıt defterine yüklendiğini kontrol edin.
+  </Accordion>
+  <Accordion title="LLM span'leri, başka bir uzantının istekte yaptığı değişikliği göstermiyor">
+    Laminar uzantısı o uzantıdan önce çalışıyor. `instrumentModules` ile uzantılarınızı `Harness.open()` öncesinde yükleyin. `laminarPiDurable()` ile `lmnr.extension` öğesini en son yükleyin.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken örneğinizin `baseUrl` değerini ve portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```typescript
+    Laminar.initialize({
+      baseUrl: 'http://localhost',
+      httpPort: 8000,
+      grpcPort: 8001,
+    });
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, kullanıcı kimlikleri, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Pi" href="/tr/integrations/pi">
+    Terminalinizdeki Pi kodlama ajanını tek komutluk bir uzantı kurulumuyla izleyin.
+  </Card>
+  <Card title="eve" href="/tr/integrations/eve">
+    eve dayanıklı ajanlarını, turlarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Mastra" href="/tr/integrations/mastra">
+    Mastra ajanlarını ve iş akışlarını TypeScript'te izleyin.
+  </Card>
+  <Card title="Temporal" href="/tr/integrations/temporal">
+    Temporal iş akışları olarak çalışan ajanları izleyin.
+  </Card>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    Next.js ve Node.js'te `generateText` ve `streamText` çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

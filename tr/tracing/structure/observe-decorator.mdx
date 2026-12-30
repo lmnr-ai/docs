@@ -1,0 +1,82 @@
+---
+title: Fonksiyonları izleyin
+---
+
+`@observe` dekoratörü (Python) veya `observe()` sarmalayıcısı (TypeScript), bir fonksiyonu izlemenin en basit yoludur. Otomatik olarak:
+
+- Fonksiyon çağrıldığında bir span oluşturur
+- Span'i fonksiyonun adıyla (veya verdiğiniz özel bir adla) adlandırır
+- Girdi argümanlarını ve dönüş değerlerini yakalar
+- Fonksiyon döndüğünde span'i sonlandırır
+- Fonksiyon hata fırlatırsa istisnaları kaydeder
+
+## Observe ne zaman kullanılır
+
+`@observe` / `observe()` kullanın:
+
+- Bir fonksiyon çağrısını izlemek istediğinizde
+- Otomatik girdi/çıktı yakalama istediğinizde
+- Fonksiyona dayalı kararlı bir span adı (veya açık bir ad) istediğinizde
+- Aşağı akış işini (LLM çağrıları, araç çağrıları, veritabanı çağrıları) gruplayan bir üst span istediğinizde
+
+## İç içe geçme davranışı
+
+Gözlemlenen fonksiyonlar otomatik olarak iç içe geçer. A fonksiyonu B fonksiyonunu çağırıyorsa ve her ikisi de gözlemleniyorsa, B'nin span'i A'nın span'inin çocuğu olur. Bu, bağlam yayılımı yoluyla olur: Laminar "geçerli" span'i izler ve yeni span'leri ona bağlar.
+
+Gözlemlenen bir fonksiyonun içinde ek span'ler de oluşturabilirsiniz. Bu span'ler, gözlemlenen fonksiyonun span'inin çocukları olur.
+
+<Frame caption="Trace görünümünde iç içe span'ler">
+  <img src="/images/nested-trace.png" alt="Gözlemlenen fonksiyon çağrıları için iç içe span'leri gösteren trace görünümü" />
+</Frame>
+
+---
+
+## Örnek
+
+Sahip olduğunuz bir fonksiyonu sarın; böylece aşağı akış span'leri (LLM çağrıları, araçlar vb.) içinde iç içe geçmiş bir üst işlem olarak görünsün.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    const answerQuestion = (question: string) =>
+      observe({ name: 'answerQuestion' }, async () => {
+        const response = await openai.chat.completions.create({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: question }],
+        });
+        return response.choices[0].message.content;
+      });
+
+    await answerQuestion('What is the capital of France?');
+    ```
+
+    Ayrıca bakın: [`observe(options, fn, ...args)`](/tr/sdk/observe#ts-observe)
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import observe
+
+    @observe()
+    def answer_question(question: str) -> str:
+        response = openai.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": question}],
+        )
+        return response.choices[0].message.content
+
+    answer_question("What is the capital of France?")
+    ```
+
+    Ayrıca bakın: [`@observe()`](/tr/sdk/observe#py-observe)
+  </Tab>
+</Tabs>
+
+## Laminar arayüzünde
+
+- Gözlemlenen fonksiyon bir span olarak görünür (çoğu zaman trace'in kök span'i).
+- İçindeki otomatik enstrümante edilmiş iş (LLM çağrıları, vektör veritabanı çağrıları vb.) alt span'ler olarak görünür.
+- Fonksiyon argümanları span girdisi olarak, dönüş değeri ise span çıktısı olarak kaydedilir (kaydı kapatmadığınız veya geçersiz kılmadığınız sürece).
+
+Bir fonksiyonun yalnızca bir kısmını izlemek (veya blokları koşullu olarak izlemek) istiyorsanız [Kodunuzun parçalarını izleyin](/tr/tracing/structure/manual-span-creation) sayfasına bakın.

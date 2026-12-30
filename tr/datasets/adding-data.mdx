@@ -1,0 +1,58 @@
+---
+sidebarTitle: Veri ekleme
+title: Laminar veri kümelerine veri ekleme
+---
+
+Veri noktalarını dosyadan veya tek tek elle ekleyebilirsiniz.
+
+## 1. Bir span'den dışa aktarma
+
+Bir span'i hem Traces hem de Evaluation traces içinden veri noktası olarak dışa aktarabilirsiniz. Bunu yapmak için
+bir span seçin, span görünümünün üstündeki span adına tıklayarak eylem menüsünü açın ve **Add to dataset** seçeneğini seçin.
+
+Dışa aktarmak istediğiniz veri kümesini seçin ve "Add to dataset" düğmesine tıklayın.
+
+Bu işlem, veri noktasının `data` alanını span girdisiyle,
+`target` alanını ise span çıktısıyla doldurur.
+
+<img src="/images/datasets/export-span.png" alt="Span'i veri kümesine dışa aktarma" />
+
+<Tip>
+Bir span çıktısını veri noktası olmadan önce incelemek veya düzeltmek için aynı menüden bunun yerine **Add to labeling queue** seçeneğini seçin. Bir inceleyici kuyrukta `target` değerini düzenleyebilir ve onaylanan öğeyi bir veri kümesine gönderebilir. Bkz. [Etiketleme kuyrukları](/tr/queues/quickstart#bir-span’den).
+</Tip>
+
+## 2. Dosya yükleme
+
+Yapılandırılmış bir dosyadan veri noktası yükleyebilirsiniz.
+
+Bunun için veri kümesini açın, sayfanın üstündeki **Import file** düğmesine tıklayın ve dosyayı seçin.
+
+### Dosya biçimi
+
+Desteklenen dosya biçimleri: `.csv`, `.json`, `.jsonl`. Biçimi dosya uzantısına göre çıkarırız.
+
+- csv: **başlık zorunludur**, varsayılan ayırıcı ve asgari tırnaklama varsayılır.
+Bir satırda boş bir değer varsa veya başlıklardan daha az değer varsa, eksik değerler boş dizelerle doldurulur.
+- json: dosya veri noktalarından oluşan **tek bir dizi** içermelidir.
+- jsonlines: her satır bir veri noktası içermelidir.
+
+Her veri noktası için önce anahtar-değer nesnesini oluşturur, ardından aşağıdaki kurallara göre ayrıştırırız:
+1. Anahtarlar `"data"`, `"target"`, `"metadata"` ve `"id"` ise bunları ilgili alanlara yerleştiririz.
+     - `"id"` değerini UUID olarak ayrıştıramazsak yeni rastgele bir UUID atarız.
+2. Aksi halde tüm anahtarlar ve değerler `"data"` içine gider.
+
+Dosya ayrıştırılırken bir hata olursa hiçbir veri noktası eklenmez.
+Dosyadaki tek bir değer biçime uymuyorsa sessizce yok sayılır.
+
+## 3. Elle ekleme
+
+Veri kümesini açın ve sayfanın üstündeki **Add row** düğmesine tıklayın.
+`data` alanı içeren geçerli bir JSON olduğu sürece herhangi bir değer girebilirsiniz.
+
+<img src="/images/datasets/manual-add-dp.png" alt="Veri noktası ekleme" />
+
+## 4. Bir kuyrukla zenginleştirme
+
+Mevcut veri noktalarını düzenleyerek veya kuyrukları kullanarak span verisini kopyalayarak yeni veri noktaları oluşturabilirsiniz.
+
+İnsanlar daha sonra kuyruktaki veri noktalarını düzenleyip bunları aynı veri kümesinde veya yeni bir veri kümesinde yeni veri noktaları olarak kaydedebilir. [Kuyruklar hakkında daha fazla bilgi](/tr/queues/quickstart).

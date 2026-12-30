@@ -1,0 +1,310 @@
+---
+title: Özel LLM sağlayıcıları ve API anahtarları için LLM profilleri
+sidebarTitle: LLM profilleri
+---
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry yerlisi bir gözlemlenebilirlik platformudur. Bir **LLM profili**, bir sağlayıcıyı, onun kimlik bilgilerini ve kullanmak istediğiniz modellerin listesini çalışma alanı düzeyinde tek bir kayıtta toplar. Profiller, [playground](/tr/playground)'un üzerinde çalıştığı şeydir ve kendi sunucunda barındırılan dağıtımlarda [Signals](/tr/signals/introduction)'ın üzerinde çalıştığı şeydir. Birinci taraf bir sağlayıcı (OpenAI, Anthropic, Google Gemini, Groq, Mistral, AWS Bedrock, Azure AI Foundry) için bir profil ekleyin veya birini, kendi barındırdığınız bir model dahil herhangi bir OpenAI uyumlu gateway'e yönlendirin.
+
+<Frame caption="Çalışma alanı ayarları: her biri sunduğu modellerle üç LLM profili">
+  <img src="/images/platform/llm-profiles-list.png" alt="Modelleriyle bir OpenAI, Anthropic ve özel gateway profili listeleyen LLM profiles ayar sayfası" />
+</Frame>
+
+Profiller **çalışma alanı kapsamlıdır**: birini bir kez oluşturun, çalışma alanındaki her proje onu kullanabilir. Herhangi bir çalışma alanı üyesi profil ekleyebilir, düzenleyebilir ve silebilir.
+
+## Bir profil oluşturun
+
+<Steps>
+  <Step title="LLM profiles sayfasını açın">
+    **Workspace settings** altındaki **Settings > LLM profiles** sayfasına gidin ve **Profile** düğmesine tıklayın.
+  </Step>
+  <Step title="Adlandırın ve bir sağlayıcı seçin">
+    Ad, profilin playground ve Signal seçicilerinde nasıl göründüğüdür ve çalışma alanında benzersiz olmalıdır. Sağlayıcıyı seçin, ardından istediği alanları doldurun. Her birinin neye ihtiyaç duyduğu için aşağıdaki [Sağlayıcılar](#sağlayıcılar) bölümüne bakın.
+
+    <Frame caption="Profil formu: üstte sağlayıcı kimlik bilgileri, altta model listesi, solda Test connection">
+      <img src="/images/platform/llm-profile-form.png" alt="Ad, sağlayıcı, API anahtarı ve model listesi alanları olan yeni LLM profili yan sayfası" />
+    </Frame>
+  </Step>
+  <Step title="Modelleri listeleyin">
+    Bu profilin sunmasını istediğiniz her modeli, sağlayıcının beklediği gibi yazarak ekleyin (`gpt-5-mini`, `claude-sonnet-4-5-20250929`, `anthropic.claude-sonnet-4-5-20250929-v1:0`). Laminar bir model kataloğu getirmez: yazdığınız liste, playground ve Signal seçicilerinin gösterdiği listedir. Profil başına en az bir, en fazla 64 model.
+  </Step>
+  <Step title="Bağlantıyı test edin">
+    **Test connection**, formdaki kimlik bilgileriyle listedeki her model için küçük bir istek gönderir ve model başına gidiş dönüşü bildirir. Sağlayıcının reddettiği bir model (yanlış ad, erişim yok, hatalı anahtar) sağlayıcının kendi hatasını gösterir; böylece kaydetmeden önce düzeltebilirsiniz.
+  </Step>
+  <Step title="Kaydedin">
+    **Create** düğmesine tıklayın. Profil, çalışma alanındaki her projede hemen seçilebilir.
+  </Step>
+</Steps>
+
+## Sağlayıcılar
+
+Bir profil, bir sağlayıcı ve bir kimlik bilgisi kümesidir. OpenAI, Azure AI Foundry ve özel OpenAI uyumlu gateway'ler için ayrıca **API shape** seçin; bu, dağıtımlarınızın konuştuğu uç noktadır.
+
+| Sağlayıcı | API shape | Alanlar |
+|---|---|---|
+| **OpenAI** | Chat Completions veya Responses API | API anahtarı |
+| **Anthropic** | - | API anahtarı |
+| **Google Gemini** | - | API anahtarı |
+| **Groq** | - | API anahtarı |
+| **Mistral** | - | API anahtarı |
+| **AWS Bedrock** | - | AWS bölgesi, ardından ya gizli erişim anahtarıyla bir erişim anahtarı kimliği ya da bir Bedrock API anahtarı (bearer token) |
+| **Azure AI Foundry** | Chat Completions, Responses API veya Anthropic Messages | API anahtarı, artı ya kaynak adı (`https://<name>.services.ai.azure.com` içindeki `<name>`) ya da tam bir taban URL. İsteğe bağlı API sürümü |
+| **Custom (OpenAI-compatible)** | Chat Completions veya Responses API | Taban URL, API anahtarı ve istediğiniz sayıda özel üst bilgi |
+
+Daha az açık olanlar hakkında birkaç not:
+
+- **API shape, model ile aynı şey değildir.** Çağırdığınız dağıtımın veya gateway'in konuştuğu şekli seçin. OpenAI, Azure AI Foundry veya Custom içinde şekli değiştirmek saklanan kimlik bilgilerini korur.
+- **Bedrock**, birini kullandığınızda çıkarım profili öneki dahil uzun biçimli model kimlikleri alır (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`).
+- **Custom**, OpenAI Chat Completions ve Responses API'yi destekler. Ona API kökünü verin; Laminar seçilen şekil için `/chat/completions` veya `/responses` ekler. Üst bilgi adları profille saklanır, üst bilgi değerleri sır olarak saklanır. Bu, vLLM, bir proxy arkasındaki Ollama, LiteLLM, OpenRouter, dahili bir gateway veya başka herhangi bir OpenAI uyumlu uç nokta için seçenektir.
+
+## Kimlik bilgileri nasıl saklanır
+
+Bir profildeki her sır (API anahtarları, AWS gizli erişim anahtarları, bearer token'lar, özel üst bilgi değerleri) beklerken şifrelenir ve **yalnızca yazılır**. Okumalar değer yerine maskelenmiş bir ipucu döndürür: `sk-***********kEA` veya kısa bir değer için tamamen yıldızlı, artı varsa özel üst bilgilerin adları. Bu, bir profilin hangi anahtarı tuttuğunu söylemeye yeter ve onu yeniden kullanmaya asla yetmez.
+
+Sırlar yalnızca yazıldığı için bir profili düzenlemek onları yeniden yazmayı gerektirmez. Bir sır alanını boş bırakın, saklanan değer korunur; döndürmek için yeni bir değer yazın. Aynı kural API üzerinden de geçerlidir: atlanan bir sır saklananı korur.
+
+<Note>
+  Kendi sunucunda barındırılan dağıtımlarda profil sırları kendi `AEAD_SECRET_KEY` değerinizle şifrelenir; proje API anahtarlarını şifreleyen aynı anahtar. Bkz. [Kendi sunucunda barındırma yapılandırması](/tr/self-hosting/configuration).
+</Note>
+
+## Playground'u bir profil üzerinde çalıştırın
+
+Playground'un model seçicisi çalışma alanının profillerinden kurulur: profil başına bir alt menü, o profilin modellerini listeler. Bir profil ve model seçin; çalıştırma o profilin kimlik bilgilerini kullanır.
+
+<Frame caption="Playground model seçici: profil başına bir alt menü, modeller girdiğiniz gibi listelenir">
+  <img src="/images/platform/llm-profile-playground-select.png" alt="Alt menülerde modelleriyle LLM profillerini gösteren Playground model açılır listesi" />
+</Frame>
+
+Profili olmayan bir çalışma alanı, seçicinin yerinde ayarlara bir bağlantıyla **No LLM profiles configured** bildirimi alır. İzlenen bir LLM span'indeki **Experiment in playground**, playground'u yalnızca profillerinizden biri o span'in modelini birebir listeliyorsa bir profile bağlar; aksi halde span'in geri kalanı (iletiler, araçlar, parametreler) kopyalanır ve modeli siz seçersiniz.
+
+Bir profili silmek veya ondan bir modeli kaldırmak, onu kullanan herhangi bir playground'daki o seçimi temizler. Playground **Select model** ile ve geri kalan her şey olduğu gibi yeniden açılır.
+
+## Signals'ı bir profil üzerinden yönlendirin
+
+<Note>
+  Bir Signal için profil seçmek **kendi sunucunda barındırılan dağıtımlarda** kullanılabilir. Laminar Cloud'da Signals, Laminar'ın kendi modeli üzerinde çalışır ve bir profil dahil değildir. Bir model anahtarı vermezsiniz, ancak Signal çalıştırmaları token kullanımına göre faturalandırılır: bkz. [Signals nasıl faturalandırılır](/tr/signals/introduction#sinyaller-nasıl-faturalandırılır).
+</Note>
+
+Kendi sunucunda barındırılan bir dağıtımda her [Signal](/tr/signals/introduction) bir profil ve onun modellerinden biri üzerinde çalışır. Signal formunun **LLM** bölümü bu çifti tutar:
+
+<Frame caption="Signal formunun LLM bölümü: solda profil, sağda modellerinden biri">
+  <img src="/images/platform/llm-profile-signal-section.png" alt="LLM profili ve model seçimlerini gösteren Signal oluşturma çekmecesi" />
+</Frame>
+
+- **Yeni Signals bir profil ve bir model seçmelidir.** Çalışma alanında tam olarak bir profil varsa ilk modeliyle önceden seçilir. Hiç profil yoksa seçici **No profiles yet** okur ve siz bir tane ekleyene kadar Signal oluşturulamaz.
+- **Profilleri eklemeden önce oluşturulan Signals**, sunucunun `LLM_PROVIDER` ortam yapılandırmasında çalışmaya devam eder. Form bunları işaretler; böylece onları bir profile taşıyabilirsiniz; bir Signal bir profile işaret ettikten sonra ortam kimlik bilgilerine dönüş yoktur.
+- **Kötü bir profil çalıştırmayı görünür şekilde başarısız kılar.** İptal edilmiş bir anahtar, erişimini kaybettiğiniz bir model veya silinmiş bir profil, Signal çalıştırmasını sağlayıcının hatası ve profil adıyla başarısız kılar; böylece Signal'in **Overview > Runs** bölümü sonsuza kadar yeniden denemek yerine neyi düzelteceğinizi söyler.
+
+Bir profili silmek veya bir modeli kaldırmak, **bir Signal onu kullanırken reddedilir**. Önce o Signals'ı yeniden yönlendirin veya silin. Bu, aynı silmenin yalnızca seçimi temizlediği playground'un tersidir.
+
+Kendi sunucunda barındırılan bir dağıtımdaki diğer yapay zeka özellikleri (trace ile sohbet, yapay zeka ile SQL) hâlâ sunucunun `LLM_PROVIDER` ve `LLM_API_KEY` değerlerini kullanır. Profiller bunların yerini almaz. Bkz. [Kendi sunucunda barındırma yapılandırması](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı).
+
+### Kendi sunucunda barındırılan Signals'ı Laminar Cloud modelinde çalıştırın
+
+Kendi sunucunda barındırılan bir dağıtım, Signal LLM çağrılarını Laminar Cloud'a gönderebilir ve bunları Cloud Signals'ın kullandığı aynı model olan [flow-1](https://laminar.sh/blog/flow-1) üzerinde çalıştırabilir. Trace'leriniz, çalıştırmalarınız ve olaylarınız sizin dağıtımınızda kalır. Cloud yalnızca bir Signal çalıştırmasının yaptığı model isteklerini alır; bunlar Signal'in okuduğu bir trace'in parçalarını içerir, diğer herhangi bir barındırılan sağlayıcıdaki gibi. Bu, **Scale** planında bir Laminar Cloud çalışma alanı gerektirir.
+
+<Steps>
+  <Step title="Laminar Cloud'da bir proje API anahtarı oluşturun">
+    Scale çalışma alanınıza ait bir projede **Settings > Project API keys** sayfasını açın ve bir proje API anahtarı oluşturun. Normal bir anahtar kullanın: yalnızca alım anahtarı uç noktayı çağıramaz.
+  </Step>
+  <Step title="Kendi sunucunda barındırılan dağıtımınıza bir profil ekleyin">
+    Şu değerlerle bir profil oluşturun:
+
+    | Alan | Değer |
+    |---|---|
+    | Provider | **Custom (OpenAI-compatible)** |
+    | API shape | **Chat Completions** |
+    | Base URL | `https://api.lmnr.ai/v1` |
+    | API key | Önceki adımdaki proje API anahtarı |
+    | Models | `flow-1` |
+
+    Laminar Cloud, listelediğiniz ad ne olursa olsun her isteği flow-1 üzerinde çalıştırır; bu yüzden model adı yalnızca Signal seçici için bir etikettir. **Test connection**, bir model çağrısı çalıştırmadan API anahtarını, Scale planını ve çalışma alanının Signals sert limitini kontrol eder. Başarısız olursa ileti aşağıdaki tablodaki hatalardan biriyle eşleşir.
+  </Step>
+  <Step title="Signals'ınızı profile yönlendirin">
+    Her Signal'in **LLM** bölümünde profili ve modelini seçin. Çalıştırmalar, olaylar ve kümeler önceki gibi sizin dağıtımınızda kalır.
+  </Step>
+</Steps>
+
+Uç nokta yalnızca Laminar Signals'ın gönderdiği istekleri sunar. Akış desteklenmez. Laminar Cloud, bu şekilde sunduğu prompt'ları veya completion'ları saklamaz; istek başına token sayılarını kaydeder. Bu token'lar, Cloud üzerinde çalışan Signals ile aynı şekilde Cloud çalışma alanının Signals kullanımı olarak faturalandırılır: önce çalışma alanının Signals kredisinden düşer ve [kullanım uyarıları ve sert limitlerine](/tr/platform/usage-limits) sayılır. Bir Signal çalıştırmasının bu profilden bildirebileceği hatalar:
+
+| Durum | Kod | Ne yapmalı |
+|---|---|---|
+| `401` | - | API anahtarı yanlış veya iptal edilmiş. Laminar Cloud'da yeni bir tane oluşturun ve profili güncelleyin. |
+| `403` | `plan_not_eligible` | Anahtarın projesi bir Scale çalışma alanında değil. Çalışma alanını yükseltin veya bir Scale çalışma alanından bir anahtar kullanın. |
+| `403` | `signal_limit_exceeded` | Cloud çalışma alanı Signals sert limitine ulaştı. Laminar Cloud'da **Settings > Usage** içinde limiti yükseltin veya kaldırın ya da sonraki fatura dönemini bekleyin. |
+| `400` | `unsupported_request` | İstek bir Signal çalıştırmasından gelmedi veya kendi sunucunda barındırılan Laminar sürümünüz uç noktanın tanımadığı Signal istekleri gönderiyor. Dağıtımınızı en son sürüme güncelleyin. |
+| `503` | `service_unavailable` | Uç nokta geçici olarak kullanılamıyor. Dağıtımınızın Signal hattı çalıştırmayı otomatik olarak yeniden dener. |
+
+## Profilleri CLI üzerinden yönetme
+
+`lmnr-cli llm-profile`, ayarlar sayfasının düzenlediği aynı profiller üzerinde tam CRUD'dur; böylece sağlamayı betikleyebilir veya yüzeyi bir kodlama ajanına verebilirsiniz. Laminar Cloud'da ve kendi sunucunda barındırılan dağıtımlarda çalışır; yalnızca [bir Signal'i bir profile sabitlemek](#signals’ı-bir-profil-üzerinden-yönlendirin) kendi sunucunda barındırmaya özgüdür.
+
+CLI sizin olarak kimlik doğrular ve çalışma alanını bağlı projeden çözer; bu yüzden `lmnr-cli login` artı bağlı bir dizin (veya `--project-id <uuid>`) yeterlidir. Bkz. [CLI](/tr/platform/cli#kimlik-doğrulama).
+
+```bash
+lmnr-cli llm-profile list
+```
+
+```
+ID                                    Name               Provider          Models
+05cc437c-5e4a-4c95-8207-3b295619645c  Anthropic (prod)   anthropic         claude-haiku-4-5-20251001, claude-sonnet-4-5-20250929
+2cc210c3-3f6f-4655-a3fc-a12cf4dea5e5  Internal gateway   custom            llama-3.3-70b
+23ea6106-6ec8-4d1b-b2bc-5423272244b3  Production OpenAI  openai_responses  gpt-4.1-mini, gpt-5-mini, gpt-5
+```
+
+`ID` sütunu, [`signal create --llm-profile-id`](/tr/signals/cli#bir-sinyali-llm-profilinde-çalıştırma) komutunun aldığı değerdir. `llm-profile get <profile-id>` bir profili sırlar maske olarak tam gösterir:
+
+```bash
+lmnr-cli llm-profile get 2cc210c3-3f6f-4655-a3fc-a12cf4dea5e5
+```
+
+```
+Internal gateway (2cc210c3-3f6f-4655-a3fc-a12cf4dea5e5)
+  provider:     custom
+  auth:         api_key
+  base url:     https://gateway.internal.example.com/v1
+  models:       llama-3.3-70b
+  api key:      gw-**************def
+  headers:      X-Team
+  created:      2026-09-14T17:26:46.903960Z
+  updated:      2026-09-14T17:26:46.903960Z
+```
+
+### CLI'dan bir profil oluşturun
+
+`create` adı argüman olarak, sağlayıcıyı `--provider` içinde, model başına bir `--model` ve o sağlayıcının ihtiyaç duyduğu kimlik bilgisi bayraklarını alır:
+
+```bash
+# OpenAI on the Responses API
+lmnr-cli llm-profile create "Staging OpenAI" \
+  --provider openai_responses \
+  --api-key sk-... \
+  --model gpt-5-mini --model gpt-4.1-mini
+
+# Bedrock with AWS keys
+lmnr-cli llm-profile create "Bedrock west" \
+  --provider bedrock \
+  --access-key-id AKIA... --secret-access-key ... --region us-west-2 \
+  --model anthropic.claude-sonnet-4-5-20250929-v1:0
+
+# An OpenAI-compatible gateway with a custom header
+lmnr-cli llm-profile create "Internal gateway" \
+  --provider custom \
+  --provider-base-url https://gateway.internal.example.com/v1 \
+  --api-key gw-... --header X-Team=ml-platform \
+  --model llama-3.3-70b
+```
+
+<Warning>
+`--provider-base-url`, **sağlayıcının** uç noktasıdır. `--base-url`, Laminar API URL'sidir (kendi sunucunda barındırılan bir dağıtım için ayarladığınız). Bunlar farklı bayraklardır.
+</Warning>
+
+Bir sağlayıcının hangi kimlik bilgisi bayraklarına ihtiyaç duyduğu [Sağlayıcılar](#sağlayıcılar) tablosuyla eşleşir:
+
+| Sağlayıcı | Bayraklar |
+|---|---|
+| `openai_completions`, `openai_responses`, `anthropic`, `gemini`, `groq`, `mistral` | `--api-key` |
+| `bedrock` | `--region`, artı ya `--secret-access-key` ile `--access-key-id` ya da `--token` |
+| `azure_chat_completions`, `azure_responses`, `azure_anthropic` | `--api-key`, `--resource-id` veya `--provider-base-url` değerlerinden tam olarak biri, isteğe bağlı `--api-version` |
+| `custom`, `custom_responses` | `--api-key` ve `--provider-base-url`, isteğe bağlı `--header <name=value>` (yinelenebilir) |
+
+Kimlik doğrulama türü geçirdiğiniz bayraklardan çıkarılır: `--access-key-id` AWS anahtarlarını seçer, `--token` bir bearer token seçer, aksi halde bir API anahtarı. Yerelde hiçbir şey doğrulanmaz; bu yüzden gördüğünüz, sunucunun kendi iletisidir:
+
+```bash
+$ lmnr-cli llm-profile create "Groq (prod)" --provider groq --api-key sk-...
+ERROR: 400 Add at least one model
+```
+
+### CLI'dan güncelleyin ve silin
+
+`update` kısmi bir yamadır: yalnızca geçirdiğiniz bayraklar değişir. Akılda tutulacak iki kural, ikisi de sunucu tarafında:
+
+- `--model` **tüm model listesinin yerine geçer**, eklemez.
+- Herhangi bir yapılandırma bayrağı (`--region`, `--provider-base-url`, `--resource-id`, `--api-version`, `--header`) tüm yapılandırma nesnesinin yerine geçer; bu yüzden sağlayıcının ihtiyaç duyduğu her yapılandırma alanını yeniden geçirin.
+
+Sırlar istisnadır: onları atlayın, saklanan kimlik bilgileri korunur; döndürmek için birini geçirin.
+
+```bash
+# Rename, credentials and models untouched
+lmnr-cli llm-profile update 1ba7f4d8-a75f-4188-8372-871f1b5493f7 --name "Staging OpenAI (responses)"
+
+# Replace the model list with one model
+lmnr-cli llm-profile update 1ba7f4d8-a75f-4188-8372-871f1b5493f7 --model gpt-5
+
+# Rotate the key, everything else untouched
+lmnr-cli llm-profile update 1ba7f4d8-a75f-4188-8372-871f1b5493f7 --api-key sk-new...
+
+lmnr-cli llm-profile delete 1ba7f4d8-a75f-4188-8372-871f1b5493f7
+```
+
+```
+Deleted LLM profile "Staging OpenAI (responses)" (1ba7f4d8-a75f-4188-8372-871f1b5493f7).
+```
+
+Bayraksız bir güncelleme sessiz bir no-op yerine bir hatadır ve bir Signal profili kullanırken silme reddedilir (`409`). Her alt komut, stdout üzerinde makine tarafından okunabilir çıktı için `--json` alır:
+
+```bash
+lmnr-cli llm-profile list --json | jq '.[] | {name, provider, models}'
+lmnr-cli llm-profile get <profile-id> --json
+```
+
+Grup ayrıca `llm-profiles` olarak da takma adlıdır ve her alt komutun yardım metninde örnekler vardır:
+
+```bash
+lmnr-cli llm-profile --help
+lmnr-cli llm-profile create --help
+lmnr-cli llm-profile update --help
+```
+
+## Profilleri API üzerinden yönetin
+
+Profiller ayrıca HTTP üzerinden tam CRUD'dur ve **Settings > Project API keys** sayfasından bir proje API anahtarıyla kimlik doğrulanır. Bir proje anahtarı, o projenin ait olduğu çalışma alanının profillerini yönetir. Her alan, durum kodu ve maskelenmiş `secrets` nesnesi API referansındadır: [list](/api-reference/llm-profiles/list-llm-profiles), [create](/api-reference/llm-profiles/create-an-llm-profile), [get](/api-reference/llm-profiles/get-an-llm-profile), [update](/api-reference/llm-profiles/update-an-llm-profile) ve [delete](/api-reference/llm-profiles/delete-an-llm-profile).
+
+<Note>
+Kendi sunucunda barındırma: taban URL'yi, port dahil app-server HTTP kökeninizle değiştirin. Örneğin `http://localhost:8000/v1/llm-profiles`.
+</Note>
+
+`config` düz metin, sağlayıcıya özgü ayarları ve `secrets` kimlik bilgilerini taşır; formun yaptığı gibi tam olarak ayrılır:
+
+```bash
+curl -X POST https://api.lmnr.ai/v1/llm-profiles \
+  -H "Authorization: Bearer $LMNR_PROJECT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Bedrock EU",
+    "provider": "bedrock",
+    "config": { "region": "eu-west-1", "auth": { "type": "aws_keys", "accessKeyId": "AKIA..." } },
+    "secrets": { "secretAccessKey": "..." },
+    "models": ["eu.anthropic.claude-sonnet-4-5-20250929-v1:0"]
+  }'
+```
+
+OpenAI uyumlu bir gateway, üst bilgi *adlarını* `config` içinde ve değerlerini `secrets` içinde tutar:
+
+```json
+{
+  "name": "Internal gateway",
+  "provider": "custom",
+  "config": {
+    "baseUrl": "https://gateway.internal.example.com/v1",
+    "headerNames": ["X-Team"]
+  },
+  "secrets": { "apiKey": "gw-...", "headers": { "X-Team": "ml-platform" } },
+  "models": ["llama-3.3-70b"]
+}
+```
+
+Responses API konuşan bir gateway için aynı `config` ve `secrets` şekliyle `"provider": "custom_responses"` kullanın.
+
+`PATCH` kısmi bir güncellemedir: her alan isteğe bağlıdır, atlanan sırlar saklanan değerlerini korur ve `models` tüm listenin yerine geçer. Dikkat edilecek üç şey:
+
+- `provider` değiştirmek, onunla birlikte `config` göndermeyi gerektirir (`400 config is required when provider changes`).
+- Herhangi bir `config` göndermek tüm nesnenin yerine geçer; bu yüzden yalnızca değiştirdiğiniz alanı değil, sağlayıcının ihtiyaç duyduğu her alanı ekleyin.
+- Bir Signal'in üzerinde çalıştığı bir modeli düşürmek, profilin kendisini silmekle aynı şekilde `409` ile reddedilir.
+
+## Sonraki adımlar
+
+- [Playground](/tr/playground): bir profil üzerinde prompt'lar, araçlar ve modeller üzerinde yineleyin.
+- [Signals](/tr/signals/introduction): trace'lerinizden yapılandırılmış sonuçları ve hataları çıkarın.
+- [Kendi sunucunda barındırma yapılandırması](/tr/self-hosting/configuration): geri kalan yapay zeka özelliklerinin kullandığı ortam düzeyindeki LLM ayarları.
+- [Özel model maliyetleri](/tr/platform/custom-model-costs): özel veya kendi sunucunda barındırılan bir profilin çağırdığı modelleri fiyatlandırın.
+- [Terraform sağlayıcısı](/tr/platform/terraform): profilleri ve üzerinde çalıştıkları Signals'ı kod olarak yönetin.

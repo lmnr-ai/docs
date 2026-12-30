@@ -1,0 +1,798 @@
+---
+title: Vercel AI SDK gözlemlenebilirliği
+sidebarTitle: Vercel AI SDK
+description: "Next.js ve Node.js'te Vercel AI SDK çağrılarını izleyin: model turları, araç çağrıları, akış, alt ajanlar, token kullanımı ve maliyet."
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Laminar OpenTelemetry-native'dir; bu yüzden her [Vercel AI SDK](https://ai-sdk.dev/) çağrısının tam trace'lerini yakalar: `generateText`, `streamText`, `embed`, araç çağrıları ve sağlayıcı düzeyindeki istek ve yanıt yükleri.
+
+Laminar'ın kaydettikleri:
+
+- Modele gönderilen prompt'lar, mesajlar ve sistem talimatları.
+- Model çıktısı, akıl yürütme ve yapılandırılmış nesne sonuçları.
+- Araç çağrıları, argümanlar ve araç sonuçları.
+- Çağrı başına token sayıları, gecikme ve maliyet.
+- Sağlayıcı kimliği (OpenAI, Anthropic, Google, Mistral ve diğerleri) ve model adı.
+
+AI SDK, telemetri API'sini v7'de değiştirdi. Aşağıdaki kurulum her iki stili de gösterir. AI SDK v7'de Laminar'ı bir kez kaydedersiniz ve her çağrı izlenir. v5 ve v6'da Laminar'ı başlatır ve tracer'ını her çağrıda geçirirsiniz. `ai` sürümünüze uyan sekmeyi seçin.
+
+## Başlarken
+
+<Tabs>
+<Tab title="AI SDK v7">
+
+<Steps>
+<Step title="Yükleyin">
+
+```bash
+npm install @lmnr-ai/lmnr@latest ai@latest @ai-sdk/openai@latest
+```
+
+`@ai-sdk/openai` paketini kullandığınız herhangi bir sağlayıcı adaptörüyle değiştirin ([tam liste](https://ai-sdk.dev/providers/ai-sdk-providers)).
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+<GetProjectApiKey />
+
+</Step>
+<Step title="Laminar telemetrisini kaydedin">
+
+Laminar'ı, ilk AI SDK çağrısından önce uygulamanızın giriş noktasında bir kez kaydedin. Bu tek satır, Laminar'ın tüm izlemesini başlatır ve AI SDK'ya bağlar.
+
+```typescript
+import { registerTelemetry } from 'ai';
+import { LaminarAiSdkTelemetry } from '@lmnr-ai/lmnr';
+import 'dotenv/config';
+
+registerTelemetry(new LaminarAiSdkTelemetry());
+```
+
+`new LaminarAiSdkTelemetry()` Laminar'ı sizin için başlatır (Laminar henüz başlatılmadıysa dahili olarak `Laminar.initialize()` çağırır); bu yüzden ayrı bir `Laminar.initialize()` çağrısına ihtiyacınız yoktur. Yapılandırmak için yapıcıya seçenekler geçirin: bkz. [Entegrasyonu yapılandırın](#entegrasyonu-yapılandırın).
+
+<Note>
+`@lmnr-ai/lmnr` ayrıca `registerAiSdkTelemetry()` dışa aktarır; bu, `ai` paketinden `registerTelemetry` içe aktarmadan aynı entegrasyonu kaydeden tek satırlık bir eşdeğerdir:
+
+```typescript
+import { registerAiSdkTelemetry } from '@lmnr-ai/lmnr';
+
+registerAiSdkTelemetry(); // same as registerTelemetry(new LaminarAiSdkTelemetry())
+```
+
+`LaminarAiSdkTelemetry` ile aynı seçenek nesnesini alır (`laminarOptions` dahil). Telemetriyi AI SDK yüklenmeden önce kaydetmek istediğinizde veya içe aktarma yüzeyini tek bir pakette tutmak için buna başvurun.
+</Note>
+
+</Step>
+<Step title="AI SDK'yı her zamanki gibi kullanın">
+
+Çağrı başına yapılandırma yoktur. Her `generate*` ve `stream*` çağrısı otomatik olarak izlenir.
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'What is laminar flow?',
+});
+```
+
+Aynı durum `streamText` ve `embed` için de geçerlidir.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="AI SDK v5 and v6">
+
+<Steps>
+<Step title="Yükleyin">
+
+```bash
+npm install @lmnr-ai/lmnr@latest ai@latest @ai-sdk/openai@latest
+```
+
+`@ai-sdk/openai` paketini kullandığınız herhangi bir sağlayıcı adaptörüyle değiştirin ([tam liste](https://ai-sdk.dev/providers/ai-sdk-providers)).
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+<GetProjectApiKey />
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+Herhangi bir AI SDK çağrısı çalışmadan önce, uygulamanızın giriş noktasında `Laminar.initialize()` çağrısını bir kez yapın.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+import 'dotenv/config';
+
+Laminar.initialize();
+```
+
+</Step>
+<Step title="Tracer'ı AI SDK çağrılarına geçirin">
+
+`experimental_telemetry` özelliğini etkinleştirin ve Laminar'ın tracer'ını verin. Bunu izlemek istediğiniz her `generate*` ve `stream*` çağrısında yapın.
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+import { getTracer } from '@lmnr-ai/lmnr';
+
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'What is laminar flow?',
+  experimental_telemetry: {
+    isEnabled: true,
+    tracer: getTracer(),
+  },
+});
+```
+
+Aynı kalıp `streamText`, `generateObject`, `streamObject` ve `embed` için de çalışır.
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+## Telemetriyi tek bir çağrı için kapatın
+
+`registerTelemetry` ile izleme varsayılan olarak her çağrı için açıktır. Tek bir çağrı noktası için kapatmak üzere `isEnabled: false` içeren bir `telemetry` bloğu geçirin. Bu, yalnızca o çağrı için genel kaydı geçersiz kılar.
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'Summarize this internal document.',
+  // not traced, even though Laminar is registered globally
+  telemetry: { isEnabled: false },
+});
+```
+
+Aynı `telemetry` bloğu, çağrının span'ini adlandıran `functionId` değerini de alır:
+
+```typescript
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'Draft a release note.',
+  telemetry: { functionId: 'release-notes' },
+});
+```
+
+<Note>
+AI SDK v5 ve v6'da eşdeğer kontrol `experimental_telemetry` bloğudur: bir çağrının izlenmesini atlamak için bunu atlayın (veya `isEnabled: false` ayarlayın) ve `functionId` / `metadata` değerlerini orada geçirin.
+</Note>
+
+## Metadata oturum kullanıcı kimliği ve etiket ekleme
+
+AI SDK v7'de çağrı başına bağlam `runtimeContext` içine gider. AI SDK, bir `runtimeContext` anahtarını telemetriye yalnızca `telemetry.includeRuntimeContext` ile dahil ettiğinizde gönderir; bu yüzden Laminar'da istediğiniz her anahtarı orada listeleyin.
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'Draft a release note.',
+  runtimeContext: {
+    userId: 'user-123',
+    sessionId: 'session-456',
+    tags: ['release-notes', 'beta'],
+    env: 'production',
+    region: 'us-west',
+  },
+  telemetry: {
+    functionId: 'release-notes',
+    includeRuntimeContext: {
+      userId: true,
+      sessionId: true,
+      tags: true,
+      env: true,
+      region: true,
+    },
+  },
+});
+```
+
+Laminar, dahil edilen anahtarları şöyle okur:
+
+| Anahtar | Dönüştüğü |
+| --- | --- |
+| `userId` | Trace'in [kullanıcı kimliği](/tr/tracing/structure/user-id) |
+| `sessionId` | Trace'in [oturum kimliği](/tr/tracing/structure/sessions) |
+| `tags` | Çağrının span'indeki [etiketler](/tr/tracing/structure/tags). Dizelerin bir dizisi olmalıdır. |
+| Diğer herhangi bir anahtar | Trace üzerinde bir [metadata](/tr/tracing/structure/metadata) anahtar-değer çifti |
+
+`includeRuntimeContext` dışında bıraktığınız anahtarlar uygulamanızda kalır ve Laminar'a hiç ulaşmaz; böylece istek kapsamlı değerleri dışa aktarmadan `runtimeContext` içinde tutabilirsiniz.
+
+<Note>
+`runtimeContext` okumak için `@lmnr-ai/lmnr` 0.8.49 veya daha yenisi gerekir.
+</Note>
+
+## Entegrasyonu yapılandırın
+
+`LaminarAiSdkTelemetry` bir seçenek nesnesi alır. Tüm seçenekler isteğe bağlıdır.
+
+<AccordionGroup>
+<Accordion title="laminarOptions: Laminar SDK'yı yapılandırın">
+
+`laminarOptions`, `Laminar.initialize()` çağrısına geçireceğiniz şeyin tam olarak aynısını kabul eder. Proje API anahtarını, temel URL'yi veya başka herhangi bir başlatma seçeneğini tek bir yerde ayarlamak için kullanın; böylece ayrı bir `Laminar.initialize()` çağrısına ihtiyacınız olmaz.
+
+```typescript
+import { registerTelemetry } from 'ai';
+import { LaminarAiSdkTelemetry } from '@lmnr-ai/lmnr';
+
+registerTelemetry(
+  new LaminarAiSdkTelemetry({
+    laminarOptions: {
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    },
+  }),
+);
+```
+
+Entegrasyon oluşturulduğunda Laminar zaten başlatılmışsa `laminarOptions` yok sayılır.
+
+</Accordion>
+<Accordion title="recordInputs ve recordOutputs: yük yakalamayı kontrol edin">
+
+Her ikisinin de varsayılanı `true`'dur. Prompt veya yanıt içeriğini span'lerinizden uzak tutmak için (hassas veriler için veya yük boyutunu azaltmak için) herhangi birini `false` yapın. Token sayıları, bitiş nedenleri, gecikme ve maliyet bu bayraklardan bağımsız olarak her zaman kaydedilir.
+
+```typescript
+registerTelemetry(
+  new LaminarAiSdkTelemetry({
+    recordInputs: false,
+    recordOutputs: false,
+  }),
+);
+```
+
+</Accordion>
+<Accordion title="createStepSpan: her adım için bir span ekleyin">
+
+Varsayılanı `false`'tur. Çok adımlı bir üretimin her adımı için ek bir span yaymak üzere `true` yapın; böylece trace, LLM ve araç span'lerine ek olarak adım sınırlarını açıkça gösterir.
+
+```typescript
+registerTelemetry(
+  new LaminarAiSdkTelemetry({
+    createStepSpan: true,
+  }),
+);
+```
+
+</Accordion>
+</AccordionGroup>
+
+## Çıkıştan önce span'leri gönderin
+
+Kısa ömürlü betiklerde ve sunucusuz çalışma ortamlarında süreç, Laminar son span grubunu göndermeyi bitirmeden çıkabilir. Son span'lerin ulaştığından emin olmak için bir betiğin sonunda `Laminar.shutdown()` çağırın veya zorla göndermek istediğiniz bir kontrol noktasında `Laminar.flush()` çağırın.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+
+// ... your AI SDK calls ...
+
+await Laminar.shutdown();
+```
+
+Bu, her iki entegrasyon stili için de geçerlidir. Uzun süre çalışan sunucuların buna ihtiyacı yoktur: toplu işlemci kendi zamanlamasıyla gönderir.
+
+## Next.js kurulumu
+
+Next.js'te Laminar, herhangi bir rota veya sunucu bileşeni çalışmadan önce Next.js'in otomatik yüklediği `instrumentation.ts` içinde yaşar.
+
+<Steps>
+<Step title="Yükleyin">
+
+```bash
+npm install @lmnr-ai/lmnr@latest ai@latest @ai-sdk/openai@latest
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env.local
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="next.config.ts dosyasını güncelleyin">
+
+Next.js'e Laminar'ı harici bir sunucu paketi olarak ele almasını söyleyin. Laminar, Next.js'in paketleyemeyeceği Node'a özgü API'ler kullanan OpenTelemetry'ye bağlıdır.
+
+```typescript next.config.ts
+const nextConfig = {
+  serverExternalPackages: ['@lmnr-ai/lmnr'],
+};
+
+export default nextConfig;
+```
+
+Bu seçenek hakkında daha fazlası [Next.js belgelerinde](https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages).
+
+</Step>
+<Step title="instrumentation.ts içinde başlatın">
+
+Proje kökünde `instrumentation.ts` oluşturun.
+
+<Tabs>
+<Tab title="AI SDK v7">
+
+```typescript instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { registerTelemetry } = await import('ai');
+    const { LaminarAiSdkTelemetry } = await import('@lmnr-ai/lmnr');
+
+    registerTelemetry(
+      new LaminarAiSdkTelemetry({
+        laminarOptions: { projectApiKey: process.env.LMNR_PROJECT_API_KEY },
+      }),
+    );
+  }
+}
+```
+
+</Tab>
+<Tab title="AI SDK v5 and v6">
+
+```typescript instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { Laminar } = await import('@lmnr-ai/lmnr');
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    });
+  }
+}
+```
+
+</Tab>
+</Tabs>
+
+<Note>
+Laminar yalnızca `nodejs` çalışma ortamında çalışır. Koruma, Edge çalışma ortamı rotalarını otomatik olarak atlar.
+</Note>
+
+<Note>
+Zaten `@vercel/otel` veya `@sentry/nextjs` kullanıyorsanız önce onları, ardından Laminar'ı başlatın. Aşağıdaki [@vercel/otel ile birlikte kullanım](#@vercel/otel-ile-birlikte-kullanım) bölümüne bakın.
+</Note>
+
+</Step>
+<Step title="AI SDK'yı bir rota işleyicisinde kullanın">
+
+<Tabs>
+<Tab title="AI SDK v7">
+
+```typescript app/api/chat/route.ts
+import { openai } from '@ai-sdk/openai';
+import { streamText } from 'ai';
+
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+
+  const result = streamText({
+    model: openai('gpt-5-mini'),
+    system: 'You are a helpful assistant.',
+    messages,
+  });
+
+  return result.toTextStreamResponse();
+}
+```
+
+</Tab>
+<Tab title="AI SDK v5 and v6">
+
+```typescript app/api/chat/route.ts
+import { openai } from '@ai-sdk/openai';
+import { streamText } from 'ai';
+import { getTracer } from '@lmnr-ai/lmnr';
+
+export async function POST(req: Request) {
+  const { messages } = await req.json();
+
+  const result = streamText({
+    model: openai('gpt-5-mini'),
+    system: 'You are a helpful assistant.',
+    messages,
+    experimental_telemetry: {
+      isEnabled: true,
+      tracer: getTracer(),
+    },
+  });
+
+  return result.toTextStreamResponse();
+}
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+</Steps>
+
+## Çok adımlı bir ajanı izleme
+
+AI SDK, araç çağırma döngüsünü sizin için çalıştırır: model bir araç çağırır, AI SDK aracın `execute` fonksiyonunu çalıştırır, sonucu geri besler ve model araç çağırmayı bırakana veya bir durma koşulu tetiklenene kadar tekrarlar. Laminar her adımı tek bir trace altında bir span olarak kaydeder; böylece transcript her araç çağrısını ve sonucunu sırayla gösterir.
+
+İki biçim yaygındır. `tools` ve `stopWhen` ile `generateText` asıl işi görür. Aynı araçları ve talimatları birçok çağrıda yeniden kullanmak istiyorsanız `ToolLoopAgent` ince bir sarmalayıcıdır.
+
+### Araçlarla generateText
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText, stepCountIs, tool } from 'ai';
+import { z } from 'zod';
+
+const result = await generateText({
+  model: openai('gpt-5-mini'),
+  system:
+    'You are a concise travel assistant. Call tools to look up weather and local time before answering.',
+  prompt:
+    'I have meetings in Paris and Tokyo tomorrow. What is the weather and local time in each city right now?',
+  tools: {
+    weather: tool({
+      description: 'Get the current weather for a city.',
+      inputSchema: z.object({ city: z.string() }),
+      execute: async ({ city }) => {
+        const res = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`);
+        const data = await res.json();
+        const c = data.current_condition[0];
+        return { tempC: Number(c.temp_C), condition: c.weatherDesc[0].value };
+      },
+    }),
+    timezone: tool({
+      description: 'Get the current local time for a city.',
+      inputSchema: z.object({ city: z.string() }),
+      execute: async ({ city }) => {
+        const res = await fetch(
+          `https://timeapi.io/api/time/current/zone?timeZone=${encodeURIComponent(
+            `Europe/${city}`,
+          )}`,
+        );
+        return res.ok ? await res.json() : { error: 'unknown city' };
+      },
+    }),
+  },
+  stopWhen: stepCountIs(5),
+  runtimeContext: { env: 'production' },
+  telemetry: {
+    functionId: 'travel-assistant',
+    includeRuntimeContext: { env: true },
+  },
+});
+
+console.log(result.text);
+console.log(`Completed in ${result.steps.length} steps`);
+```
+
+`stopWhen: stepCountIs(5)` döngüyü beş model ve araç turuyla sınırlar. Koşulları birleştirebilir (`stopWhen: [stepCountIs(20), hasToolCall('finalize')]`) veya özel bir yüklem geçirebilirsiniz.
+
+<Note>
+AI SDK v5 ve v6'da `runtimeContext` ve `telemetry` bloklarını `experimental_telemetry: { isEnabled: true, tracer: getTracer(), functionId: 'travel-assistant', metadata: { env: 'production' } }` ile değiştirin.
+</Note>
+
+### ToolLoopAgent
+
+Bir `ToolLoopAgent` örneğini bir kez oluşturarak aynı yapılandırmayı çağrılar arasında yeniden kullanın:
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { ToolLoopAgent, stepCountIs } from 'ai';
+import { weather, timezone } from './tools';
+
+const travelAgent = new ToolLoopAgent({
+  model: openai('gpt-5-mini'),
+  instructions:
+    'You are a concise travel assistant. Call tools to look up weather and local time before answering.',
+  tools: { weather, timezone },
+  stopWhen: stepCountIs(5),
+});
+
+const result = await travelAgent.generate({
+  prompt: 'Weather and local time in Paris and Tokyo?',
+});
+```
+
+Her iki biçim de Laminar'da aynı trace yapısını üretir: çağrı başına bir üst span, iç içe araç çağrısı span'leri ve transcript'te nihai model çıktısı.
+
+### experimental_decide ile kararlar
+
+`experimental_decide`, bir durum parçası hakkında türü belirli soruları (seçim, boolean, puan) tek bir çağrıda, `openai.decisionModel('gpt-6-luna')` kullanarak yanıtlar. `@lmnr-ai/lmnr` 0.8.50 veya daha yenisiyle her çağrı, girdi olarak durumu, span'in çıktı şemasında soruları ve çıktı olarak yanıtları içeren bir `ai.decide` LLM span'i olur. Tam bir örnek için [Decisions API](/tr/integrations/openai#decisions-api) bölümüne bakın.
+
+## Yeniden oynatma hata ayıklayıcısıyla ayıklama
+
+[Laminar hata ayıklayıcısı](/tr/debugger/introduction) bir çalıştırmayı kaydeder, kodunuzu düzenlemenize izin verir ve değişmeyen LLM çağrılarının önbellekten sunulması için önbelleğe alınmış bir kontrol noktasından yeniden oynatır. AI SDK için önbellekleme bir ek adım gerektirir: her modeli `wrapLanguageModel` ile sarın; bu, çağrının girdisini hash'ler ve Laminar arka ucundan önbelleğe alınmış bir yanıt ister. Yukarıdaki telemetri bağlantısı değişmez.
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+import { wrapLanguageModel } from '@lmnr-ai/lmnr';
+
+const { text } = await generateText({
+  // wrapLanguageModel is what enables debugger caching
+  model: wrapLanguageModel(openai('gpt-5-mini')),
+  prompt: 'What is laminar flow?',
+});
+```
+
+v5 ve v6 telemetri varyantı dahil tam hata ayıklayıcı kurulumu için [AI SDK önbellekleme](/tr/debugger/setup#ai-sdk-önbellekleme) bölümüne bakın.
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açın ve transcript görünümünü alırsınız: sistem prompt'u, kullanıcı mesajları, model çıktısı, araç çağrıları ve araç sonuçları bir konuşma olarak düzenlenir. Alt ajanlar girdilerine ve nihai çıktılarına daralır; böylece bir span adları ağacı yerine önemli olanı okursunuz.
+
+<Frame caption="Laminar'da Vercel AI SDK trace'i: araç çağrılarıyla generateText çağrısı, model yanıtı ve her adım bir transcript girdisi olarak gösterilir.">
+<img src="/images/tutorials/vercel-ai-sdk-trace.png" alt="Laminar'da Vercel AI SDK trace'i" />
+</Frame>
+
+Araç çağrıları, argümanları ve dönüş değerleri yakalanmış iç içe span'ler olarak görünür. Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) ise trace'ler arası soruyu yanıtlar**: *ajan stokta olmayan bir ürünü ne sıklıkla önerir, bir araç çağrısı ne zaman boş sonuç döndürür, hangi generateText çağrıları beklenenden daha fazla adıma yayılır*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe yayarak doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Buradan her trace'teki olayları [sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. AI SDK trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve işlem hatlarından programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Çağrıları tek bir rota içinde gruplama
+
+Tek bir rota birden fazla LLM çağrısı yapıyorsa bunları tek bir üst span altında gruplamak için `observe` ile sarın.
+
+```typescript app/api/chat/route.ts
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+import { observe } from '@lmnr-ai/lmnr';
+import { NextResponse } from 'next/server';
+
+export const POST = async (req: Request) => {
+  const { topic } = await req.json();
+
+  const result = await observe(
+    { name: 'POST /api/chat' },
+    async () => {
+      const { text: outline } = await generateText({
+        model: openai('gpt-5-mini'),
+        prompt: `Outline an article about ${topic}.`,
+      });
+
+      const { text: draft } = await generateText({
+        model: openai('gpt-5-mini'),
+        prompt: `Write a draft based on: ${outline}`,
+      });
+
+      return { outline, draft };
+    },
+  );
+
+  return NextResponse.json(result);
+};
+```
+
+Başka bir izleme kütüphanesi (örneğin `@vercel/otel` veya `@sentry/nextjs`) işleyicinizi zaten sarıyorsa gruplamayı ücretsiz alırsınız.
+
+Üst span'deki oturum kimlikleri, kullanıcı kimlikleri, metadata ve etiketler için tam [observe referansına](/tr/tracing/structure/observe-decorator) bakın. AI SDK v7'de çağrı başına bağlam için [`runtimeContext`](#metadata-oturum-kullanıcı-kimliği-ve-etiket-ekleme) kullanın.
+
+## @vercel/otel ile birlikte kullanım
+
+Zaten `@vercel/otel` ile bir tracer sağlayıcısı kaydediyorsanız `Laminar.initialize()` çağırmayın (bu ikinci bir sağlayıcı kaydeder). Bunun yerine Laminar'ın span işlemcisini mevcut olana takın:
+
+```typescript instrumentation.ts
+import { registerOTel } from '@vercel/otel';
+
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { registerTelemetry } = await import("ai");
+    const { initializeLaminarInstrumentations, LaminarAiSdkTelemetry } =
+      await import('@lmnr-ai/lmnr');
+
+    // Next.js telemetry
+    registerOTel({
+      serviceName: 'my-service',
+      instrumentations: initializeLaminarInstrumentations(),
+    });
+
+    // Laminar AI SDK telemetry. Or `Laminar.initialize()`
+    // for AI SDK before v7.
+    registerTelemetry(new LaminarAiSdkTelemetry());
+  }
+}
+```
+
+AI SDK v7'de, çağrıların çağrı başına bir tracer olmadan izlenmesi için Laminar telemetrisini bundan sonra kaydedin. v5 ve v6'da her çağrıda `getTracer()` geçirmeye devam edin.
+
+## v5 veya v6'dan v7'ye geçiş
+
+AI SDK'yı zaten `experimental_telemetry` + `getTracer()` kalıbıyla izliyorsanız v7 stiline nasıl geçeceğiniz aşağıdadır. Trace biçimleri neredeyse aynıdır; bu yüzden mevcut trace'leriniz, Signals ve dashboard'larınız çalışmaya devam eder.
+
+<Steps>
+<Step title="AI SDK'yı yükseltin">
+
+`ai`, `@lmnr-ai/lmnr` ve kullandığınız her `@ai-sdk/*` sağlayıcı paketini en son sürüme güncelleyin.
+
+```bash
+npm install ai@latest @lmnr-ai/lmnr@latest @ai-sdk/openai@latest
+```
+
+</Step>
+<Step title="Başlatmak yerine Laminar'ı bir kez kaydedin">
+
+Giriş noktanızdaki `Laminar.initialize()` çağrısını tek bir `registerTelemetry` çağrısıyla değiştirin. Entegrasyon Laminar'ı sizin için başlatır; bu yüzden `Laminar.initialize()` seçeneklerini `laminarOptions` içine taşıyın.
+
+```typescript
+// Before (v5 / v6)
+import { Laminar } from '@lmnr-ai/lmnr';
+Laminar.initialize({ projectApiKey: process.env.LMNR_PROJECT_API_KEY });
+
+// After (v7)
+import { registerTelemetry } from 'ai';
+import { LaminarAiSdkTelemetry } from '@lmnr-ai/lmnr';
+registerTelemetry(
+  new LaminarAiSdkTelemetry({
+    laminarOptions: { projectApiKey: process.env.LMNR_PROJECT_API_KEY },
+  }),
+);
+```
+
+</Step>
+<Step title="Çağrı noktalarınızdan experimental_telemetry'yi kaldırın">
+
+Laminar kaydedildikten sonra her çağrı izlenir. Çağrı başına `experimental_telemetry` bloğunu kaldırın.
+
+```typescript
+// Before (v5 / v6)
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'What is laminar flow?',
+  experimental_telemetry: { isEnabled: true, tracer: getTracer() },
+});
+
+// After (v7)
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'What is laminar flow?',
+});
+```
+
+</Step>
+<Step title="Çağrı başına ayarları telemetry bloğuna taşıyın">
+
+Bir çağrı `functionId` değerini `experimental_telemetry` üzerinden geçirdiyse veya o çağrı için izlemeyi kapatmak istiyorsanız bunun yerine `telemetry` bloğunu kullanın. Metadata, her anahtar `telemetry.includeRuntimeContext` ile dahil edilerek `runtimeContext` içine taşınır (bkz. [Metadata, oturum, kullanıcı kimliği ve etiket ekleme](#metadata-oturum-kullanıcı-kimliği-ve-etiket-ekleme)).
+
+```typescript
+const { text } = await generateText({
+  model: openai('gpt-5-mini'),
+  prompt: 'Draft a release note.',
+  runtimeContext: { env: 'production' },
+  telemetry: {
+    functionId: 'release-notes',
+    includeRuntimeContext: { env: true },
+  },
+  // or: telemetry: { isEnabled: false } to skip this call
+});
+```
+
+</Step>
+<Step title="Hata ayıklayıcı için wrapLanguageModel'i koruyun">
+
+[Hata ayıklayıcı](/tr/debugger/setup#ai-sdk-önbellekleme), önbellekleme için hâlâ her modelin etrafında `wrapLanguageModel` gerektirir. Bu adım sürümler arasında değişmez.
+
+</Step>
+<Step title="Çıkışta göndermeye devam edin">
+
+Son span'lerin gönderilmesi için kısa ömürlü betiklerin ve sunucusuz çalışma ortamlarının sonunda `await Laminar.shutdown()` (veya `Laminar.flush()`) hâlâ gereklidir.
+
+</Step>
+</Steps>
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin yalnızca kabuğunuzda değil, çalışma ortamında ayarlandığını doğrulayın.
+    - Laminar, ilk AI SDK çağrısından önce kaydedilmiş (v7: `registerTelemetry(new LaminarAiSdkTelemetry())`) veya başlatılmış (v5/v6: `Laminar.initialize()`) olmalıdır. Next.js'te bu, `instrumentation.ts` içinde yaşaması demektir.
+    - v5 ve v6'da `experimental_telemetry` çağrı başına isteğe bağlıdır. `{ isEnabled: true, tracer: getTracer() }` geçirmeyi unutursanız çağrı izlenmez. v7'de `telemetry: { isEnabled: false }` geçirmediğinizi kontrol edin.
+    - Kısa ömürlü betikler span'ler gönderilmeden önce çıkabilir. Sonunda `await Laminar.shutdown()` çağırın.
+    - Edge çalışma ortamı desteklenmez. Rotanızın `nodejs` içinde çalıştığından emin olun.
+  </Accordion>
+  <Accordion title="Derleme OpenTelemetry / require hatalarıyla başarısız oluyor">
+    `next.config.ts` içindeki `serverExternalPackages` listesine `@lmnr-ai/lmnr` ekleyin. OpenTelemetry, Next.js'in paketleyemeyeceği Node'a özgü API'ler kullanır.
+  </Accordion>
+  <Accordion title="Next.js < 15 kullanıyorsanız">
+    `instrumentation.ts`, Next.js 15 öncesinde deneyseldir. Bunu `next.config.js` içinde etkinleştirin:
+
+    ```javascript next.config.js
+    module.exports = {
+      experimental: { instrumentationHook: true },
+    };
+    ```
+  </Accordion>
+  <Accordion title="AI SDK'yı doğrudan bir OpenAI veya Anthropic istemcisiyle karıştırma">
+    Doğrudan SDK çağrıları Node.js'te `Laminar.initialize()` tarafından otomatik olarak enstrümante edilir. Next.js'te `instrumentation.ts` içindeki içe aktarmalar uygulamanın geri kalanına görünmez; bu yüzden otomatik enstrümantasyon bunları kaçırabilir. İstemciyi oluşturduğunuz yerde `Laminar.patch({ OpenAI, anthropic })` çağırın:
+
+    ```typescript lib/llm-clients.ts
+    import { OpenAI } from 'openai';
+    import * as anthropic from '@anthropic-ai/sdk';
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.patch({ OpenAI, anthropic });
+
+    export const openai = new OpenAI();
+    export const claude = new anthropic.Anthropic();
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, kullanıcı kimlikleri, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Mastra" href="/tr/integrations/mastra">
+    Mastra ajanlarını, iş akışlarını ve araçlarını TypeScript'te izleyin.
+  </Card>
+  <Card title="eve" href="/tr/integrations/eve">
+    eve dayanıklı ajanlarını, turlarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    AI SDK'yı doğrudan OpenAI SDK ile mi karıştırıyorsunuz? Burada izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    AI SDK'yı doğrudan Anthropic SDK ile mi karıştırıyorsunuz? Burada izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

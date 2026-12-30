@@ -1,0 +1,179 @@
+---
+title: Anthropic gözlemlenebilirliği
+sidebarTitle: Anthropic
+description: "TypeScript ve Python'da her Anthropic API çağrısını izleyin: prompt'lar, token kullanımı, maliyet ve gecikme; hepsi Laminar'ın transcript görünümünde okunabilir."
+---
+
+## Genel bakış
+
+Laminar, resmi Anthropic paketini tek satır kodla otomatik olarak enstrümante eder; böylece mevcut kodunuzu değiştirmeden tüm Anthropic API çağrılarınızı izleyebilir ve izlemeye alabilirsiniz. Bu, AI uygulamanızın performansı, maliyetleri ve davranışı hakkında eksiksiz görünürlük sağlar.
+
+## Başlarken
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ### 1. Laminar ve Anthropic'i yükleyin
+
+    ```bash
+    npm install @lmnr-ai/lmnr@latest @anthropic-ai/sdk@latest
+    ```
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    ANTHROPIC_API_KEY=your-anthropic-api-key
+    ```
+
+    Ardından bunları [dotenv](https://www.npmjs.com/package/dotenv) gibi bir paketle uygulamanızda yükleyin.
+
+    <Note>
+    Anthropic'i Next.js içinde mi kullanıyorsunuz? [Vercel AI SDK sayfası](/tr/integrations/vercel-ai-sdk#next-js-kurulumu) Next.js'e özgü kurulumu (`serverExternalPackages`, `instrumentation.ts` ve doğrudan SDK istemcileri için `Laminar.patch`) kapsar.
+    </Note>
+
+    ### 3. Laminar'ı başlatın
+
+    Anthropic'i Laminar ile enstrümante etmek için uygulamanızın veya dosyanızın başına tek bir satır eklemeniz yeterlidir.
+
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import Anthropic from '@anthropic-ai/sdk';
+    import 'dotenv/config'; // Load environment variables
+
+    // This single line instruments all Anthropic API calls
+    Laminar.initialize({
+      instrumentModules: { anthropic: Anthropic }
+    });
+
+    // Initialize Anthropic client
+    const anthropic = new Anthropic.Anthropic();
+    ```
+    <Note>
+    `import Anthropic from '@anthropic-ai/sdk'` modülü içe aktarır. Bunu
+    `instrumentModules`'a geçirin, ardından istemciyi `new Anthropic.Anthropic()` ile oluşturun.
+    </Note>
+
+    ### 4. Anthropic'i her zamanki gibi kullanın
+
+    ```typescript
+    // Make API calls to Anthropic as you normally would
+    const response = await anthropic.messages.create({
+      model: "claude-sonnet-4-5",
+      max_tokens: 1024,
+      messages: [
+        { role: "user", content: "Hello, how are you?" }
+      ],
+    });
+
+    console.log(response.content);
+    ```
+
+    Artık tüm Anthropic API çağrıları Laminar'da otomatik olarak izlenir.
+  </Tab>
+  <Tab title="Python">
+    ### 1. Laminar ve Anthropic'i yükleyin
+
+    <CodeGroup>
+    ```bash uv
+    uv add lmnr anthropic python-dotenv
+    ```
+    ```bash pip
+    pip install -U lmnr anthropic python-dotenv
+    ```
+    </CodeGroup>
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    ANTHROPIC_API_KEY=your-anthropic-api-key
+    ```
+
+    <Note>
+    Laminar'ı bir FastAPI uygulamasına nasıl entegre edeceğinize dair bir örnek görmek için [FastAPI entegrasyon kılavuzumuza](/tr/guides/fastapi) bakın.
+    </Note>
+
+    ### 3. Laminar'ı başlatın
+
+    Anthropic'i Laminar ile enstrümante etmek için uygulamanızın veya dosyanızın başına tek bir satır eklemeniz yeterlidir.
+
+    ```python
+    from lmnr import Laminar
+    from anthropic import Anthropic
+    import os
+    from dotenv import load_dotenv
+
+    # Load environment variables from .env file
+    load_dotenv()
+
+    # This single line instruments all Anthropic API calls
+    Laminar.initialize()
+
+    # Initialize Anthropic client as usual
+    client = Anthropic()
+    ```
+
+    ### 4. Anthropic'i her zamanki gibi kullanın
+
+    ```python
+    # Make API calls to Anthropic as you normally would
+    response = client.messages.create(
+        model="claude-sonnet-4-5",
+        max_tokens=1024,
+        messages=[
+            {"role": "user", "content": "Hello, how are you?"}
+        ]
+    )
+
+    print(response.content)
+    ```
+
+    Artık tüm Anthropic API çağrıları Laminar'da otomatik olarak izlenir.
+  </Tab>
+</Tabs>
+
+## Anthropic kullanımını izleme
+
+Anthropic çağrılarınızı Laminar ile enstrümante ettikten sonra şunları yapabilirsiniz:
+
+1. **Ayrıntılı trace'leri görüntüleyin**: her Anthropic API çağrısının isteği ve yanıtı dahil
+2. **Token kullanımını ve maliyeti izleyin**: farklı modeller genelinde
+3. **Gecikmeyi** ve performans metriklerini **izleyin**
+4. Prompt mühendisliği için **LLM span'ini Playground'da açın**
+5. Başarısız API çağrıları veya beklenmeyen model çıktılarıyla ilgili **sorunları ayıklayın**
+
+Anthropic trace'lerinizi ve analizlerinizi görüntülemek için Laminar dashboard'unuzu ziyaret edin.
+
+## Anthropic trace'lerinizi zenginleştirin
+
+- [SDK referansı](/tr/sdk/reference) üzerinden Anthropic span'lerine oturum, kullanıcı kimliği, metadata ve etiket ekleyin.
+- Anthropic çağrılarınızın etrafındaki fonksiyonları `observe` ile sarmalayın ve transcript'te görünmeleri için bunları [TOOL span'leri](/tr/tracing/structure/span-types) olarak işaretleyin.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Gemini" href="/tr/integrations/gemini">
+    Google Gen AI SDK ile yapılan Gemini çağrılarını izleyin.
+  </Card>
+  <Card title="OpenRouter" href="/tr/integrations/openrouter">
+    OpenRouter isteklerini model ve maliyet atamasıyla izleyin.
+  </Card>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    Next.js ve Node.js'te `generateText` ve `streamText` çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

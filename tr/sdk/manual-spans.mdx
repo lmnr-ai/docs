@@ -1,0 +1,344 @@
+---
+title: Manuel span oluşturma
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-laminar-start-span">Laminar.startSpan(options)</Heading>
+
+    Etkinleştirmeden bir span oluşturur. Diğer işlevlere geçireceğiniz span'ler için kullanın.
+
+    ```typescript
+    const span = Laminar.startSpan({ name: 'custom_operation' });
+    try {
+      const result = doWork();
+      span.setAttributes({ 'result.count': result.length });
+    } finally {
+      span.end();
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | - | Span adı (zorunlu) |
+    | `input` | `any` | - | Span girdisi (JSON olarak serileştirilir) |
+    | `spanType` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` &#124; `'CACHED'` | `'DEFAULT'` | Span türü |
+    | `tags` | `string[]` | - | Span etiketleri |
+    | `userId` | `string` | - | Kullanıcı kimliği |
+    | `sessionId` | `string` | - | Oturum kimliği |
+    | `metadata` | `Record<string, any>` | - | Meta veri |
+    | `parentSpanContext` | `string` &#124; `LaminarSpanContext` | - | Üst bağlam |
+    | `context` | `Context` | - | OpenTelemetry bağlamı |
+    | `startTime` | `TimeInput` | - | Özel başlangıç zaman damgası |
+
+    **Dönüş:** `Span`
+
+    **Not:** Etkinleştirilmez; çağıran bağlamı elle yaymalı veya `withSpan` kullanmalıdır.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-start-span-block">Laminar.startActiveSpan(options)</Heading>
+
+    Bir span oluşturur ve etkinleştirir. Alt span'ler otomatik olarak iç içe geçer.
+
+    ```typescript
+    const span = Laminar.startActiveSpan({ name: 'parent_operation' });
+    try {
+      // Any spans created here are children of parent_operation
+      await doWork();
+    } finally {
+      span.end();
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | - | Span adı (zorunlu) |
+    | `input` | `any` | - | Span girdisi (JSON olarak serileştirilir) |
+    | `spanType` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` &#124; `'CACHED'` | `'DEFAULT'` | Span türü |
+    | `tags` | `string[]` | - | Span etiketleri |
+    | `userId` | `string` | - | Kullanıcı kimliği |
+    | `sessionId` | `string` | - | Oturum kimliği |
+    | `metadata` | `Record<string, any>` | - | Meta veri |
+    | `parentSpanContext` | `string` &#124; `LaminarSpanContext` | - | Üst bağlam |
+    | `context` | `Context` | - | OpenTelemetry bağlamı |
+    | `startTime` | `TimeInput` | - | Özel başlangıç zaman damgası |
+
+    **Dönüş:** `LaminarSpan` &#124; `Span`
+
+    **Not:** `span.end()` çağrılmalıdır (`finally` bloğunda önerilir). Bağlam push/pop otomatik işlenir.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-with-span">Laminar.withSpan(span, fn, endOnExit?)</Heading>
+
+    Mevcut bir span'i bir işlev süresince etkinleştirir.
+
+    ```typescript
+    const parentSpan = Laminar.startSpan({ name: 'parent' });
+
+    await Laminar.withSpan(parentSpan, async () => {
+      // parentSpan is active here
+      const child = Laminar.startSpan({ name: 'child' });
+      await doWork();
+      child.end();
+    });
+
+    parentSpan.end();
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `span` | `Span` | - | Etkinleştirilecek span |
+    | `fn` | `() => T` | - | Çalıştırılacak işlev |
+    | `endOnExit` | `boolean` | `false` | İşlev tamamlandığında span'i bitirir |
+
+    **Dönüş:** `fn`'in dönüş değeri (eşzamansızsa `Promise`)
+
+    **Not:** Hata durumunda istisnayı kaydeder. `endOnExit` true ise span, `fn` sonrasında biter (Promise ise beklenir).
+
+    **Örnek: Span nesnelerini işlevler arasında geçirin**
+
+    ```typescript
+    import { Laminar, observe, type Span } from '@lmnr-ai/lmnr';
+
+    const processData = (span: Span, data: unknown) =>
+      Laminar.withSpan(span, async () => {
+        return observe({ name: 'dataValidation' }, async () => validateData(data));
+      });
+
+    export async function handleRequest(userInput: string) {
+      const rootSpan = Laminar.startSpan({ name: 'handleUserRequest' });
+      try {
+        return await processData(rootSpan, userInput);
+      } finally {
+        rootSpan.end();
+      }
+    }
+    ```
+
+    **Örnek: Özel span hiyerarşisi**
+
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    export async function processWorkflow(workflowData: { id: string }) {
+      const workflowSpan = Laminar.startSpan({
+        name: 'workflow-execution',
+        metadata: { workflowId: workflowData.id },
+      });
+
+      try {
+        await Laminar.withSpan(workflowSpan, async () => {
+          const validationSpan = Laminar.startSpan({ name: 'validation' });
+          await Laminar.withSpan(validationSpan, async () => {
+            await validateWorkflow(workflowData);
+          });
+          validationSpan.end();
+
+          const processingSpan = Laminar.startSpan({ name: 'processing' });
+          await Laminar.withSpan(processingSpan, async () => {
+            const result = await processWithLLM(workflowData);
+            processingSpan.setAttributes({
+              'processing.items_count': result.items.length,
+            });
+          });
+          processingSpan.end();
+        });
+      } catch (error) {
+        workflowSpan.recordException(error as Error);
+        throw error;
+      } finally {
+        workflowSpan.end();
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-laminar-start-span-block">Laminar.start_as_current_span()</Heading>
+
+    Bir bağlam yöneticisi kullanarak span oluşturur ve etkinleştirir. Çoğu durum için önerilir.
+
+    ```python
+    from lmnr import Laminar
+
+    with Laminar.start_as_current_span(name="custom_operation", input=data) as span:
+        result = process_data(data)
+        Laminar.set_span_output(result)
+        # Any spans created here are children of custom_operation
+    # Span ends automatically
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | - | Span adı (zorunlu) |
+    | `input` | `Any` | `None` | Span girdisi (JSON olarak serileştirilir) |
+    | `span_type` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` | `'DEFAULT'` | Span türü |
+    | `labels` | `list[str]` | `None` | Kullanımdan kaldırıldı |
+    | `parent_span_context` | `LaminarSpanContext` | `None` | Dağıtık izleme için üst bağlam |
+    | `tags` | `list[str]` | `None` | Span etiketleri |
+    | `user_id` | `str` | `None` | Kullanıcı kimliği |
+    | `session_id` | `str` | `None` | Oturum kimliği |
+    | `metadata` | `dict[str, AttributeValue]` | `None` | Trace meta verisi |
+    | `context` | `Context` | `None` | OpenTelemetry bağlamı |
+
+    **Dönüş:** Bağlam yöneticisi (`LaminarSpan`)
+
+    ---
+
+    <Heading level={2} id="py-laminar-start-span">Laminar.start_span()</Heading>
+
+    Etkinleştirmeden bir span oluşturur. Elle bitirilmelidir.
+
+    ```python
+    span = Laminar.start_span(name="custom_operation")
+    try:
+        result = do_work()
+        span.set_attribute("result.count", len(result))
+    finally:
+        span.end()
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | - | Span adı (zorunlu) |
+    | `input` | `Any` | `None` | Span girdisi (JSON olarak serileştirilir) |
+    | `span_type` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` | `'DEFAULT'` | Span türü |
+    | `parent_span_context` | `LaminarSpanContext` | `None` | Dağıtık izleme için üst bağlam |
+    | `labels` | `dict[str, str]` | `None` | Kullanımdan kaldırıldı |
+    | `tags` | `list[str]` | `None` | Span etiketleri |
+    | `user_id` | `str` | `None` | Kullanıcı kimliği |
+    | `session_id` | `str` | `None` | Oturum kimliği |
+    | `metadata` | `dict[str, AttributeValue]` | `None` | Trace meta verisi |
+    | `context` | `Context` | `None` | OpenTelemetry bağlamı |
+
+    **Dönüş:** `Span`
+
+    **Not:** Bağlama bağlanmaz. Etkinleştirmek için `use_span` ile birleştirin.
+
+    ---
+
+    <Heading level={2} id="py-laminar-start-active-span">Laminar.start_active_span()</Heading>
+
+    Bir span oluşturur ve hemen etkinleştirir. Elle bitirilmelidir.
+
+    ```python
+    span = Laminar.start_active_span(name="parent_operation")
+    try:
+        # Any spans created here are children of parent_operation
+        do_work()
+    finally:
+        span.end()
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | - | Span adı (zorunlu) |
+    | `input` | `Any` | `None` | Span girdisi (JSON olarak serileştirilir) |
+    | `span_type` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` | `'DEFAULT'` | Span türü |
+    | `parent_span_context` | `LaminarSpanContext` | `None` | Dağıtık izleme için üst bağlam |
+    | `labels` | `dict[str, str]` | `None` | Kullanımdan kaldırıldı |
+    | `tags` | `list[str]` | `None` | Span etiketleri |
+    | `user_id` | `str` | `None` | Kullanıcı kimliği |
+    | `session_id` | `str` | `None` | Oturum kimliği |
+    | `metadata` | `dict[str, AttributeValue]` | `None` | Trace meta verisi |
+    | `context` | `Context` | `None` | OpenTelemetry bağlamı |
+
+    **Dönüş:** `LaminarSpan` &#124; `Span`
+
+    **Uyarı:** Span, oluşturulduğu aynı iş parçacığında/eşzamansız bağlamda bitirilmelidir. Bağlamlar arası kullanım için `start_span` + `use_span` tercih edin.
+
+    ---
+
+    <Heading level={2} id="py-laminar-with-span">Laminar.use_span() / use_span()</Heading>
+
+    Mevcut bir span'i bir kod bloğu için etkinleştirir.
+
+    ```python
+    from lmnr import Laminar, use_span
+
+    parent_span = Laminar.start_span(name="parent")
+
+    with use_span(parent_span):
+        # parent_span is active here
+        child_span = Laminar.start_span(name="child")
+        do_work()
+        child_span.end()
+
+    parent_span.end()
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `span` | `Span` | - | Etkinleştirilecek span |
+    | `end_on_exit` | `bool` | `False` | Bağlam çıktığında span'i bitirir |
+    | `record_exception` | `bool` | `True` | Span üzerinde istisnaları kaydeder |
+    | `set_status_on_exception` | `bool` | `True` | İstisnada ERROR durumunu ayarlar |
+
+    **Dönüş:** Bağlam yöneticisi (`LaminarSpan` &#124; `Span`)
+
+    **Örnek: Span nesnelerini işlevler arasında geçirin**
+
+    ```python
+    from lmnr import Laminar, use_span
+
+    def process_data(span, data):
+        with use_span(span):
+            return validate_data(data)
+
+    def handle_request(user_input: str):
+        span = Laminar.start_span(name="handle_user_request")
+        try:
+            return process_data(span, user_input)
+        finally:
+            span.end()
+    ```
+
+    **Örnek: Özel span hiyerarşisi**
+
+    ```python
+    from lmnr import Laminar, use_span
+
+    def process_workflow(workflow_data):
+        workflow_span = Laminar.start_span(name="workflow-execution")
+        try:
+            with use_span(workflow_span):
+                validation_span = Laminar.start_span(name="validation")
+                try:
+                    with use_span(validation_span):
+                        validate_workflow(workflow_data)
+                finally:
+                    validation_span.end()
+
+                processing_span = Laminar.start_span(name="processing")
+                try:
+                    with use_span(processing_span):
+                        result = process_with_llm(workflow_data)
+                        processing_span.set_attribute(
+                            "processing.items_count",
+                            len(result["items"]),
+                        )
+                finally:
+                    processing_span.end()
+        except Exception as e:
+            workflow_span.record_exception(e)
+            raise
+        finally:
+            workflow_span.end()
+    ```
+  </Tab>
+</Tabs>

@@ -1,0 +1,311 @@
+---
+title: Mastra gözlemlenebilirliği
+sidebarTitle: Mastra
+description: "Mastra ajanlarını, iş akışlarını ve araçlarını TypeScript'te izleyin: model turları, araç çağrıları, alt ajanlar, token kullanımı ve maliyet."
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. `Observability` yapılandırmanıza bağlanan tek bir `MastraExporter` ile her [Mastra](https://mastra.ai/) ajan çalıştırmasını, model adımını, araç çağrısını ve alt ajanı izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+Mastra ajanları `Agent.generate` ve `Agent.stream` çağrılarını çok adımlı bir döngüyle çalıştırır: model bir araç çağırır, Mastra onu çalıştırır, sonucu geri besler ve durma koşulu tetiklenene kadar tekrarlar. Laminar, Mastra'nın `ObservabilityExporter` sözleşmesi üzerinden bağlanır ve Mastra'nın ürettiği her span'i alır. Bir ajan alt ajanları araç olarak sunduğunda (koordinatör uzmanı çağırır), tam alt ajan çalıştırması tek bir birleşik trace'te üst araç çağrısının altında iç içe geçer.
+
+Laminar'ın yakaladıkları:
+
+- Kök ajan çalıştırması ve her model adımı; sistem prompt'u, prompt mesajları, yanıt, araç çağrıları, token sayıları, gecikme ve maliyetle.
+- Her araç çağrısı; argümanlar ve dönüş değeriyle.
+- Üst ajanın araçlarından çağrılan alt ajanlar; üst span'lerinin altında iç içe.
+- Adım başına thinking token'ları.
+
+<Frame caption="Laminar'ın transcript görünümünde Mastra çok ajanlı seyahat planlayıcı trace'i.">
+<img src="/images/traces/mastra.png" alt="Laminar'da Mastra trace'i, transcript görünümü" />
+</Frame>
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`@lmnr-ai/lmnr >= 0.8.21`, `@mastra/core >= 1.0.0` ve `@mastra/observability >= 1.0.0` gerekir.
+
+```bash
+npm install @lmnr-ai/lmnr @mastra/core @mastra/observability @ai-sdk/openai
+```
+
+`@ai-sdk/openai` yerine kullandığınız herhangi bir sağlayıcı adaptörünü koyun.
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+<GetProjectApiKey />
+
+</Step>
+<Step title="Laminar'ı başlatın ve exporter'ı bağlayın">
+
+Uygulamanızın giriş noktasında `Laminar.initialize()` çağırın, ardından `MastraExporter`'ı Mastra'nın `Observability` yapılandırmasına verin. Exporter'ın kendi taşıma veya toplu gönderim yapılandırması yoktur: span'leri Laminar'ın tracer provider'ı üzerinden gönderir.
+
+```typescript {5,8,20-23}
+import { openai } from '@ai-sdk/openai';
+import { Agent } from '@mastra/core/agent';
+import { Mastra } from '@mastra/core/mastra';
+import { Observability } from '@mastra/observability';
+import { Laminar, MastraExporter } from '@lmnr-ai/lmnr';
+import 'dotenv/config';
+
+Laminar.initialize();
+
+const agent = new Agent({
+  id: 'assistant',
+  name: 'assistant',
+  instructions: 'You are a concise, friendly assistant.',
+  model: openai('gpt-5-mini'),
+});
+
+const observability = new Observability({
+  default: { enabled: false },
+  configs: {
+    laminar: {
+      serviceName: 'my-mastra-app',
+      exporters: [new MastraExporter()],
+    },
+  },
+});
+
+new Mastra({
+  agents: { assistant: agent },
+  observability,
+});
+
+const result = await agent.generate('Write a two-line haiku about tracing.');
+console.log(result.text);
+
+await observability.shutdown();
+await Laminar.shutdown();
+```
+
+`default: { enabled: false }`, Mastra'nın yerleşik varsayılan exporter'larını kapatır, böylece çift gönderim olmaz. Süreç çıkmadan önce `observability.shutdown()` ile boşaltın: Mastra'nın `Observability` nesnesinde senkron bir `flush()` metodu yoktur.
+
+</Step>
+</Steps>
+
+## Alt ajanlarla çok ajanlı çalıştırmalar
+
+Yaygın bir Mastra kalıbı: bir koordinatör ajan alt ajanları araç olarak sunar. Koordinatör kimin neyi ele alacağına karar verir, aracı çağırır ve araç içeride `subAgent.generate(...)` çalıştırır. Laminar, alt ajanın tam çalıştırmasını (kendi model adımları ve araç çağrıları) doğrudan üst araç span'inin altına yerleştirir, böylece tek bir trace tüm hikayeyi anlatır.
+
+```typescript {6,9,64-67,72}
+import { openai } from '@ai-sdk/openai';
+import { Agent } from '@mastra/core/agent';
+import { Mastra } from '@mastra/core/mastra';
+import { createTool } from '@mastra/core/tools';
+import { Observability } from '@mastra/observability';
+import { Laminar, MastraExporter, observe } from '@lmnr-ai/lmnr';
+import { z } from 'zod';
+
+Laminar.initialize();
+
+const lookupFlights = createTool({
+  id: 'lookup_flights',
+  description: 'Return candidate flights between two cities on a date.',
+  inputSchema: z.object({ from: z.string(), to: z.string(), date: z.string() }),
+  execute: async (inputData) => {
+    const { from, to, date } = inputData.context;
+    return {
+      flights: [
+        { carrier: 'Delta', number: 'DL123', priceUsd: 342 },
+        { carrier: 'United', number: 'UA456', priceUsd: 298 },
+      ],
+      route: `${from} -> ${to}`,
+      date,
+    };
+  },
+});
+
+const flightAgent = new Agent({
+  id: 'flight-agent',
+  name: 'flight-agent',
+  instructions:
+    'You are a flight specialist. Call lookup_flights and recommend one option.',
+  model: openai('gpt-5-mini'),
+  tools: { lookupFlights },
+});
+
+const bookFlight = createTool({
+  id: 'book_flight',
+  description: 'Delegate to the flight specialist.',
+  inputSchema: z.object({ from: z.string(), to: z.string(), date: z.string() }),
+  execute: async (inputData) => {
+    const { from, to, date } = inputData.context;
+    const res = await flightAgent.generate(
+      `Find a flight from ${from} to ${to} on ${date}. Recommend one option.`,
+    );
+    return { recommendation: res.text };
+  },
+});
+
+const conciergeAgent = new Agent({
+  id: 'concierge',
+  name: 'concierge',
+  instructions:
+    'You are a travel concierge. Use book_flight to delegate, then summarize the plan.',
+  model: openai('gpt-5'),
+  tools: { bookFlight },
+});
+
+new Mastra({
+  agents: { conciergeAgent, flightAgent },
+  observability: new Observability({
+    default: { enabled: false },
+    configs: {
+      laminar: {
+        serviceName: 'trip-planner',
+        exporters: [new MastraExporter()],
+      },
+    },
+  }),
+});
+
+await observe({ name: 'plan-trip' }, async () => {
+  const { text } = await conciergeAgent.generate(
+    'Plan a flight from San Francisco to New York on 2026-06-15.',
+    { stopWhen: ({ steps }) => (steps?.length ?? 0) >= 6 },
+  );
+  console.log(text);
+});
+```
+
+Koordinatör çağrısını `observe()` ile sarmak, tüm istek için tek bir kök span verir. `MastraExporter` etkin OpenTelemetry bağlamını algılar ve her Mastra span'ini o trace üzerine yeniden yazar; böylece `plan-trip` kökünüz ve tam Mastra alt ağacı birlikte görünür.
+
+Alt ajanın nasıl iç içe geçtiğini görmek istediğinizde ağaç görünümü tam hiyerarşiyi gösterir:
+
+<Frame caption="Aynı çalıştırmanın ağaç görünümü. Concierge'in gpt-5 turu bookFlight ve bookHotel çağırır; her araç, kendi model adımları ve lookup araçlarıyla tam bir alt ajan çalıştırması (flight-agent ve hotel-agent) başlatır.">
+<img src="/images/traces/mastra-tree.png" alt="Laminar'da Mastra çok ajanlı trace, ağaç görünümü" />
+</Frame>
+
+## Mastra span'lerini kendi kodunuzun içine yerleştirin
+
+Birden fazla ajan çalıştırmasını tek bir trace altında gruplamak, metadata eklemek veya trace'i bir oturuma ya da kullanıcıya bağlamak için herhangi bir Mastra çağrısını `observe()` ile sarın.
+
+```typescript
+import { observe } from '@lmnr-ai/lmnr';
+
+await observe(
+  { name: 'user-request', sessionId: req.sessionId, userId: req.userId },
+  async () => {
+    const plan = await conciergeAgent.generate(req.prompt);
+    const followUp = await conciergeAgent.generate(
+      `Given the plan, suggest two dinner options near the hotel. Plan: ${plan.text}`,
+    );
+    return { plan: plan.text, followUp: followUp.text };
+  },
+);
+```
+
+Oturum kimlikleri, kullanıcı kimlikleri, metadata ve etiketler için tam [observe referansına](/tr/tracing/structure/observe-decorator) bakın.
+
+## MastraExporter seçenekleri
+
+```typescript
+new MastraExporter({
+  realtime: true,            // Force-flush after each span end. Use in short-lived processes.
+  linkToActiveContext: true, // Default. Rewrite Mastra spans onto the active OTel trace.
+});
+```
+
+- `realtime`: her span bitişinde boşaltmayı zorlar. Toplu işlemci kendi başına boşaltmadan önce çıkan betikler ve serverless işleyiciler için kullanışlıdır. Uzun süre çalışan servislerde kapalı bırakın.
+- `linkToActiveContext`: varsayılan `true`. Bir Mastra ajanı etkin bir OpenTelemetry span'i içinde çalıştığında (bir `observe()` sarmalayıcısı, `@vercel/otel` ile enstrümante edilmiş bir Next.js rotası, OTel uyumlu başka herhangi bir kütüphane), exporter Mastra'nın trace id'sini çağıranın trace'ine yeniden yazar, böylece her şey tek parça olarak görünür. Mastra'nın özgün trace id'sini korumak için `false` yapın.
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açın; varsayılan görünüm transcript'tir: her ajan, otomatik çıkarılan girdisi ve nihai çıktısıyla bir kart olarak görünür, alt ajanlar aynı kart biçimine daralır, böylece yetki devrini bir bakışta görür ve ilgilendiğiniz kartları açarsınız, her LLM turunun da yanıtın tek satırlık bir önizlemesi vardır. Span span yapı istediğinizde ağaç görünümüne geçin.
+
+Trace UX hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *concierge yetki devrini atlayıp bir rezervasyonu ne sıklıkla kendisi yanıtlıyor, alt ajan araç çağrıları ne zaman hata döndürüyor, hangi çalıştırmalar nihai yanıt olmadan beş model adımını aşıyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Mastra trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin Mastra'yı çalıştıran aynı süreçte ayarlandığını doğrulayın.
+    - Exporter'ın Laminar'ın tracer provider'ına bağlanabilmesi için `Laminar.initialize()`, `new Mastra({ ... })` çağrısından önce çalışmalıdır.
+    - Süreciniz çıkmadan önce `await observability.shutdown()` çağırın. `Observability` üzerinde `.flush()` yoktur; boşaltma yolu shutdown'dır.
+    - `default: { enabled: true }` geçirirseniz Laminar'ın yanında Mastra'nın varsayılan bellek içi exporter'larını da alırsınız; ikisini birden istemiyorsanız bunu kapatın.
+  </Accordion>
+  <Accordion title="Mastra span'i observe() sarmalayıcımdan ayrı bir trace olarak görünüyor">
+    Varsayılan olarak `MastraExporter`, Mastra span'lerini etkin OTel trace'ine yeniden bağlar, böylece `observe()` span'inizin altında iç içe geçerler. Tek trace yerine iki trace görüyorsanız:
+    - `Laminar.initialize()` çağrısının `observe()` çağrısından önce çalıştığından emin olun.
+    - `MastraExporter`'a `linkToActiveContext: false` geçirmediğinizi kontrol edin.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `baseUrl` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```typescript
+    Laminar.initialize({
+      baseUrl: 'http://localhost',
+      httpPort: 8000,
+      grpcPort: 8001,
+    });
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, kullanıcı kimlikleri, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    Mastra, AI SDK üzerinde çalışır. Doğrudan mı çağırıyorsunuz? Buradan izleyin.
+  </Card>
+  <Card title="eve" href="/tr/integrations/eve">
+    eve dayanıklı ajanlarını, turlarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

@@ -1,0 +1,137 @@
+---
+title: Kümeler
+sidebarTitle: Kümeler
+---
+
+Bir Sinyal binlerce trace üzerinde tetiklendiğinde olay listesini elle okumak işe yaramaz hale gelir. **Kümeler benzer sinyal olaylarını adlı sorunlara gruplar** ve her kümenin kendi sayfası vardır: ne sıklıkla olduğu, neyin yanlış gittiği ve nasıl düzeltileceği üzerine ajanın yazdığı bir rapor ve arkasındaki olaylar. Bir Sinyali açmak kümelerini açar.
+
+<Frame caption="Bir Sinyalin Events sekmesi: solda küme listesi, sağda seçilen kümenin raporu">
+  <img src="/images/signals/signal-clusters.png" alt="Proje kenar çubuğunda Signals bölümü açık bir Sinyal sayfası; önem derecesi, olay sayıları ve okunmamış işaretleri olan bir küme listesi ve seçilen kümenin sıklık grafiğiyle raporu" />
+</Frame>
+
+## Küme nedir
+
+Küme, özetleri anlamsal olarak benzer olan sinyal olaylarının bir grubudur. Laminar olayları tam ifadeye göre değil anlama göre gruplar; böylece *"timeout calling the payments API"* ile *"payments request exceeded deadline"* aynı kümeye düşer. Kümeleme tek bir Sinyale kapsanır: farklı Sinyallerden gelen olaylar asla bir kümeyi paylaşmaz.
+
+Bir kümeyi bir izleyicideki bir sorun gibi düşünün. Bir adı, bir önem derecesi, bir geçmişi ve bir durumu vardır: dikkat gerektirdiği sürece **Active**, düzelttiğinizde **Resolved** veya izlemek istemediğinizde **Archived**.
+
+<Note>
+Kümeleme tamamen otomatiktir. Daha fazla trace işlendikçe kümeleri görmeye başlarsınız.
+</Note>
+
+## Kümelerinizi bulun
+
+Projedeki her Sinyal, proje kenar çubuğunda **Signals** altında listelenir. Listeyi genişletmek için **Signals** öğesine tıklayın, ardından açmak için bir Sinyale tıklayın. Her Sinyalin yanındaki bir rozet, henüz görmediğiniz olayları olan kümeleri sayar ve daraltılmış **Signals** satırı Sinyaller genelindeki toplamı gösterir. Bir projede dörtten fazla Sinyal olduğunda son satır **More** yazar ve üzerine gelince geri kalanını açar.
+
+Bir Sinyal **Events** sekmesinde açılır. Sol sütun Sinyalin kümelerini listeler, sağ sütun seçilen kümeyi gösterir. Listedeki ilk küme varsayılan olarak açılır.
+
+- Üste sabitlenmiş **Unclustered events**, henüz adlı bir kümeye katılmamış olayları tutar. Grafiklerini ve tablolarını görmek için açın.
+- **Active**, **Resolved** ve **Archived** üç liste arasında geçiş yapar; her birinin kendi sayısı vardır. Active ve Archived en son olaya göre, Resolved en son çözüme göre sıralanır.
+- Her küme satırı kümenin önem derecesini (olaylarının ortalama önem derecesi), toplam olay sayısını ve son olayının ne zaman geldiğini gösterir.
+- Kalın yazılmış ve noktalı bir küme **okunmamıştır**: son açtığınızdan sonra gelen olayları vardır. Bir kümeyi açmak onu okundu olarak işaretler. Okunma durumu kullanıcı başınadır; ekip arkadaşlarınız kendi durumlarını korur.
+
+## Küme sayfası
+
+Küme sayfasının üstünde iki sekme, **Report** ve **Events**, ve iki eylem, **Archive** ve **Resolve**, vardır. Sinyal için [küme raporları](#küme-raporları) kapalıysa Report sekmesi yoktur ve küme olaylarında açılır.
+
+### Report
+
+Report sekmesi yukarıdan aşağıya şöyle okunur:
+
+- **Header**: kümenin adı, seçilen tarih aralığında kaç olayı olduğu ve ilk ile son görülme zamanı.
+- **Frequency chart**: üstündeki tarih filtresinde seçilen aralık için günde bir çubuk (varsayılan olarak son 30 gün). İşaretler kümenin ne zaman çözüldüğünü ve yeniden açıldığını, ayrıca ajanınızın her sürümünün kümenin trace'leri arasında ilk kez ne zaman göründüğünü gösterir. Sürüm işaretleri [ajan sürümlerinden](/tr/tracing/agent-versions) gelir; yeni bir sürüm işaretinden hemen sonra başlayan bir küme, buna neden olan değişikliği işaret eder.
+- **Report**: en yeni [küme raporu](#küme-raporları).
+- **Activity**: kümenin geçmişi, en eskiden başlayarak. Kümenin ne zaman oluşturulduğunu, üzerinde yazılan her raporu ve onu kimin çözdüğünü, yeniden açtığını veya arşivlediğini listeler. Eski raporlar yerinde genişler.
+
+<Frame caption="Report sekmesinin daha aşağısı: raporun örnek trace'leri ve önerisi, ardından kümenin etkinliği">
+  <img src="/images/signals/cluster-report.png" alt="Trace'lere bağlanan bir Examples tablosu, madde işaretli bir Recommendation bölümü ve kümenin oluşturulmasını, raporlarını ve çözümünü listeleyen bir Activity zaman çizelgesi içeren küme raporu" />
+</Frame>
+
+### Events
+
+Events sekmesi, kümenin sıklık grafiğini olaylarının bir tablosunun üstünde gösterir; olay başına bir satır, varsayılan olarak son 30 günü kapsar. Tabloyu Sinyalin çıktı şemasının alanlarına göre filtreleyin veya olayları payload, önem derecesi, trace ID ve daha fazlasına göre arayın. Olayı üreten trace'i bir yan panelde açmak için bir satıra tıklayın.
+
+<Frame caption="Bir kümenin Events sekmesi: olay tablosunun üstünde günlük olay sayıları">
+  <img src="/images/signals/cluster-events.png" alt="Günlük olayların çubuk grafiği ve zaman damgaları, önem derecesi ve payload içeren sinyal olayları tablosu olan Cluster Events sekmesi" />
+</Frame>
+
+## Küme raporları
+
+Yeni bir küme oluştuğunda [Laminar Agent](/tr/platform/laminar-agent) onu inceler ve bir rapor yazar. Ajan kümenin sinyal olaylarını okur: payload'larını, zaman damgalarını ve sayılarının zaman içinde nasıl değiştiğini. Trace'lerin kendisini açmaz; böylece rapor Sinyalin kaydettiklerine bağlı kalır. Ajan projenizin bağlı kod deposunu okuyabildiğinde öneri değiştirilecek dosyaları ve işlevleri adlandırır. Aksi halde yalnızca olaylardan öneride bulunur.
+
+Her raporun aynı dört bölümü vardır:
+
+- **Overview**: sorunun ne olduğu, birkaç cümleyle veya sorun bir dizi olduğunda numaralı adımlarla.
+- **Consequences**: kullanıcılarınızı nasıl etkilediği ve aşağı akışta neyi bozduğu.
+- **Examples**: bir tabloda üç ila beş olay; her birinde trace bağlantısı, tarihi ve ne olduğuna dair bir cümle.
+- **Recommendation**: nasıl düzeltileceği; kısa bir yön ve ardından değişiklik başına bir madde işareti.
+
+Bir rapor yazmak birkaç dakika sürer. Bitene kadar Report sekmesi **Writing a report** yazar. Bir kümenin raporu yoksa, örneğin raporlar açılmadan önce oluştuğu veya son denemenin başarısız olduğu için, **Generate report** düğmesine tıklayın. Arşivlenmiş kümeler rapor almaz.
+
+Raporlar Sinyal başına **Cluster reports** anahtarıyla denetlenir. Bunu Sinyalin **Overview** sekmesinde, **Settings > Additional settings** altında bulun. Raporlar yeni Sinyaller için varsayılan olarak açıktır; kümeleri düzeltilecek sorunlar değil kullanıcı niyeti kategorileri olan **Intent** şablonundan oluşturulan Sinyaller hariç.
+
+<Frame caption="Bir Sinyalin Overview sekmesindeki Additional settings: küme raporları ve otomatik çözüm">
+  <img src="/images/signals/signal-additional-settings.png" alt="Cluster reports anahtarı ve Automatically resolve clusters anahtarı olan Additional settings kutusu" />
+</Frame>
+
+## Çözme, yeniden açma ve arşivleme
+
+Kümeler üzerinde çalışırken Active, Resolved ve Archived listeleri arasında hareket eder.
+
+- Bir düzeltme gönderdikten sonra bir kümeyi **Resolve** edin. Resolved listesine geçer ve grafiğinde bir Resolved işareti görünür. Olaylar çözülmüş bir kümeye hâlâ katılabilir ve onu okunmamış olarak işaretler; böylece düzeltme tutmadıysa fark edersiniz. Active durumuna geri taşımak için **Reopen** düğmesine tıklayın.
+- **Otomatik çözüm**: 30 gün boyunca yeni olayı olmayan bir küme otomatik olarak çözülür ve Activity satırı *Resolved automatically after 30 days without events* yazar. Bunu Sinyalin **Settings > Additional settings** bölümündeki **Automatically resolve clusters** anahtarıyla kapatın. Intent şablonundan oluşturulan Sinyaller hariç varsayılan olarak açıktır ve Sinyal oluşturulduktan sonra görünür.
+- İzlemek istemediğiniz bir kümeyi **Archive** edin; örneğin beklenen kabul ettiğiniz bir davranış. Arşivlenmiş kümeler Active ve Resolved listelerinden çıkar, okunmamış rozetlerine sayılmaz ve yeni rapor almaz. Geldiği listeye geri yüklemek için **Unarchive** düğmesine tıklayın.
+
+## Kümeler nasıl düzenlenir
+
+Küme listesi en özgül adlı kümeleri gösterir: neredeyse aynı davranışı tanımlayan olaylar, örneğin *"config-validation tool retries in a loop"*. Laminar benzer kümeleri daha geniş üst kümelerde de gruplar, örneğin *"tool call loops"*, en fazla üç düzey derinliğinde. Bir üst kümenin olayları, alt kümelerinin olaylarının birleşimidir. Üst kümeler küme listesinde görünmez, ancak tüm hiyerarşiyi [SQL](#kümeleri-sql-ile-sorgulama) ile sorgulayabilirsiniz.
+
+Hiyerarşi baştan sabit değildir. Olaylar geldikçe büyür: yeni bir kalıbın ilk olayları bir küme oluşturur ve birkaç ilgili küme biriktiğinde üstlerinde bir üst küme oluşur.
+
+Küme adları, temsili örnek olaylardan Laminar'ın yapay zekası tarafından üretilir. Her üst küme, alt kümelerinin adları göz önünde adlanır; böylece onlardan bir soyutlama düzeyi yukarıda okunur. Yeni olaylar bir kümenin içeriğini kaydırdıkça adı, geçerli üyeleri tanımlamaya devam etmesi için yenilenir.
+
+## Olaylar ne zaman kümelenir
+
+Kümeleme, olaylar oluşturulduktan sonra eşzamansız çalışır:
+
+1. Her yeni sinyal olayı, özetiyle birlikte kümeleme için kuyruğa alınır.
+2. Aynı Sinyal için kuyruktaki olaylar toplu işlenir. Bir toplu iş, yeterince olay biriktiğinde veya ilk olay geldikten kısa süre sonra, genellikle bir dakika içinde çalışır.
+3. Toplu işteki her olay ya en yakın mevcut gruba katılır ya da yeni bir grup başlatır. İlgili olaylar biriktikçe UI'da adlı kümeler görünür; adlı bir kümeye katılmamış olaylar **Unclustered events** içinde durur.
+4. Toplu iş yeni kümeler oluşturduysa veya mevcut olanları anlamlı şekilde değiştirdiyse adlar üretilir veya yenilenir.
+
+Bir olay hemen **Unclustered events** altında görünür ve bir kümeye geçmesi bir iki dakika sürebilir; bu yüzden canlı bir olay sırasında küme sayılarının olay sayısının biraz gerisinde kalmasını bekleyin.
+
+Yeni bir Sinyalin de adlı kümeler görünmeden önce olayların birikmesine ihtiyacı vardır. İlgili olaylar yığılana kadar **Unclustered events** içinde dururlar. Kaba bir kılavuz olarak ilk kümeleri yaklaşık 50 olayda bekleyin, ancak bu projeler arasında çok değişir: olaylarınızın birbirine ne kadar benzediğine bağlıdır.
+
+Kümeler, alttaki olayların bir kopyası değil, üzerlerindeki bir görünümdür. Bir Sinyali silmek veya olayları temizlemek küme üyeliğini otomatik olarak kaldırır.
+
+## Kümeler ne zaman işe yarar
+
+Kümeler, yüzlerce veya binlerce olayınız ve açık uçlu bir sorunuz olduğunda karşılığını verir:
+
+- **Ayıklama**: *"Bu hafta `agent_failure` tarafından işaretlenen 4.000 trace'in çoğunu hangi birkaç hata biçimi oluşturuyor?"*
+- **Gerileme tespiti**: dün boş olan ve bugün dolu olan bir küme yeni bir hata biçimidir.
+- **Talimat ayarı**: bir küme eşleşme saymadığınız olaylar içeriyorsa [talimatınız](/tr/signals/introduction#talimatı-yazın) fazla geniştir. Beklenen olaylar ilgisiz kümelere bölünüyorsa payload şemanız ayırt edici alanları yakalamıyordur.
+
+Sinyalinizin küçük ve iyi tanımlanmış bir payload alanı kümesi varsa (örneğin beş değerli bir kategori enum'u), [SQL Editor](/tr/platform/sql-editor) veya özel bir dashboard'da gruplamak genellikle yeterlidir. Olaylar serbest biçimli olduğunda veya henüz hangi kategorilerin var olduğunu bilmediğinizde kümelere başvurun.
+
+## Kümeleri SQL ile sorgulama
+
+Kümeler [SQL Editor](/tr/platform/sql-editor), [MCP](/tr/platform/mcp) ve [CLI](/tr/platform/cli) üzerinden üç yerde sorgulanabilir:
+
+- **Trace'lerden.** `traces.clusters`, bir trace'in sinyal olaylarının düştüğü kümeleri taşır; adlar ve sayılar zaten çözülmüştür. *Bu kümede hangi çalıştırmalar var* sorusuna en kısa yol ve küme adlarını trace maliyeti, süresi ve meta verisinin yanına koyan tek yoldur.
+- **Olaylardan.** `signal_events` şunları içerir: `clusters` (bir olayın ait olduğu her küme, en özgül olandan üst kümelere kadar), `leaf_clusters` (yalnızca en özgül olanlar) ve `cluster_details` (adları ve düzeyleri çözülmüş aynı kümeler).
+- **Kümelerin kendisinden.** `clusters` tablosunda adlı küme başına bir satır vardır; `name`, `level`, `parent_id` ve `num_signal_events` dahil; böylece hiyerarşiyi yeniden kurabilir veya küme boyutlarını zaman içinde izleyebilirsiniz.
+
+Her birine karşı örnek sorgular için [Trace'lerde kümeler](/tr/platform/sql-editor#trace’lerdeki-kümeler) bölümüne bakın.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Uyarılar" href="/tr/signals/alerts" icon="bell">
+    Yeni sinyal olaylarında veya kümelerde Slack ya da e-posta bildirimleri tetikleyin.
+  </Card>
+  <Card title="SQL Editor" href="/tr/platform/sql-editor" icon="database">
+    Kümeleri `traces` üzerinden veya doğrudan `clusters` ve `signal_events` tablolarından sorgulayın.
+  </Card>
+</CardGroup>

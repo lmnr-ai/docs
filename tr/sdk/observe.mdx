@@ -1,0 +1,215 @@
+---
+title: Observe
+slug: /tr/sdk/observe
+sidebarTitle: Observe
+---
+
+Girdileri, çıktıları ve hataları otomatik yakalamak için işlevleri Laminar ile sarın.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-observe">observe(options, fn, ...args)</Heading>
+
+    Bir span oluşturmak için bir işlevi sarar. Girdileri, çıktıları ve hataları otomatik yakalar.
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    const result = await observe(
+      { name: 'my_operation' },
+      async (param1, param2) => {
+        return param1 + param2;
+      },
+      1, 2
+    );
+    // Span input: [1, 2], output: 3
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | `fn.name` | Span adı |
+    | `sessionId` | `string` | - | Trace'i oturumla ilişkilendirir |
+    | `userId` | `string` | - | Trace'i kullanıcıyla ilişkilendirir |
+    | `metadata` | `Record<string, any>` | - | Trace meta verisi (JSON olarak serileştirilebilir) |
+    | `tags` | `string[]` | - | Span etiketleri (yinelenenler kaldırılır) |
+    | `traceType` | `'DEFAULT'` &#124; `'EVALUATION'` | `'DEFAULT'` | Trace türü |
+    | `spanType` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` &#124; `'CACHED'` | `'DEFAULT'` | Span türü. [Span türleri](/tr/tracing/structure/span-types) sayfasına bakın. |
+    | `input` | `any` | - | Açık girdi (işlev argümanlarının üzerine yazar) |
+    | `ignoreInput` | `boolean` | `false` | Girdiyi kaydetmez |
+    | `ignoreOutput` | `boolean` | `false` | Çıktıyı kaydetmez |
+    | `parentSpanContext` | `string` &#124; `LaminarSpanContext` | - | Dağıtık izleme için üst bağlam |
+
+    **Dönüş:** `Promise<ReturnType<F>>`
+
+    **Davranış:**
+    - Map olmayan tek bir nesne argümanı varsa o nesneyi girdi olarak kaydeder; aksi halde dizi kaydeder
+    - Map'ler girdilere dönüştürülür, döngüsel başvurular `"[Circular reference]"` olur
+    - İstisnalar `recordException` ile kaydedilir ve yeniden fırlatılır
+    - `name` verilmezse anonim işlev adı `""` olur
+    - Hem eşzamanlı hem eşzamansız işlevlerle çalışır
+
+    **Örnekler: Birden fazla LLM çağrısını tek bir üst span altında gruplayın**
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    export const handle = async (userMessage: string) =>
+      observe({ name: 'requestHandler' }, async () => {
+        const routerResponse = await openai.chat.completions.create({
+          model: 'gpt-4o-mini',
+          messages: [{ role: 'user', content: `Route this: ${userMessage}` }],
+        });
+
+        const modelResponse = await openai.chat.completions.create({
+          model: 'gpt-4o',
+          messages: [{ role: 'user', content: userMessage }],
+        });
+
+        return {
+          route: routerResponse.choices[0].message.content,
+          answer: modelResponse.choices[0].message.content,
+        };
+      });
+    ```
+
+    **Örnekler: Çok adımlı iş akışları için iç içe span'ler**
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'checkout', sessionId: `checkout-${userId}` }, async () => {
+      await observe({ name: 'validateCart' }, async () => {
+        // ...
+      });
+
+      await observe({ name: 'processPayment' }, async () => {
+        // ...
+      });
+
+      await observe({ name: 'createOrder' }, async () => {
+        // ...
+      });
+    });
+    ```
+
+    ---
+
+    <Heading level={2} id="ts-observe-decorator">observeDecorator(config)</Heading>
+
+    `observe`'un sınıf yöntemi dekoratör sürümü.
+
+    ```typescript
+    import { observeDecorator } from '@lmnr-ai/lmnr';
+
+    class MyService {
+      @observeDecorator({ name: 'process_request' })
+      async processRequest(input: string) {
+        return await this.doWork(input);
+      }
+    }
+    ```
+
+    **Parametreler:** `observe` seçenekleriyle aynıdır. Yapılandırma bir nesne veya çağrı başına yapılandırma için `(thisArg, ...args) => config` işlevi olabilir.
+
+    **Dönüş:** Yöntem dekoratörü
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-observe">@observe()</Heading>
+
+    Bir span oluşturmak için bir işlevi dekore eder. Girdileri, çıktıları ve hataları otomatik yakalar.
+
+    ```python
+    from lmnr import observe
+
+    @observe()
+    def my_function(param1, param2):
+        return param1 + param2
+
+    my_function(1, 2)
+    # Span input: {"param1": 1, "param2": 2}
+    # Span output: 3
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | İşlev adı | Span adı |
+    | `session_id` | `str` | `None` | Trace'i oturumla ilişkilendirir |
+    | `user_id` | `str` | `None` | Trace'i kullanıcıyla ilişkilendirir |
+    | `metadata` | `dict` | `None` | Trace meta verisi (JSON olarak serileştirilebilir) |
+    | `tags` | `list[str]` | `None` | Span etiketleri |
+    | `span_type` | `'DEFAULT'` &#124; `'LLM'` &#124; `'TOOL'` &#124; `'EXECUTOR'` &#124; `'EVALUATOR'` &#124; `'HUMAN_EVALUATOR'` &#124; `'EVALUATION'` | `'DEFAULT'` | Span türü (`PIPELINE` dahili olarak ayrılmıştır). [Span türleri](/tr/tracing/structure/span-types) sayfasına bakın. |
+    | `ignore_input` | `bool` | `False` | Girdiyi kaydetmez |
+    | `ignore_output` | `bool` | `False` | Çıktıyı kaydetmez |
+    | `ignore_inputs` | `list[str]` | `None` | Atlanacak belirli parametreler |
+    | `input_formatter` | `Callable` | `None` | Özel girdi biçimlendirme işlevi |
+    | `output_formatter` | `Callable` | `None` | Özel çıktı biçimlendirme işlevi |
+    | `preserve_global_context` | `bool` | `False` | Yalıtılmış bağlam yerine genel OTEL bağlamını kullanır |
+
+    **Dönüş:** Dekoratör
+
+    **Davranış:**
+    - İşlev argümanları `orjson` ile `lmnr.span.input` alanına serileştirilir
+    - Dönüş değeri `lmnr.span.output` alanına serileştirilir
+    - 10MB'den büyük girdiler/çıktılar uyarı iletisiyle kırpılır
+    - İstisnalar `ERROR` durumuyla span olayları olarak kaydedilir
+    - Üreteçler/eşzamansız üreteçler: üretilen parçalar çıktı için toplanır
+    - Laminar başlatılmadıysa özgün işlevi değiştirmeden döndürür
+    - Eşzamansız işlevler otomatik olarak desteklenir
+
+    **Örnekler: Birden fazla LLM çağrısını tek bir üst span altında gruplayın**
+
+    ```python
+    from lmnr import observe
+
+    @observe()
+    def handle(user_message: str) -> dict:
+        router = openai.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": f"Route this: {user_message}"}],
+        )
+
+        model = openai.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": user_message}],
+        )
+
+        return {
+            "route": router.choices[0].message.content,
+            "answer": model.choices[0].message.content,
+        }
+    ```
+
+    **Örnekler: Çok adımlı iş akışları için iç içe span'ler**
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def checkout(user_id: str):
+        Laminar.set_trace_session_id(f"checkout-{user_id}")
+        validate_cart()
+        process_payment()
+        create_order()
+
+    @observe()
+    def validate_cart():
+        # ...
+        pass
+
+    @observe()
+    def process_payment():
+        # ...
+        pass
+
+    @observe()
+    def create_order():
+        # ...
+        pass
+    ```
+
+  </Tab>
+</Tabs>

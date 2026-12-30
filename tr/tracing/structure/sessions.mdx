@@ -1,0 +1,73 @@
+---
+title: Oturumlar
+---
+
+Oturumlar ilişkili trace'leri (birden fazla istek / tur) ortak bir tanımlayıcı altında gruplar; konuşmaya dayalı yapay zeka ve çok adımlı iş akışları için kullanışlıdır.
+
+- Bir trace içindeki tüm span'lerin paylaşması için trace düzeyinde bir oturum kimliği ayarlayın.
+- Aynı oturumdaki tüm trace'leri incelemek için Laminar arayüzündeki Sessions görünümünü kullanın.
+
+Aşağı akış span'lerinin devralması için oturum kimliğini istek/işleyici giriş noktanızın başında ayarlayın.
+
+<Note>
+  Geçerli trace'e bağlanabilmesi için oturum kimliğini bir span bağlamı içinde ayarlamanız gerekir (örneğin bir <code>@observe</code> edilmiş fonksiyon / <code>observe()</code> çağrısı içinde veya observe seçenekleri üzerinden <code>sessionId</code> / <code>session_id</code> geçirerek).
+</Note>
+
+## Oturum nedir?
+
+Bir **trace** genellikle bir isteği / bir konuşma turunu temsil eder. Bir **oturum**, aynı üst düzey akışa ait birden fazla trace'i gruplar (örneğin bir sohbet konuşmasının tamamı veya ödeme süreci).
+
+## Örnek
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    // One trace per turn/request; reuse the same sessionId across turns
+    export async function handleTurn(conversationId: string, userMessage: string) {
+      return observe({ name: 'handleTurn', sessionId: conversationId }, async () => {
+        // ... LLM calls / tools ...
+      });
+    }
+    ```
+
+    Ayrıca bakın: [`observe(..., { sessionId })`](/tr/sdk/observe#ts-observe) ve [`Laminar.setTraceSessionId`](/tr/sdk/trace-methods#ts-laminar-set-trace-session-id)
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+
+    # One trace per turn/request; reuse the same session_id across turns.
+    # Note: set_trace_session_id must be called inside a span context (e.g., an @observe'd function).
+    @observe()
+    def handle_turn(conversation_id: str, user_message: str):
+        Laminar.set_trace_session_id(conversation_id)
+        # ... LLM calls / tools ...
+    ```
+
+    Ayrıca bakın: [`@observe()`](/tr/sdk/observe#py-observe) ve [`Laminar.set_trace_session_id`](/tr/sdk/trace-methods#py-laminar-set-trace-session-id)
+  </Tab>
+</Tabs>
+
+## Laminar'da oturumları görüntüleme
+
+1. **Traces** sayfasına gidin ve **Sessions** sekmesini seçin. Tablo, seçilen zaman aralığındaki her oturumu; süre, toplam maliyet, toplam token, trace sayısı ve kullanıcı kimliği sütunlarıyla listeler.
+
+<Frame caption="Sessions sekmesi: tüm konuşma için toplu ölçümlerle oturum başına bir satır.">
+  <img className="block" src="/images/sessions.png" alt="Traces sayfasındaki Sessions tablosu" />
+</Frame>
+
+2. Tam sayfa oturum görünümünü açmak için bir satıra tıklayın. İçerik haritası hangi oturuma baktığınızı doğrular ve üst bilgi oturumun süresini, token sayısını ve maliyetini gösterir. Her trace'in ne zaman çalıştığını görmek için **Timeline** seçeneğini açıp kapatın veya metin, span adı, kimlik ya da etiketlere göre filtrelemek için arama kutusunu kullanın.
+3. Her trace, otomatik çıkarılan bir **Input** bloğu ve nihai LLM çıktısıyla numaralı bir kart (`1/5`, `2/5`, ...) olarak görünür; böylece tek tek trace'leri açmadan konuşmayı baştan sona tarayabilirsiniz.
+
+<Frame caption="Oturum sayfası: konuşmadaki her trace, Input ve Output önizlemeleriyle.">
+  <img className="block" src="/images/trace-session.png" alt="Input ve Output önizlemeleriyle trace'leri gösteren oturum ayrıntı sayfası" />
+</Frame>
+
+Herhangi bir trace kartından, trace kimliğini kopyalamak veya span düzeyinde ayıklama için bağımsız trace görünümüne geçmek üzere açılır menüyü kullanın.
+
+## Yaygın kalıplar
+
+- **Sohbet botları:** oturum = `conversation_id`, trace = bir kullanıcı turu.
+- **İş akışları:** oturum = `checkout-{userId}`, trace = her adım (`validateCart`, `processPayment`, `createOrder`).

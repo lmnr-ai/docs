@@ -1,0 +1,486 @@
+---
+title: Laminar ile Next.js'te LLM çağrılarını izleme
+sidebarTitle: Next.js'te LLM çağrılarını izleme
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Next.js ile oluşturulmuş basit bir duygusal destek sohbet uygulamasını inceleyeceğiz. Bu uygulama:
+1. Duygusal destek arayan kullanıcılar için bir sohbet arayüzü sağlar
+2. Empatik yanıtlar üretmek için OpenAI'nin `gpt-5.6-luna` veya Anthropic'in `claude-haiku-4-5-20251001` modelini kullanır
+3. Tüm süreci Laminar ile izler
+
+## Kurulum
+
+GitHub [deposundaki](https://github.com/lmnr-ai/lmnr-ts/tree/main/examples/nextjs) örnek uygulamayı kullanabilirsiniz.
+
+Alternatif olarak, temiz bir kurulum için şu adımları izleyin:
+
+<Steps>
+<Step title="Bir Next.js uygulaması başlatın">
+
+```bash
+npx create-next-app@latest
+```
+
+[Next.js belgelerinde](https://nextjs.org/docs/app/getting-started/installation) daha fazla bilgi edinin.
+
+</Step>
+<Step title="Bağımlılıkları yükleyin">
+
+Şimdi gerekli paketleri yükleyelim:
+
+```bash
+npm install openai@latest @anthropic-ai/sdk@latest @lmnr-ai/lmnr@latest
+```
+
+</Step>
+
+<Step title="Ortam kurulumu">
+
+```bash
+cp .env.local.example .env.local
+```
+
+Ardından `.env.local` dosyasını doldurun:
+
+```bash .env.local
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+ANTHROPIC_API_KEY=your-anthropic-api-key
+```
+
+<GetProjectApiKey />
+
+[OpenAI API anahtarınızı](https://platform.openai.com/api-keys) ve [Anthropic API anahtarınızı](https://console.anthropic.com/settings/keys) ilgili dashboard'lardan alın.
+
+</Step>
+<Step title = "next.config.ts dosyasını güncelleyin">
+
+`next.config.ts` dosyanıza aşağıdakileri ekleyin:
+
+```javascript next.config.ts
+const nextConfig = {
+  serverExternalPackages: ['@lmnr-ai/lmnr'],
+};
+
+export default nextConfig;
+```
+
+Bunun nedeni, Laminar'ın Node.js'e özgü bazı işlevleri kullanan OpenTelemetry'ye bağlı olması
+ve Next.js'i bu konuda bilgilendirmemiz gerekmesidir. [Next.js belgelerinde](https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages) daha fazla bilgi edinin.
+
+</Step>
+<Step title="Proje yapısı">
+
+Proje şu yapıya sahiptir:
+
+```
+nextjs-app/
+├── .env.local
+├── app/
+│   ├── api/
+│   │   └── chat/
+│   │       └── route.ts
+│   ├── page.tsx
+│   └── layout.tsx
+├── components/
+│   └── chat-ui.tsx
+├── lib/
+│   └── openai.ts
+│   └── anthropic.ts
+├── instrumentation.ts
+└── ...
+```
+
+</Step>
+</Steps>
+
+## Uygulama
+
+Laminar izlemesiyle Next.js uygulamamızın temel bileşenlerine bakalım:
+
+### 1. instrumentation.ts
+
+Bu dosya, Laminar'ı izleme için başlattığı için çok önemlidir.
+Next.js bu dosyayı başlatma sırasında otomatik olarak yükler.
+
+```typescript instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { Laminar } = await import('@lmnr-ai/lmnr')
+    
+    // Make sure to initialize Laminar **after** you initialize other 
+    // tracing libraries, e.g. `registerOTel` from `@vercel/otel`.
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    })
+  }
+}
+```
+
+Laminar yalnızca Next.js'in 'nodejs' çalışma zamanında çalışır.
+
+`instrumentation.ts` dosyası hakkında [Next.js belgelerinde](https://nextjs.org/docs/app/guides/instrumentation) daha fazla bilgi edinin.
+
+<Note>
+Laminar, uygulamanın giriş noktasında, ancak diğer izleme kütüphaneleri başlatıldıktan sonra başlatılmalıdır.
+Next.js için `instrumentation.ts` dosyası bu amaç için idealdir çünkü uygulama yaşam döngüsünün erken aşamasında yüklenir.
+</Note>
+
+#### Enstrümante edilecek modülleri açıkça geçirme
+
+Varsayılan olarak Laminar, başlatma sırasında bulduğu LLM SDK'larını yamalar. Next.js
+rota kodunu paketlediği için bu otomatik arama, gerçekten kullandığınız bir sağlayıcıyı kaçırabilir. Modülü
+`instrumentModules` öğesine geçirin; Laminar tam olarak o modül nesnesini yamalar:
+
+```typescript instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { Laminar } = await import('@lmnr-ai/lmnr')
+    const { OpenAI } = await import('openai')
+    const anthropic = await import('@anthropic-ai/sdk')
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      instrumentModules: { OpenAI, anthropic },
+    })
+  }
+}
+```
+
+İki farklı şekle dikkat edin: `OpenAI` dışa aktarılan sınıftır, `anthropic` ise
+tüm modül ad alanıdır. Desteklenen diğer anahtarlar `bedrock`, `cohere`, `langchain`,
+`chromadb`, `qdrant` ve `pinecone`'dur.
+
+<Warning>
+`instrumentModules` yalnızca sağlayıcı paketleri `serverExternalPackages` içinde de listelenirse etkili olur.
+Aksi takdirde Next.js sağlayıcının ayrı bir kopyasını rotanıza paketler, Laminar paketlenmemiş olanı yamalar ve hiçbir span kaydedilmez:
+
+```javascript next.config.ts
+const nextConfig = {
+  serverExternalPackages: ['@lmnr-ai/lmnr', 'openai', '@anthropic-ai/sdk'],
+};
+
+export default nextConfig;
+```
+</Warning>
+
+Bu, aşağıdaki 4. adımdaki `Laminar.patch()` çağrılarına bir alternatiftir. İkisinden birini kullanın:
+`instrumentModules` tüm izleme kurulumunu `instrumentation.ts` içinde tutar,
+`Laminar.patch()` ise kurulumu oluşturduğunuz istemcinin yanında tutar.
+
+### 2. app/page.tsx
+
+Bu dosya sohbet uygulamamızın ana sayfa düzenini içerir:
+
+```tsx app/page.tsx
+import ChatUI from "@/components/chat-ui";
+
+export default function Home() {
+  return (
+    <div className="grid grid-rows-[auto_1fr_auto] min-h-screen p-4 sm:p-6 font-[family-name:var(--font-geist-sans)]">
+      <header className="py-4 text-center">
+        <h1 className="text-2xl font-bold text-blue-600 mb-1">Therapy Chat</h1>
+        <p className="text-sm text-gray-600 dark:text-gray-400 max-w-lg mx-auto">
+          A safe space to share your thoughts and receive supportive guidance.
+          Your conversation is private and confidential.
+        </p>
+      </header>
+      <main className="w-full max-w-4xl mx-auto my-4">
+        <ChatUI />
+      </main>
+      <footer className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+        <p>AI-powered support | Not a substitute for professional medical advice</p>
+      </footer>
+    </div>
+  );
+}
+```
+
+### 3. app/api/chat/route.ts
+
+Bu dosya, sohbet mesajlarını işleyen ve OpenAI API ile iletişim kuran API rota işleyicisini içerir.
+
+Sağlayıcı istemcileri zaten yamalanmıştır, bu nedenle aşağıdaki çağrılar olduğu gibi izlenir.
+
+```typescript app/api/chat/route.ts
+import { openai } from "@lib/openai";
+import { anthropic } from "@lib/anthropic";
+import { NextRequest, NextResponse } from "next/server";
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { messages, provider } = body;
+
+    const llmProvider = provider ?? process.env.LLM_PROVIDER ?? "openai";
+
+    // Create system message with therapeutic instructions
+    const systemMessage = {
+      role: 'system',
+      content: `You are an AI-powered therapist assistant. Respond with empathy, understanding, and professionalism.
+Your goal is to provide supportive responses that help the user process their feelings and thoughts.
+Never give medical advice or diagnose conditions.`
+    };
+
+    let response;
+    if (llmProvider === "openai") {
+      const completion = await openai.chat.completions.create({
+        model: "gpt-5.6-luna",
+        messages: [systemMessage, ...messages],
+      });
+      response = completion.choices[0].message.content;
+    } else if (llmProvider === "anthropic") {
+      const completion = await anthropic.messages.create({
+        model: "claude-haiku-4-5-20251001",
+        system: systemMessage.content,
+        messages: messages,
+        max_tokens: 1000,
+      });
+      response = completion.content[0].type === "text" ? completion.content[0].text : "";
+    } else {
+      throw new Error(`Unsupported provider: ${llmProvider}`);
+    }
+    return NextResponse.json({ message: response });
+
+  } catch (error) {
+    console.error("Error in chat API:", error);
+    return NextResponse.json(
+      { error: "Failed to process request" },
+      { status: 500 }
+    );
+  }
+}
+```
+
+### 4. lib/openai.ts ve lib/anthropic.ts
+
+Bu dosyalar LLM istemcilerini içerir ve bunları oluşturuldukları noktada Laminar ile yamalar.
+Modülleri yukarıda `instrumentModules` üzerinden zaten geçirdiyseniz bu adımı atlayın.
+
+```javascript lib/openai.ts {2-5}
+import { OpenAI } from "openai";
+import { Laminar } from "@lmnr-ai/lmnr";
+Laminar.patch({
+    OpenAI: OpenAI
+});
+
+const openai = new OpenAI();
+export { openai };
+```
+
+```javascript lib/anthropic.ts {2-5}
+import * as anthropic from "@anthropic-ai/sdk";
+import { Laminar } from "@lmnr-ai/lmnr";
+Laminar.patch({
+    anthropic: anthropic
+});
+
+const anthropicClient = new anthropic.Anthropic();
+
+export { anthropicClient as anthropic };
+```
+
+### 5. components/chat-ui.tsx
+
+Bu bileşen sohbet arayüzünü yönetir ve sohbet durumunu tutar.
+
+Kullanıcı arayüzünü istediğiniz gibi değiştirmekten çekinmeyin; bu yalnızca bir örnektir.
+
+```tsx components/chat-ui.tsx [expandable]
+'use client'
+
+import { useState, useRef, useEffect } from "react";
+
+type Message = {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export default function ChatUI() {
+  const [messages, setMessages] = useState<Message[]>([
+    {
+      role: 'assistant',
+      content: "Hello, I'm here to help. Feel free to share your thoughts or concerns, and I'll listen and provide support. What's on your mind today?"
+    }
+  ]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [provider, setProvider] = useState<"openai" | "anthropic">("openai");
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (input.trim() === "") return;
+
+    // Add user message
+    const userMessage: Message = { role: 'user', content: input };
+    setMessages(prev => [...prev, userMessage]);
+    setInput("");
+    setIsLoading(true);
+
+    try {
+      // Call API
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messages: [...messages, userMessage],
+          provider
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to get a response");
+      }
+
+      const data = await response.json();
+
+      // Add assistant's response
+      setMessages(prev => [...prev, { role: 'assistant', content: data.message }]);
+    } catch (error) {
+      console.error("Error:", error);
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: "I'm sorry, I'm having trouble responding right now. Please try again in a moment."
+      }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col w-full max-w-2xl mx-auto h-[70vh]">
+      <div className="mb-4 flex justify-end">
+        <div className="flex items-center">
+          <label htmlFor="provider" className="mr-2 text-sm text-gray-700 dark:text-gray-300">Provider:</label>
+          <select
+            id="provider"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as "openai" | "anthropic")}
+            className="border rounded-md py-1 px-2 text-sm bg-white dark:bg-gray-800 
+                      text-gray-800 dark:text-gray-200 border-gray-300 dark:border-gray-600 focus:ring-blue-500 focus:border-blue-500"
+          >
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+        </div>
+      </div>
+      <div className="bg-white dark:bg-gray-800 rounded-t-lg p-4 border border-gray-200 dark:border-gray-700 overflow-y-auto flex-grow">
+        <div className="space-y-4">
+          {messages.map((message, i) => (
+            <div key={i} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[80%] rounded-lg px-4 py-2 ${message.role === 'user'
+                  ? 'bg-blue-500 text-white rounded-br-none'
+                  : 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-bl-none'
+                  }`}
+              >
+                {message.content}
+              </div>
+            </div>
+          ))}
+          {isLoading && (
+            <div className="flex justify-start">
+              <div className="max-w-[80%] rounded-lg px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-bl-none">
+                <div className="flex space-x-2">
+                  <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse"></div>
+                  <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse" style={{ animationDelay: '0.2s' }}></div>
+                  <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse" style={{ animationDelay: '0.4s' }}></div>
+                </div>
+              </div>
+            </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+      </div>
+      <form onSubmit={handleSubmit} className="flex items-center border border-gray-200 dark:border-gray-700 rounded-b-lg overflow-hidden">
+        <textarea
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Type your message here..."
+          className="flex-grow mt-2 p-4 focus:outline-none bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 resize-none"
+          disabled={isLoading}
+          rows={3}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSubmit(e);
+            }
+          }}
+        />
+        <button
+          type="submit"
+          disabled={isLoading}
+          className="bg-blue-500 hover:bg-blue-600 text-white p-4 disabled:opacity-50"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+            <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
+          </svg>
+        </button>
+      </form>
+    </div>
+  );
+}
+```
+
+## Uygulamayı çalıştırma
+
+Next.js geliştirme sunucusunu başlatın:
+
+```bash
+npm run dev
+```
+
+## Uygulamayı test etme
+
+1. Tarayıcınızda `http://localhost:3000` adresine gidin
+2. Mesaj yazarak sohbet arayüzüyle etkileşime geçin
+
+## Trace'leri görüntüleme
+
+Sohbetle etkileşime geçtikten sonra trace'leri https://laminar.sh adresindeki Laminar dashboard'unuzda görüntüleyebilirsiniz. Trace şunları gösterir:
+
+1. Next.js API rota yürütmesi
+2. OpenAI veya Anthropic API çağrıları
+3. Token kullanımı ve yanıt ayrıntıları
+
+Laminar bunu bir [Transcript görünümü](/tr/platform/viewing-traces) olarak işler; böylece konuşmayı okursunuz.
+
+## Gösterilen temel özellikler
+
+1. **Next.js Instrumentation**: Laminar'ı başlatmak için Next.js instrumentation API'sini kullanma
+2. **OpenAI veya Anthropic izlemesi**: OpenAI veya Anthropic API çağrılarının otomatik izlenmesi
+3. **Token kullanımı**: Her OpenAI veya Anthropic çağrısı için kullanılan token'ların otomatik hesaplanması
+4. **Maliyet tahmini**: Her OpenAI veya Anthropic çağrısının maliyetinin otomatik tahmini
+
+## Örnek trace'ler
+
+<Frame caption="Örnek uygulamadan bir trace ekran görüntüsü.">
+<img src="/images/tutorials/nextjs-guide-example-trace.png" alt="Next.js örnek trace'leri" />
+</Frame>
+
+## Sorun giderme
+
+Sorunlarla karşılaşırsanız:
+
+- API anahtarlarınızın `.env.local` dosyasında doğru ayarlandığını kontrol edin
+- Laminar'ın `instrumentation.ts` dosyasında düzgün başlatıldığını doğrulayın
+- `next.config.ts` dosyasının doğru yapılandırıldığını doğrulayın
+- `Laminar.patch` çağrısının LLM SDK'ları içe aktarıldıktan sonra yapıldığını doğrulayın
+- `instrumentModules` kullanıyorsanız, her sağlayıcı paketinin `serverExternalPackages` içinde de bulunduğunu kontrol edin
+- Tüm bağımlılıkların yüklendiğinden emin olun
+- Uygulama hataları için Next.js günlüklerini inceleyin

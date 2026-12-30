@@ -1,0 +1,92 @@
+---
+title: Ajan değerlendirmelerinde sorun giderme
+sidebarTitle: Sorun giderme
+---
+
+## SSS
+
+[Ajan değerlendirmelerini](/tr/agent-evaluations/introduction) `lmnr-cli eval run` ile çalıştırırken en sık görülen sorunlar için düzeltmeler.
+
+<AccordionGroup>
+  <Accordion title="eval run herhangi bir şey oluşturmadan önce 16 çıkış koduyla duruyor">
+    `eval.py` yüklenmedi veya geçerli değil. Yaygın nedenler bir içe aktarma hatası, bir imaj adımında eksik bir dosya veya bir dosyada iki runner olmasıdır. Başka bir neden, `eval.py` dosyasının sahip olduğu bir şeyi, örneğin `images`, tanımlayan bir `harbor.yaml` dosyasıdır. Mesaj Python'un hatasını içerir. `eval.py` dosyasının neye çözüldüğünü, her adımı bildiren satırla birlikte görmek için `lmnr-cli eval describe <dataset>` çalıştırın.
+  </Accordion>
+  <Accordion title="eval.py bir paketi içe aktaramıyor">
+    `eval.py` makinenizde çalışır; bu yüzden içe aktardığı paketler `evals/pyproject.toml` içinde `[project] dependencies` altına gider. Uygulamanın ihtiyaç duyduğu şey [imaja](/tr/agent-evaluations/image) gider.
+  </Accordion>
+  <Accordion title="Uygulamada veya imajda yapılan bir değişiklik görünmüyor">
+    `lmnr-cli` imajları her çalıştırmada yeniden oluşturur. Ancak Docker'ın katman önbelleği yine de bir değişikliği gizleyebilir; örneğin "latest" indiren bir `run_commands` adımında. Dosyayı çalışan bir konteyner içinde kontrol edin. Ardından önbelleği `docker builder prune` ile temizleyin.
+  </Accordion>
+  <Accordion title="Uzak bir çalıştırma FileNotFoundError ile başarısız oluyor ama yerel çalıştırma çalışıyor">
+    Bir deneme `evals/` klasörünün dışındaki bir host dosyasını okudu; örneğin `ctx.container.copy("../../../db/seed.sql", ...)` ile. Bir `--remote` çalıştırmasında host Laminar'ın orkestratörüdür ve yalnızca `evals/` klasörüne sahiptir. Hata bunu söyler. Dosyayı `evals/` içine taşıyın veya imaja koyun. Bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır). Servislerin `migrations=` klasörleri bunu gerektirmez, çünkü imaja kopyalanırlar.
+  </Accordion>
+  <Accordion title="Uygulama bir ortam değişkenini göremiyor">
+    Runner'ın `env` değeri ve servislerin değişkenleri `ctx` tarafından çalıştırılan tüm komutlara ulaşır. Uygulamanız `env -i` ile başlatılıyorsa her değişkeni adıyla geçirmelidir. Buna `LMNR_TRAJECTORY_PATH`, `LMNR_MOCK_URL` ve servislerin URL'leri dahildir. Komut başına bir `env=` değeri, runner'ın `env` değerinin ayarladığı bir anahtarı geçersiz kılamaz.
+  </Accordion>
+  <Accordion title="eval run 19 çıkış koduyla duruyor">
+    `eval.py` içinde bildirilen bir gizli değer, `LMNR_PROJECT_API_KEY` veya `RYSTIC_TOKEN` ayarlanmamıştır. `lmnr-cli` bunları önce kabuğunuzdan, ardından geçerli dizindeki `.env.local` ve `.env` dosyalarından okur. Bu yüzden onu repo kökünden çalıştırın. `RYSTIC_TOKEN` yalnızca [Rystic simülatörü](/tr/agent-evaluations/services#rystic-erişimi) olan bir veri kümesinin yerel çalıştırmaları için gerekir.
+  </Accordion>
+  <Accordion title="eval run 24 çıkış koduyla duruyor">
+    Laminar `LMNR_PROJECT_API_KEY` değerini reddetti veya `LMNR_BASE_URL` adresinde yanıt vermedi. Kabuğunuzdaki bir anahtar `.env` dosyasından önce gelir; bu yüzden eski bir dışa aktarılmış anahtar olup olmadığını kontrol edin. `lmnr-cli setup` `.env` dosyasına yeni bir anahtar yazar.
+  </Accordion>
+  <Accordion title="Tüm denemeler hata verdi (çıkış kodu 23)">
+    Her deneme bir skor almadan önce hata fırlattı. Mesaj ilk hatayı adlandırır. Her denemenin `exception.txt` dosyası traceback'i içerir. Yaygın nedenler:
+
+    - Bir servis başlamadı veya migrate olmadı. Günlüğü denemenin `agent/<service>.log` dosyasıdır.
+    - `required=True` olan bir tohum dosyası eksik.
+    - `setup()` veya `run()` bir istisna fırlattı.
+
+    Uygulamanızın kendi hatalarını fırlatmak yerine `ctx.set_result(outcome="failed")` ile kaydedin; böylece notlanırlar.
+  </Accordion>
+  <Accordion title="Oluşturma bir glibc veya Alpine hatasıyla başarısız oluyor">
+    Servisler imajda glibc 2.36 veya daha yenisini ister: Debian bookworm veya trixie, ya da Ubuntu 24.04. ClickHouse'un varsayılan migrator'ı 2.38 ister. Bir bookworm tabanında `ClickHouse` fonksiyonuna `migrator="clickhouse-client"` geçirin. Daha eski bir tabanda, daha eski bir dağıtım üzerine kurulmuş resmi bir imajı `source=` olarak geçirin. Bkz. [Taban imaj uyumluluğu](/tr/agent-evaluations/services#taban-imaj-uyumluluğu).
+  </Accordion>
+  <Accordion title="Mock yerine gerçek fonksiyon çalışıyor">
+    Fonksiyon mock'ları bir TypeScript uygulamasında `@lmnr-ai/lmnr` 0.9.8 veya sonrası, bir Python uygulamasında `lmnr` 0.9.3 veya sonrası ister. Uygulamanın lockfile'ını kontrol edin. Mock'un anahtarı, fonksiyonun mock anahtarı veya span adıyla tam olarak eşleşmelidir. Bkz. [Fonksiyon mock'ları](/tr/agent-evaluations/mocks#fonksiyon-mock’ları).
+  </Accordion>
+  <Accordion title="Deneme trace'inde LLM veya araç çağrısı yok">
+    Ya uygulama Laminar ile izlenmemiştir ya da `LMNR_TRAJECTORY_PATH` almamıştır. Bkz. [Trajectory'yi yakalayın](/tr/agent-evaluations/trajectories).
+  </Accordion>
+  <Accordion title="İş çıktısı tuhaf yerlerde [REDACTED] gösteriyor">
+    Bir gizli değerin değeri çok kısadır; bu yüzden çıktıda göründüğü her yer redakte edilir. Uzun, ayırt edici yer tutucu değerler kullanın.
+  </Accordion>
+  <Accordion title="Başarısız bir denemenin günlükleri nerede?">
+    Yerel çalıştırmalar için `evals/<dataset>/jobs/<timestamp>/` içindedir. `--remote` çalıştırmaları için denemeyi Laminar'da açın ve **Files** görünümüne geçin. Çalıştırma bittiğinde aynı dosyalar `logs/` altında bulunur.
+
+    Her denemede şunlar vardır:
+
+    - `agent/`: `result.json`, servislerin günlükleri ve `mocks.log`;
+    - `verifier/`: ödüller ve `verify()` günlüğünü içeren `test-stdout.txt`;
+    - `artifacts/`: notlama için toplanan dosyalar, `mocks.jsonl` dahil;
+    - `exception.txt`: bir adım hata fırlattıysa traceback.
+  </Accordion>
+  <Accordion title="eval run veri kümesinin görevi olmadığını veya görevlerin dataset.toml ile farklı olduğunu söylüyor">
+    `eval run` diskteki vakaları çalıştırır ve onları indirmez. Taze bir klondan sonra veya `dataset.toml` dosyasını değiştiren bir `git pull` sonrasında önce `lmnr-cli eval dataset pull` çalıştırın. Bir vaka siz düzenlediğiniz için farklıysa `lmnr-cli eval dataset push` düzenlemeyi saklar ve sabitler. Bkz. [Veri kümeleri](/tr/datasets/overview#push-ve-pull-her-görevi-nasıl-ele-alır).
+  </Accordion>
+  <Accordion title="pull 22 koduyla çıkıyor">
+    `pull`, düzenlediğiniz bir vakanın üzerine yazacaktı ve Laminar'da o sürüm yok. Düzenlemeyi korumak için onu push edin. Atmak için `lmnr-cli eval dataset pull --force` çalıştırın.
+  </Accordion>
+  <Accordion title="push bir görevi uyarıyla atlıyor">
+    Laminar diskteki sürüme zaten sahiptir, ancak `dataset.toml` farklı bir sürümü sabitler (`outdated`) veya hiç sabitlemez (`unpinned`). Bu genellikle vakalarınızın `dataset.toml` gerisinde kaldığı anlamına gelir. `lmnr-cli eval dataset pull` çalıştırın.
+  </Accordion>
+  <Accordion title="push veya pull storage_not_configured ile başarısız oluyor">
+    Laminar kurulumunun veri kümeleri için depolaması yoktur. Kendi sunucunda barındırılan bir kurulumda uygulama sunucusu ve frontend için `S3_DATASETS_BUCKET` ve AWS kimlik bilgilerini ayarlayın.
+  </Accordion>
+</AccordionGroup>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="lmnr-cli ile değerlendirmeleri çalıştırın" href="/tr/agent-evaluations/running-evals" icon="terminal">
+    Yerel ve uzak kipler, bayraklar, CI ve sandbox sınırları.
+  </Card>
+  <Card title="Trajectory'yi yakalayın" href="/tr/agent-evaluations/trajectories" icon="route">
+    Uygulamanın LLM ve araç çağrılarını her denemenin trace'ine alın.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Harbor entegrasyonu" href="/tr/integrations/harbor" icon="ship">
+    Bir benchmark üzerinde zaten `harbor run` mı çalıştırıyorsunuz? Laminar eklentisini doğrudan ekleyin.
+  </Card>
+</CardGroup>

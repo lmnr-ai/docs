@@ -1,0 +1,127 @@
+---
+title: Uyarılar
+sidebarTitle: Uyarılar
+---
+
+**Uyarılar, sinyal etkinliğini bildirimlere dönüştürür.** Bir uyarı tetiklendiğinde Laminar bildirimi uygulama içi bildirim merkezine düşürür ve yapılandırıldıysa Slack ile e-postaya da gönderir.
+
+<Frame caption="Bir Sinyalin Overview sekmesi, Alerts bölümü: Slack bağlantı kartı, Sinyalin uyarıları ve New alert kartı">
+  <img src="/images/signals/alerts.png" alt="Bir Sinyalin Overview sekmesinin Alerts bölümü: Slack bağlantı kartı, uyarı kartları ve bir New alert kartı" />
+</Frame>
+
+Uyarılar, izledikleri Sinyalin üzerinde durur. Kenar çubuğundaki Signals bölümünden Sinyali açın, **Overview** sekmesine tıklayın ve o Sinyale ait tüm uyarıları görmek, yeni bir tane oluşturmak veya Slack bağlamak için **Alerts** öğesini seçin.
+
+## Sinyal oluşturulduğunda varsayılanlar
+
+UI'da yeni bir Sinyal oluşturmak, bildirimleri hemen almaya başlamanız için iki uyarıyı otomatik oluşturur:
+
+1. Yeni Sinyalde **Critical** önem derecesine kapsanan bir **New event** uyarısı; [*benzer olayları atla*](#benzer-olaylar-için-bildirimleri-atlama) varsayılan olarak açıktır.
+2. Bir **New cluster** uyarısı.
+
+Uyarılar varsayılan olarak uygulama içi bildirim kullanır ve Sinyali oluşturan kişi e-posta ile abone edilir. Kanalları değiştirmek veya bir uyarıyı Slack'e yönlendirmek için Sinyalin **Overview** sekmesini açın, **Alerts** öğesini seçin ve düzenleyin.
+
+## Uyarı türleri
+
+Her uyarının iki tetikleyiciden biri vardır:
+
+- **New event**: seçilen Sinyal için yeni bir olay çıkarıldığında tetiklenir. Önem derecesine göre filtreleyin ve isteğe bağlı olarak anlamsal olarak benzer olayları atlayın.
+- **New cluster**: seçilen Sinyal için yeni bir [küme](/tr/signals/clusters) oluşturulduğunda tetiklenir. Dün var olmayan hata biçimlerini fark etmek için kullanışlıdır. Bildirim kümenin sayfasına bağlanır; Laminar Agent raporu yazdıktan sonra kümenin [raporu](/tr/signals/clusters#küme-raporları) orada görünür.
+
+Her iki tetikleyici türü de tek bir Sinyale kapsanır. Birden fazla Sinyali kapsamak için her Sinyalin **Overview > Alerts** bölümünde birer uyarı oluşturun.
+
+## Önem dereceleri
+
+`New event` uyarıları yalnızca önem derecesi uyarının önem kümesinde yer alan olaylarda tetiklenir. Şunların herhangi bir birleşimini seçin:
+
+- **Info**: düşük önem dereceli olaylar. Her olayın ilgi çekici olduğu düşük hacimli sinyaller için kullanışlıdır.
+- **Warning**: orta önem dereceli olaylar.
+- **Critical**: en yüksek önem derecesi. Bir Sinyalle birlikte otomatik oluşturulan uyarıların varsayılanıdır.
+
+Her bir olayın önem derecesi, Sinyalin talimatına göre Sinyalin çıkarıcısı tarafından belirlenir. Her düzeyin verinizde nasıl göründüğünü öğrenmenin iyi bir yolu, Sinyalin kümelerindeki birkaç olayı incelemektir.
+
+## Çıktı şeması filtreleri
+
+`New event` uyarıları önem derecesinden daha da daraltılabilir. **Çıktı şeması filtreleri yalnızca bir olayın çıkarılan çıktısı sizin belirlediğiniz koşullarla eşleştiğinde bildirim gönderir.** Kullanılabilir alanlar doğrudan Sinyalin yapılandırılmış çıktı şemasından gelir; böylece bir uyarı, örneğin `error_type = "timeout"` olduğunda tetiklenip diğer tüm hataları yok sayabilir.
+
+<Frame caption="Çıktı şeması filtre grubu olan bir New event uyarısı: yalnızca isFailure = True olduğunda bildir">
+  <img src="/images/signals/alert-output-filters.png" alt="Tetikleyici, önem derecesi ve bir çıktı şeması filtre koşul grubu içeren New alert formu" />
+</Frame>
+
+- Bir koşul grubu başlatmak için **Add filter** düğmesine, gruba daha fazla koşul eklemek için **Add condition** düğmesine tıklayın.
+- Bir grubun içindeki koşullar AND ile birleştirilir: hepsinin eşleşmesi gerekir (grup başlığı **All conditions must match** yazar).
+- Grupları OR ile birleştirmek için daha fazla grup ekleyin: bir olay herhangi bir grupla eşleşirse uyarıyı tetikler.
+- Alan türleri şemayı izler: sayılar `=`, `>`, `<` ile karşılaştırılır; boolean ve enum alanlar izin verilen değerlerini sunar; dizeler alt dize eşleşmesi yapar.
+
+Filtre yoksa uyarı eşleşen her olayda tetiklenir. Sinyalin çıktı alanı yoksa filtrelenecek bir şey yoktur ve bölüm boş kalır.
+
+## Benzer olaylar için bildirimleri atlama
+
+`New event` uyarılarında isteğe bağlı bir **Skip notifications for similar events** anahtarı vardır. Açıkken, anlamsal olarak benzer olaylardan oluşan bir grupta yalnızca ilk olay bildirim tetikler. Aynı gruptaki sonraki olaylar bastırılır.
+
+Bir Sinyal tekrarlayan vakalarda sık tetikleniyorsa (aynı zaman aşımı döngüsü, aynı araç hatası) ve yalnızca yeni hata biçimlerini bilmek istiyorsanız bunu açın. Her olayın bildirilmeye değer olduğu durumlarda kapatın.
+
+<Note>
+New cluster uyarıları ve benzerliğe dayalı bastırma, kümeleme hizmetini gerektirir. Kümeleme olmayan bir dağıtımda New cluster uyarıları sessiz kalır ve **Skip notifications for similar events** sıradan bir New event uyarısı gibi davranır.
+</Note>
+
+## Bildirim kanalları
+
+Her uyarı varsayılan olarak uygulama içi bildirim merkezine gönderilir. Bir Sinyalle birlikte otomatik oluşturulan uyarılar, Sinyali oluşturan kişiye e-posta da gönderir. Slack ve ek e-posta abonelikleri uyarı başına yapılandırılır.
+
+### Slack
+
+Slack iletileri sinyal adını, çıkarılan payload alanlarını ve trace bağlantısını içerir. Slack'i çalışma alanı başına bir kez, şu yerlerden birinden bağlayın:
+
+- **Signal Overview**: herhangi bir Sinyalin **Overview > Alerts** bölümünün üstündeki **Slack** kartı. **Connect to Slack** düğmesine tıklayın; yetkilendirmeden sonra aynı sayfaya dönersiniz.
+- **Workspace settings**: *Workspace settings* altındaki **Settings > Integrations**. Bkz. [Slack entegrasyonu](/tr/platform/integrations).
+
+Her iki kart da aynı bağlantıyı yönetir ve bu bağlantı çalışma alanındaki her projeyi kapsar. Slack bağlandıktan sonra uyarı formu bir **Slack channels** seçici gösterir.
+
+### E-posta
+
+E-posta uyarıları abone kullanıcının adresine gider. Her kullanıcı kendi e-posta aboneliğini uyarının düzenleme formundan yönetir.
+
+## Uyarı oluşturma
+
+1. Sinyali açın, **Overview** sekmesine tıklayın, **Alerts** öğesini seçin ve mevcut uyarıların ardından gelen **New alert** kartına tıklayın.
+2. Formu doldurun. Uyarı, onu açtığınız Sinyale bağlıdır:
+   - **Name**: açıklayıcı bir etiket (*"Checkout failures, #eng-oncall"*).
+   - **Trigger**: *New event* veya *New cluster*.
+   - **Severity** (yalnızca new-event uyarıları): Info, Warning, Critical arasından seçin.
+   - **Output schema filters** (yalnızca new-event uyarıları): olayın çıktısı üzerinde isteğe bağlı [koşullar](#çıktı-şeması-filtreleri).
+   - **Skip notifications for similar events** (yalnızca new-event uyarıları): açık veya kapalı.
+   - Koşulların altında bir önizleme grafiği, beklenen hacmi ölçebilmeniz için uyarının yakın zamanda ne sıklıkla tetikleneceğini gösterir.
+   - **Email**: çalışma alanı e-posta adresinize e-posta almak için açın.
+   - **Slack channels** (Slack bağlandıktan sonra): gönderilecek bir veya daha fazla kanal seçin ve örnek bir ileti göndermek için **Test** düğmesine tıklayın.
+3. **Create** düğmesine tıklayın. Uyarı hemen etkindir.
+
+### Düzenleme veya silme
+
+Sinyalin **Overview > Alerts** bölümünde düzenleme formunu açmak için bir uyarı kartına tıklayın veya kartın üzerine gelip silmek için çöp kutusu simgesine tıklayın. Düzenlemeler bir sonraki eşleşen olayda geçerli olur; silmeler anındadır.
+
+## Bir uyarıyı etkinleştirme veya devre dışı bırakma
+
+Sinyalin **Overview > Alerts** bölümündeki her uyarı kartında, uyarıyı yerinde açıp kapatan bir anahtar vardır. Uyarının yapılandırmasını kaybetmeden bildirimleri duraklatmak için kapatın: tetikleyici, önem kümesi, filtreler ve kanalların tümü korunur ve kart, anahtar kapalıyken soluk bir duruma geçer. Yeniden açtığınızda bildirimler bir sonraki eşleşen olayda devam eder.
+
+<Frame caption="Her uyarı kartında bir açma/kapama anahtarı vardır; devre dışı uyarılar soluk görünür">
+  <img src="/images/signals/alerts-toggle.png" alt="Bir Sinyalin Overview sekmesinin Alerts bölümü: uyarı kartları, biri kapalı ve soluk" />
+</Frame>
+
+Aynı denetim, uyarının düzenleme formunun üstünde bir **Active** anahtarı olarak da bulunur.
+
+Bir uyarıyı devre dışı bırakmak yalnızca bildirimleri susturur. İzlediği Sinyal trace'leri değerlendirmeye ve olay üretmeye devam eder; Sinyalin kendisini duraklatmak için Sinyalin kendi [Active anahtarını](/tr/signals/quickstart#bir-sinyali-duraklatın-ve-sürdürün) kullanın.
+
+## Raporlar ve uyarılar
+
+Uyarılar tek tek sinyal olaylarında veya yeni kümelerde tetiklenir. [Raporlar](/tr/signals/reports) bir çalışma alanındaki sinyal etkinliğinin dönemsel özetlerini gönderir. *Şimdi görmeniz gereken şeyler için* uyarıları kullanın; *günlük veya haftalık nabız tutmak için* raporları kullanın.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Slack entegrasyonu" href="/tr/platform/integrations" icon="plug">
+    Uyarıların bir kanala gönderilebilmesi için Slack'i bağlayın.
+  </Card>
+  <Card title="Raporlar" href="/tr/signals/reports" icon="mail">
+    Sinyal etkinliğinin günlük ve haftalık özetlerini alın.
+  </Card>
+</CardGroup>

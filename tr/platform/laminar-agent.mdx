@@ -1,0 +1,102 @@
+---
+title: Laminar Agent
+sidebarTitle: Laminar Agent
+---
+
+Laminar Agent, projenizin içinde yaşayan ve veriniz hakkında soruları onu doğrudan sorgulayarak yanıtlayan bir yapay zeka ajanıdır. Trace'leriniz, span'leriniz, LLM maliyetleri ve token'ları, değerlendirmeler, sinyaller, kümeler ve etiketler hakkında sorun. Her yanıtı verinize dayandırmak için SQL çalıştırır ve trace bağlamını inceler. 
+
+<Note>
+Kendi sunucunda barındırılan bir dağıtımda Laminar Agent bir kurumsal özelliktir. Enterprise Edition imajları onu 30 günlük deneme için çalıştırır, ardından bir lisans anahtarı gerekir ve açık kaynak imajlar onu içermez. Slack'teki ajan yalnızca Laminar Cloud'da kullanılabilir. Bkz. [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar).
+</Note>
+
+
+## Nerede kullanabilirsiniz
+
+Laminar uygulamasında, herhangi bir proje sayfasının alt çubuğundan **Agent** panelini açın. Uygulama dışında:
+
+<CardGroup cols={3}>
+  <Card title="Slack" href="/tr/platform/integrations#laminar-agent">
+    Bağlı bir kanalda `@Laminar` diye bahsedin; iş parçacığında yanıtlar.
+  </Card>
+  <Card title="MCP sunucusu" href="/tr/platform/mcp">
+    `ask_agent` aracıyla Claude Code, Cursor veya Codex'ten ajana sorun.
+  </Card>
+  <Card title="CLI" href="/tr/platform/cli">
+    Terminalinizden `lmnr-cli ask` ile ajana sorun.
+  </Card>
+</CardGroup>
+
+## Neler yapabilir
+
+Ajan, projenize karşı bir dizi araç çağırarak çalışır:
+
+- **SQL çalıştırma.** Trace'leriniz, span'leriniz, sinyal olayları, kümeler, değerlendirmeler ve etiketler genelinde salt okunur ClickHouse `SELECT` sorguları yazar ve çalıştırır. Sorgular otomatik olarak projenize göre sınırlanır. 
+- **Bir trace okuma.** Verilen bir trace için tam span yapısının kompakt bir görünümünü çeker: ajan girdileri, LLM turları, araç çağrıları ve hatalar. Belirli bir çalıştırmayı böyle açıklar, özetler veya hata ayıklar.
+- **Bir trace içinde arama.** Bir dizeyi tek bir trace'in span girdi ve çıktılarında bulanık eşleştirir ve eşleşen parçaları çevreleyen bağlamla döndürür.
+- **Tam span içeriğini getirme.** Bir önizleme kesildiğinde belirli span'ler için tam girdi ve çıktıyı çeker.
+- **Dashboard oluşturma.** [Dashboard'ları](/tr/platform/dashboards) oluşturur, yeniden adlandırır ve siler; grafiklerini ekler, düzenler, yeniden yerleştirir veya siler. Her grafik sorgusu bir şey kaydedilmeden önce deneme olarak çalıştırılır, bir grafik değişikliği grubu ya hep birlikte kaydedilir ya da hiç kaydedilmez ve ajan dashboard'a bir bağlantıyla yanıt verir.
+- **Tablo görünümleri kurma.** Trace'ler, span'ler, oturumlar, değerlendirmeler, veri kümeleri ve diğer tablolarda kayıtlı [tablo görünümleri](/tr/platform/table-views) (sütunlar, özel sütunlar, filtreler, arama ve sıralama) oluşturur, düzenler ve siler; bir görünümü ekip arkadaşlarınızın karşılaştığı [proje varsayılan görünümü](/tr/platform/table-views#proje-varsayılan-görünümünü-ayarlama) yapabilir. Proje varsayılanını yalnızca siz istediğinizde değiştirir ve çoğu tablo için görünümü açan bir bağlantıyla yanıt verir.
+- **Kodunuzda çalışma.** GitHub depolarınızın klonlandığı bir [sandbox](/tr/platform/agent-sandbox) içinde kodu okur, değişiklik yapar, komut ve değerlendirme çalıştırır ve pull request açar. Sandbox'lar boştayken dosyalarını kaydeder ve kaldığı yerden devam eder. Agent panelinden ve CLI'dan kullanılabilir.
+
+## Örnek sorular
+
+- "`dev-claude` oturumum için en son çalıştırmada ne başarısız oldu?"
+- "En son hata trace'ini bul ve kök nedeni özetle."
+- "Son 20 dakikada hangi araç çağrısı önce başarısız oldu?"
+- "Son saatteki en yavaş 5 trace'i listele ve en yavaş olanın neden yavaş olduğunu açıkla."
+- "Son iki başarılı çalıştırma arasındaki token kullanımını karşılaştır."
+- "Bugün LLM çağrılarına ne kadar harcadık, modele göre dağılımıyla?"
+- "Bu hafta hangi sinyal en sık tetiklendi ve bana örnek bir olay göster."
+- "Modele göre LLM maliyeti ve token'larından bir dashboard oluştur, ayrıca en pahalı 10 trace'in bir tablosunu ekle."
+- "Maliyet dashboard'una p90 trace süresi grafiği ekle ve maliyet grafiğinin yanına koy."
+- "Maliyete göre sıralanmış hata trace'lerinden bir Traces görünümü oluştur ve onu proje varsayılanı yap."
+
+Bir dashboard'daki **Agent** panelinden sorduğunuzda ajan hangi dashboard'a baktığınızı bilir; bu yüzden "buraya günlük hata grafiği ekle" onu adlandırmadan çalışır. Bkz. [Laminar'dan dashboard oluşturmasını isteyin](/tr/platform/dashboards#laminar’dan-dashboard-oluşturmasını-isteyin).
+
+
+### Slack
+
+Slack'te ajan, ondan bahsettiğinizde iş parçacığında yanıt verir. Yanıtlar Slack iletisi olarak gönderilir; böylece yanıtı ekibinizin zaten konuştuğu yerde alırsınız. Her Slack kanalı tek bir Laminar projesine bağlıdır; ajan kimin verisini sorgulayacağını böyle bilir. Bir kanalın bir projeye nasıl bağlandığı için [Slack entegrasyonuna](/tr/platform/integrations#bir-kanalı-projeye-bağlama) bakın.
+
+### MCP
+
+MCP sunucusu ajanı `ask_agent` aracı olarak sunar. Kodlama asistanınız onu doğal dilde bir `prompt` ile çağırır ve dayanaklı bir yanıt alır; ayrıca doğrudan çağırabileceği daha düşük düzey `query_laminar_sql` ve `get_trace_context` araçları da vardır. Bir istemci bağlamak için [MCP Server](/tr/platform/mcp) sayfasına bakın.
+
+### CLI
+
+Terminalinizden ajana sorun:
+
+```bash
+lmnr-cli ask "What failed in the most recent run for my dev-claude session?"
+```
+
+Her yanıt bir konuşma kimliğiyle döner (yanıttan sonra yazdırılır). Aynı konuşmayı sürdürmek için sonraki soruda bunu `--conversation` değerine geçirin; böylece ajan önceki bağlamı korur ve takip soruları sorabilirsiniz:
+
+```bash
+lmnr-cli ask "and which model did it use?" --conversation <id>
+```
+
+`--json` ile konuşma kimliği, çok turlu akışları betiklemek için çıktıda `conversationId` olarak döner (`{ answer, conversationId, tools }`). Komut, geçerli dizine bağlı projeye karşı çalışır (her CLI komutunun kullandığı aynı `.lmnr/project.json` çözümlemesi) ve oturum açmış kullanıcı olarak kimlik doğrular. Bkz. [CLI](/tr/platform/cli#ajana-sorun).
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="SQL Editor" href="/tr/platform/sql-editor">
+    Ajanın arka planda kullandığı tam şema ve sorgu referansı.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Ajanın sonra sorgulayıp açıklayabileceği sonuçları ve hataları tanımlayın.
+  </Card>
+  <Card title="Dashboard'lar" href="/tr/platform/dashboards">
+    Maliyeti, token'ları ve gecikmeyi grafikleyin veya dashboard'u ajanın oluşturmasını sağlayın.
+  </Card>
+  <Card title="MCP sunucusu" href="/tr/platform/mcp">
+    Ajanı Claude Code, Cursor veya Codex'ten çağırın.
+  </Card>
+  <Card title="Agent sandbox" href="/tr/platform/agent-sandbox">
+    Ajanın GitHub depolarınızda çalışmasına ve pull request açmasına izin verin.
+  </Card>
+  <Card title="Ajan değerlendirmeleri" href="/tr/agent-evaluations/introduction">
+    Ajanın kümelerinizden yazdığı değerlendirmeleri çalıştırın.
+  </Card>
+</CardGroup>

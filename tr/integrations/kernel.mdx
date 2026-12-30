@@ -1,0 +1,448 @@
+---
+title: Kernel gözlemlenebilirliği
+sidebarTitle: Kernel
+description: "Kernel tarayıcılarını yöneten bilgisayar kullanan ajanları izleyin; tarayıcı oturum kaydı ajanın adımlarıyla senkronize edilir."
+---
+
+## Genel bakış
+
+[Kernel](https://onkernel.com()), tarayıcı ve bilgisayar kullanan ajanları
+çalıştırmak için altyapı sağlayan bir platformdur. Üst düzey performans ve
+geliştirici deneyimi için tarayıcı ajanlarınızı Kernel üzerinde çalıştırabilirsiniz.
+Kernel'in SDK'ları Laminar ile sıkı şekilde entegredir; ajanlarınızı LLM
+çağrılarına ve tarayıcı/bilgisayar eylemlerine kadar izlemenize olanak tanır.
+
+<Note>
+Bu kılavuzun bir sürümü [Kernel belgelerinde](https://www.onkernel.com/docs/integrations/laminar) mevcuttur.
+</Note>
+
+## Kernel kullanmanın avantajları
+
+- Güvenilir altyapı ve hızlı bilgisayar başlatma süreleri.
+    - [Açık kaynaklıdır](https://github.com/onkernel/kernel-images)!
+- Yeniden kullanılabilir oturumlar, çerezler, tarayıcı geçmişi ve daha fazlası.
+- Tarayıcı otomasyonu için gizli mod, engelleyicileri ve CAPTCHA'ları aşar.
+- Framework'ten bağımsız otomasyonlar: istediğiniz tarayıcı framework'ünü kullanabilirsiniz.
+
+## Ön koşullar
+
+1. Bir [Kernel](https://dashboard.onkernel.com/sign-up) hesabı.
+1. Bir [Laminar](https://laminar.sh) hesabı veya [kendi sunucunuzda barındırılan bir örnek](https://github.com/lmnr-ai/lmnr).
+1. Hem Kernel hem de Laminar için `KERNEL_API_KEY` ve `LMNR_PROJECT_API_KEY` ortam değişkenleri olarak ayarlanmış API anahtarları.
+
+## Başlarken
+
+### Kurulum
+
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+
+```bash
+npm install @lmnr-ai/lmnr@latest @onkernel/sdk@latest
+```
+</Tab>
+<Tab title="Python">
+
+<CodeGroup>
+```bash uv
+uv add lmnr kernel
+```
+```bash pip
+pip install -U lmnr kernel
+```
+</CodeGroup>
+</Tab>
+</Tabs>
+
+### API anahtarlarını ayarlama
+
+1. [Kernel dashboard'unda](https://dashboard.onkernel.com/sign-up) kaydolun.
+1. İlk kurulum sırasında veya [API anahtarları sayfasında](https://dashboard.onkernel.com/api-keys) bir API anahtarı oluşturun.
+1. API anahtarını `KERNEL_API_KEY` ortam değişkeninde saklayın.
+1. Bir Laminar projesi oluşturun.
+1. Proje ayarlarına gidin ve yeni bir proje API anahtarı oluşturun.
+
+```sh
+export KERNEL_API_KEY=<your-kernel-api-key>
+export LMNR_PROJECT_API_KEY=<your-laminar-project-api-key>
+```
+
+## Kernel üzerinde ajan çalıştırma
+
+### Browser Use
+
+Laminar, Browser Use ve Kernel için gözlemlenebilirlik sağlar; Browser Use ajanlarınızı Kernel üzerinde barındırırsanız
+hem tarayıcı ajanının hem de bilgisayar etkileşimlerinin tam gözlemlenebilirliğini elde edersiniz.
+
+[browser-use entegrasyonu için tam kılavuz](/tr/integrations/browser-use)
+
+
+```python {7-8, 11-16, 22, 49-50}
+import os
+import asyncio
+from lmnr import Laminar, observe
+from browser_use import Agent, Browser, ChatGoogle
+from kernel import Kernel
+
+# Initialize Laminar
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+
+@observe()
+async def main():
+    # Initialize Kernel and create a browser
+    client = Kernel()
+    kernel_browser = client.browsers.create(
+        stealth=True,
+        viewport={'width': 1920, 'height': 1080},
+    )
+
+    print(f"Live view url: {kernel_browser.browser_live_view_url}")
+
+    # Configure Browser Use with Kernel's CDP URL
+    browser = Browser(
+        cdp_url=kernel_browser.cdp_ws_url,
+        headless=False,
+        window_size={'width': 1920, 'height': 1080},
+        viewport={'width': 1920, 'height': 1080},
+        device_scale_factor=1.0
+    )
+
+    # Initialize the model. Don't forget to set GOOGLE_API_KEY env variable.
+    llm = ChatGoogle(
+        model="gemini-2.5-flash",
+    )
+
+    # Create and run the agent with job extraction task
+    agent = Agent(
+        task="""
+        Go to duckduckgo.com and search for "browser agent observability".
+        """,
+        llm=llm,
+        browser_session=browser
+    )
+
+    result = await agent.run()
+    print(f"Job URLs found:\n{result.final_result()}")
+
+
+    # Delete the browser for those who left open the live view url
+    client.browsers.delete_by_id(kernel_browser.session_id)
+
+asyncio.run(main())
+# Flush traces to Laminar
+Laminar.flush()
+```
+
+### Playwright
+
+Kernel üzerinde barındırılan Playwright tarayıcı oturumlarınızı izlemek için Laminar'ı kullanabilirsiniz.
+
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+
+```javascript {7-12, 15-16, 19-22, 26, 53}
+import { Laminar } from '@lmnr-ai/lmnr';
+import Kernel from '@onkernel/sdk';
+import { chromium } from 'playwright';
+
+// Initialize Laminar with Playwright and Kernel instrumentations
+Laminar.initialize({
+  instrumentModules: {
+    playwright: {
+      chromium
+    },
+    kernel: Kernel
+  }
+});
+
+// Initialize Kernel and create a cloud browser
+const kernel = new Kernel();
+
+const main = async () => {
+  const kernelBrowser = await kernel.browsers.create({
+    stealth: true,
+  });
+
+  console.log("Live view url:", kernelBrowser.browser_live_view_url);
+
+  // Connect Playwright to Kernel's browser via CDP
+  const browser = await chromium.connectOverCDP(kernelBrowser.cdp_ws_url);
+  // Use existing context and page or create a new one
+  const context = browser.contexts()[0] || (await browser.newContext());
+  const page = context.pages()[0] || (await context.newPage());
+
+  // Your automation code
+  await page.goto('https://www.duckduckgo.com/')
+  await page.waitForTimeout(2000)
+  await page.goto('https://www.github.com/trending');
+
+  // Wait for 2 seconds
+  await page.waitForTimeout(2000);
+
+  // Extract all trending repos
+  const trendingRepos = await page.locator("h2 a.Link").evaluateAll((repos) => 
+    repos.map((repo) => repo.textContent.trim().replace(/[\n\s]/g, ''))
+  );
+
+  console.log('Trending repos:', trendingRepos);
+  await page.waitForTimeout(2000);
+
+  // Clean up the browser and flush traces to Laminar
+  await browser.close();
+  await Laminar.flush();
+
+  // Delete the browser
+  await kernel.browsers.deleteByID(kernelBrowser.session_id);
+}
+
+main().catch(console.error);
+```
+
+</Tab>
+<Tab title="Python">
+
+```python {11-13,19, 49-50}
+import asyncio
+from playwright.async_api import async_playwright
+from lmnr import Laminar, observe
+from kernel import Kernel
+
+# Initialize Laminar
+Laminar.initialize()
+
+@observe()
+async def main():
+    kernel_client = Kernel()
+    kernel_browser = kernel_client.browsers.create(stealth=True)
+    cdp_url = kernel_browser.cdp_ws_url
+
+    print(f"Live view url: {kernel_browser.browser_live_view_url}")
+
+    async with async_playwright() as p:
+        # Connect to Kernel's browser via CDP
+        browser = await p.chromium.connect_over_cdp(cdp_url)
+        # Use existing context and page or create a new one
+        context = (
+            browser.contexts[0]
+            if browser.contexts
+            else await browser.new_context()
+        )
+        page = context.pages[0] if context.pages else await context.new_page()
+
+        # Your automation code
+        await page.goto('https://www.duckduckgo.com/')
+        await page.wait_for_timeout(2000)
+        await page.goto('https://www.github.com/trending')
+        await page.wait_for_timeout(2000)
+
+        # Extract all trending repos
+        trending_repos = await page.locator("h2 a.Link").evaluate_all(r"""
+            (repos) => 
+                repos.map((repo) => 
+                    repo.textContent.trim().replace(/[\n\s]/g, '')
+                )
+            """)
+
+        print('Trending repos:', trending_repos)
+
+        await page.wait_for_timeout(2000)
+
+        # Clean up the browser
+        await browser.close()
+
+        # Delete the browser
+        kernel_client.browsers.delete_by_id(kernel_browser.session_id)
+
+asyncio.run(main())
+Laminar.flush()
+```
+
+</Tab>
+</Tabs>
+
+## Kernel uygulamalarını dağıtma ve Kernel'in Computer ve Process API'lerini kullanma
+
+Kernel'in [App platformunu](https://www.onkernel.com/docs/apps/develop)
+veya [Computer kontrollerini](https://www.onkernel.com/docs/browsers/computer-controls) kullandığınızda
+Laminar, bilgisayar ve süreç etkileşimlerini izler.
+
+Ayrıca Kernel uygulamalarınızda kernel `app.actions` öğelerini `observe` etmeniz ve manuel trace gönderme konusunda endişelenmeniz gerekmez.
+
+<Tip>
+Laminar, trace yaşam döngüsünü otomatik olarak yönetir.
+</Tip>
+
+Aşağıdaki örneğin sonucunda Laminar UI'da şunları görürsünüz:
+
+![Kernel uygulama trace'i](/images/traces/kernel.png)
+
+### Laminar izlemeli örnek Kernel uygulaması
+
+Bu örneği Kernel üzerinde dağıtmak için [Kernel belgelerindeki](https://www.onkernel.com/docs/apps/deploy) adımları izleyin.
+
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+
+```javascript
+import { Laminar } from '@lmnr-ai/lmnr';
+import { chromium } from 'playwright';
+import { config } from 'dotenv';
+import Kernel, { type KernelContext } from "@onkernel/sdk";
+
+config();
+
+
+Laminar.initialize({
+  instrumentModules: {
+    playwright: {
+      chromium,
+    },
+    kernel: Kernel,
+  }
+});
+const kernel = new Kernel();
+const app = kernel.app('my-app-name');
+
+app.action('my-action', async (ctx: KernelContext, payload) => {
+  const kernelBrowser = await kernel.browsers.create({
+    invocation_id: ctx.invocation_id,
+  });
+  const browser = await chromium.connectOverCDP(kernelBrowser.cdp_ws_url);
+  const context = browser.contexts[0] || (await browser.newContext());
+  const page = context.pages[0] || (await context.newPage());
+
+  // Your automation code
+  await page.goto('https://www.duckduckgo.com/')
+  await page.waitForTimeout(2000)
+  await page.goto('https://www.github.com/trending');
+
+  // Wait for 2 seconds
+  await page.waitForTimeout(2000);
+
+  // Extract all trending repos
+  const trendingRepos = await page.locator("h2 a.Link").evaluateAll((repos) =>
+    repos.map((repo) => repo.textContent.trim().replace(/[\n\s]/g, ''))
+  );
+
+  console.log('Trending repos:', trendingRepos);
+  await page.waitForTimeout(2000);
+
+  // Computer tool call
+  await kernel.browsers.computer.captureScreenshot(
+    kernelBrowser.session_id,
+  );
+  // Process tool call
+  await kernel.browsers.process.exec(
+    kernelBrowser.session_id,
+    {
+      command: 'ls',
+      args: ['-la'],
+    }
+  )
+
+  await browser.close();
+  await kernel.browsers.deleteByID(kernelBrowser.session_id);
+});
+
+```
+
+</Tab>
+<Tab title="Python">
+
+```python
+from lmnr import Laminar
+from playwright.async_api import async_playwright
+from kernel import App, Kernel, KernelContext
+
+# Initialize Laminar
+Laminar.initialize()
+kernel_client = Kernel()
+app = App("my-app-name")
+
+@app.action(name="my-action")
+async def run_automation(ctx: KernelContext):
+    # Connect Playwright to Kernel's browser
+    async with async_playwright() as p:
+        kernel_browser = kernel_client.browsers.create(
+            invocation_id=ctx.invocation_id
+        )
+        browser = await p.chromium.connect_over_cdp(kernel_browser.cdp_ws_url)
+        context = (
+            browser.contexts[0]
+            if browser.contexts
+            else await browser.new_context()
+        )
+        page = context.pages[0] if context.pages else await context.new_page()
+
+        # Your automation code
+        await page.goto('https://www.duckduckgo.com/')
+        await page.wait_for_timeout(2000)
+        await page.goto('https://www.github.com/trending')
+        await page.wait_for_timeout(2000)
+
+        # Extract all trending repos
+        trending_repos = await page.locator("h2 a.Link").evaluate_all(r"""
+            (repos) => 
+                repos.map((repo) => 
+                    repo.textContent.trim().replace(/[\n\s]/g, '')
+                )
+            """)
+
+        print('Trending repos:', trending_repos)
+
+        kernel_client.browsers.process.exec(
+            id=kernel_browser.session_id,
+            command="ls",
+            args=["-la"],
+        )
+
+        kernel_client.browsers.computer.move_mouse(
+            id=kernel_browser.session_id,
+            x=100,
+            y=100,
+        )
+
+        # Wait for 3 seconds
+        await page.wait_for_timeout(3000)
+
+        # Clean up the browser
+        await browser.close()
+
+
+    # Delete the browser for those who left open the Kernel live view url
+    kernel_client.browsers.delete_by_id(kernel_browser.session_id)
+
+    print("Done")
+```
+
+</Tab>
+</Tabs>
+
+## Sonraki adımlar
+
+- Tarayıcı ajanları için [oturum yeniden oynatmayı](/tr/tracing/browser-agent-observability) daha ayrıntılı anlayın.
+- Çalıştırmalar arasında tarayıcı durumunu korumak için Kernel'deki [Profiles](https://www.onkernel.com/docs/browsers/profiles) hakkında bilgi edinin.
+- Kernel API'si üzerinden playwright'ı [doğrudan](https://www.onkernel.com/docs/browsers/playwright-execution) çağırma hakkında bilgi edinin.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Browser Use" href="/tr/integrations/browser-use">
+    Browser Use ajanlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Stagehand" href="/tr/integrations/stagehand">
+    Stagehand çalıştırmalarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Skyvern" href="/tr/integrations/skyvern">
+    Skyvern iş akışlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Playwright" href="/tr/integrations/playwright">
+    Playwright tarayıcı oturumlarını trace'lerinizin yanında kaydedin.
+  </Card>
+  <Card title="OpenHands SDK" href="/tr/integrations/openhands-sdk">
+    OpenHands yazılım ajanlarını uçtan uca izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>
