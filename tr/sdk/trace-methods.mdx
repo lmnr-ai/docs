@@ -1,0 +1,333 @@
+---
+title: Trace yöntemleri
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-laminar-set-trace-session-id">Laminar.setTraceSessionId(sessionId)</Heading>
+
+    Bu trace'i bir oturumdaki diğerleriyle gruplar.
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `sessionId` | `string` | Trace'e eklenecek oturum tanımlayıcısı |
+
+    **Dönüş:** `void`
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'handle_message' }, async () => {
+      Laminar.setTraceSessionId('conversation-abc-123');
+    });
+    ```
+
+    **Seçenek B: `observe` seçenekleri üzerinden geçirin**
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    await observe(
+      { name: 'handle_message', sessionId: 'conversation-abc-123' },
+      async () => {
+        // ...
+      },
+    );
+    ```
+
+    **Notlar:**
+    - Geçerli trace'e eklemek için etkin bir span bağlamı içinde çalışmalıdır.
+    - Alt span'lerin devralması için oturum kimliğini istek/tur giriş noktanızda ayarlamayı tercih edin.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-set-trace-user-id">Laminar.setTraceUserId(userId)</Heading>
+
+    Trace'i bir kullanıcıyla ilişkilendirir.
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `userId` | `string` | Trace'e eklenecek kullanıcı tanımlayıcısı |
+
+    **Dönüş:** `void`
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'handle_request' }, async () => {
+      Laminar.setTraceUserId('user-456');
+    });
+    ```
+
+    **Seçenek B: `observe` seçenekleri üzerinden geçirin**
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    await observe(
+      { name: 'handle_request', userId: 'user-456' },
+      async () => {
+        // ...
+      },
+    );
+    ```
+
+    **Notlar:**
+    - Geçerli trace'e eklemek için etkin bir span bağlamı içinde çalışmalıdır.
+    - Takma adlı kimlikleri tercih edin (e-posta, ad, telefon numaralarından kaçının).
+
+    ---
+
+    <Heading level={2} id="ts-laminar-set-trace-metadata">Laminar.setTraceMetadata(metadata)</Heading>
+
+    Trace'e anahtar-değer meta verisi ekler.
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `metadata` | `Record<string, any>` | JSON olarak serileştirilebilir anahtar-değer çiftleri |
+
+    **Dönüş:** `void`
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'handle_request' }, async () => {
+      Laminar.setTraceMetadata({
+        environment: 'production',
+        region: 'us-west',
+        feature_flag: 'new-model-v2',
+      });
+    });
+    ```
+
+    **Seçenek B: `observe` seçenekleri üzerinden geçirin**
+
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    await observe(
+      {
+        name: 'handle_request',
+        metadata: { environment: 'production', region: 'us-west' },
+      },
+      async () => {
+        // ...
+      },
+    );
+    ```
+
+    **Notlar:**
+    - Geçerli trace'e eklemek için etkin bir span bağlamı içinde çalışmalıdır.
+    - Sonraki bir çağrı önceki trace meta verisinin üzerine yazar; tüm anahtarları tek bir çağrıda ayarlayın.
+    - Değerler JSON olarak serileştirilebilir olmalıdır (ilkel olmayan değerler JSON dizesine dönüştürülür). `lmnr.association.properties.metadata.*` altında saklanır.
+
+    **Üzerine yazma semantiği örnekleri**
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    // ✅ Good: set all keys in one call
+    await observe({ name: 'myFunction' }, async () => {
+      Laminar.setTraceMetadata({ environment: 'production', region: 'us-west' });
+    });
+    ```
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    // ❌ Avoid: second call overwrites the first
+    await observe({ name: 'myFunction' }, async () => {
+      Laminar.setTraceMetadata({ environment: 'production' });
+      Laminar.setTraceMetadata({ region: 'us-west' });
+    });
+    ```
+
+    ---
+
+    <Heading level={2} id="ts-laminar-get-trace-id">Laminar.getTraceId()</Heading>
+
+    Geçerli trace kimliğini alır.
+
+    **Dönüş:** `string | null`: UUID dizesi veya etkin span yoksa `null`.
+
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'operation' }, async () => {
+      const traceId = Laminar.getTraceId();
+      console.log('Trace:', traceId);
+      return { traceId, result };
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-laminar-set-trace-session-id">Laminar.set_trace_session_id(session_id=None)</Heading>
+
+    Bu trace'i bir oturumdaki diğerleriyle gruplar.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `session_id` | `str` &#124; `None` | `None` | Trace'e eklenecek oturum tanımlayıcısı |
+
+    **Dönüş:** `None`
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def handle_message():
+        Laminar.set_trace_session_id("conversation-abc-123")
+    ```
+
+    **Seçenek B: `@observe(...)` üzerinden geçirin**
+
+    ```python
+    from lmnr import observe
+
+    @observe(session_id="conversation-abc-123")
+    def handle_message():
+        # ...
+        pass
+    ```
+
+    **Notlar:**
+    - Span bağlamı dışında çağrılırsa uyarır.
+    - Dinamik oturum kimlikleri için `session_id` değerini işlev gövdesi içinde ayarlayın.
+
+    ---
+
+    <Heading level={2} id="py-laminar-set-trace-user-id">Laminar.set_trace_user_id(user_id=None)</Heading>
+
+    Trace'i bir kullanıcıyla ilişkilendirir.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `user_id` | `str` &#124; `None` | `None` | Trace'e eklenecek kullanıcı tanımlayıcısı |
+
+    **Dönüş:** `None`
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def handle_request():
+        Laminar.set_trace_user_id("user-456")
+    ```
+
+    **Seçenek B: `@observe(...)` üzerinden geçirin**
+
+    ```python
+    from lmnr import observe
+
+    @observe(user_id="user-456")
+    def handle_request():
+        # ...
+        pass
+    ```
+
+    **Notlar:**
+    - Span bağlamı dışında çağrılırsa uyarır.
+    - Takma adlı kimlikleri tercih edin (e-posta, ad, telefon numaralarından kaçının).
+
+    ---
+
+    <Heading level={2} id="py-laminar-set-trace-metadata">Laminar.set_trace_metadata(metadata)</Heading>
+
+    Trace'e anahtar-değer meta verisi ekler.
+
+    **Seçenek A: Etkin bir span bağlamı içinde çağırın**
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def handle_request():
+        Laminar.set_trace_metadata({
+            "environment": "production",
+            "region": "us-west",
+            "feature_flag": "new-model-v2",
+        })
+    ```
+
+    **Seçenek B: `@observe(...)` üzerinden geçirin**
+
+    ```python
+    from lmnr import observe
+
+    @observe(metadata={"environment": "production", "region": "us-west"})
+    def handle_request():
+        # ...
+        pass
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `metadata` | `dict[str, AttributeValue]` | Anahtar-değer çiftleri. İlkel olmayan değerler JSON olarak serileştirilir. |
+
+    **Dönüş:** `None`
+
+    **Notlar:**
+    - Yeniden çağırmak önceki meta verinin üzerine yazar. Tüm anahtarları tek bir çağrıda ayarlayın.
+    - Span bağlamı dışında çağrılırsa uyarır.
+
+    **Üzerine yazma semantiği örnekleri**
+
+    ```python
+    from lmnr import Laminar, observe
+
+    # ✅ Good: set all keys in one call
+    @observe()
+    def my_function():
+        Laminar.set_trace_metadata({"environment": "production", "region": "us-west"})
+    ```
+
+    ```python
+    from lmnr import Laminar, observe
+
+    # ❌ Avoid: second call overwrites the first
+    @observe()
+    def my_function():
+        Laminar.set_trace_metadata({"environment": "production"})
+        Laminar.set_trace_metadata({"region": "us-west"})
+    ```
+
+    ---
+
+    <Heading level={2} id="py-laminar-get-trace-id">Laminar.get_trace_id()</Heading>
+
+    Geçerli trace kimliğini alır.
+
+    **Dönüş:** `uuid.UUID | None`: Span bağlamı dışında çağrılırsa veya trace geçersizse `None` döndürür.
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def operation():
+        trace_id = Laminar.get_trace_id()
+        return {"trace_id": trace_id, "result": result}
+    ```
+  </Tab>
+</Tabs>

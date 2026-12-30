@@ -1,0 +1,285 @@
+---
+title: Microsoft Agent Framework gözlemlenebilirliği
+sidebarTitle: Microsoft Agent Framework
+description: "Microsoft Agent Framework çalıştırmalarını Python'da izleyin: her ajan, model turu, araç çağrısı ve iş akışı adımı Laminar'da bir konuşma olarak okunur."
+---
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Tek bir `Laminar.initialize()` çağrısıyla her [Microsoft Agent Framework](https://learn.microsoft.com/en-us/agent-framework/) ajan çalıştırmasını, model turunu ve araç çağrısını izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+Microsoft Agent Framework ([GitHub](https://github.com/microsoft/agent-framework)), Semantic Kernel ve AutoGen'in halefi olan, ajanlar ve çok ajanlı iş akışları oluşturmak için Microsoft'un açık kaynaklı framework'üdür. Ajan çalıştırmaları, model çağrıları ve araç yürütmeleri için kendi OpenTelemetry GenAI semconv span'lerini üretir. Laminar bu span'leri projenize yönlendirir, prompt ve yanıt yakalamayı açar ve araçlarınızın yaptığı her şeyi doğru span'in altına yerleştirir; böylece `configure_otel_providers()` veya `enable_instrumentation()` çağrılarını kendiniz yapmazsınız.
+
+Laminar'ın yakaladıkları:
+
+- Her ajan çalıştırması; ajanın adıyla, model turları ve araç çağrıları içinde iç içe.
+- Her `chat <model>` turu; prompt'lar, yanıtlar, araç tanımları, token sayıları, gecikme ve maliyetle.
+- Her araç çağrısı; argümanlar ve dönüş değeriyle, başarısız araç çağrıları hata span'leri olarak.
+- Araç olarak çağrılan alt ajanlar, iş akışı adımları ve MCP araç çağrıları; onları başlatan çağrının altında iç içe.
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.66` veya daha yeni, `agent-framework` sürümünün ise 1.x olduğundan emin olun:
+
+<CodeGroup>
+```bash uv
+uv add lmnr agent-framework
+```
+```bash pip
+pip install -U lmnr agent-framework
+```
+</CodeGroup>
+
+`agent-framework` paketi çekirdek framework'ü ve her sağlayıcı istemcisini yükler. Yalnızca `agent-framework-core` yüklüyorsanız, kullandığınız istemci paketini de ekleyin; örneğin `agent-framework-openai`.
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+`agent-framework-core` yüklüyken `Laminar.initialize()` Microsoft Agent Framework'ü otomatik olarak enstrümante eder. `agent_framework` paketini `initialize()` çağrısından önce veya sonra içe aktarmak da işe yarar.
+
+```python {6,8,22}
+import asyncio
+from typing import Annotated
+
+from agent_framework import Agent, tool
+from agent_framework.openai import OpenAIChatClient
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+@tool
+def get_weather(city: Annotated[str, "City name"]) -> str:
+    """Get the current weather for a city."""
+    return f"Sunny, 22C in {city}"
+
+agent = Agent(
+    client=OpenAIChatClient(model="gpt-5-mini"),
+    name="WeatherAgent",
+    instructions="You are a weather assistant. Answer in one sentence.",
+    tools=[get_weather],
+)
+
+@observe(name="weather-question")
+async def main():
+    result = await agent.run("What's the weather in Paris?")
+    print(result.text)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Note>
+Giriş noktanızı `@observe()` ile sarmak isteğe bağlıdır ancak önerilir: girdileri ve çıktıları yakalayan bir kök span oluşturur ve trace'i UI'da bulmayı kolaylaştırır. `Laminar.set_trace_session_id()` ve benzerleriyle ayarladığınız oturumlar, kullanıcı kimlikleri ve metadata, framework'ün span'lerine de uygulanır.
+</Note>
+
+</Step>
+</Steps>
+
+<Info>
+Framework'ün `chat` span'i model çağrısını zaten kaydeder, bu yüzden Laminar altındaki OpenAI veya Anthropic SDK çağrısını ikinci kez izlemez. Bir ajan çalıştırmasının dışında doğrudan yaptığınız sağlayıcı SDK çağrıları her zamanki gibi izlenmeye devam eder.
+</Info>
+
+## Trace'te ne olduğunu görün
+
+Her ajan çalıştırması, ajanın adını taşıyan bir span olarak görünür; model turları ve araç çağrıları onun içindedir. Laminar girdileri, LLM çıktılarını ve araç çağrılarını bir transcript görünümüne çıkarır, böylece bir span ağacı yerine konuşmayı okursunuz. Alt ajanların ve araçların nasıl iç içe geçtiğini görmek için ağaç görünümüne geçin.
+
+Trace UX hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Araç olarak ajanlarla çok ajanlı yapı
+
+Bir koordinatör ajan, uzman ajanları `agent.as_tool()` ile araç olarak geçirerek onlara iş devredebilir. Her devredilen çalıştırma, onu başlatan araç çağrısının altında iç içe geçer; böylece trace'teki hiyerarşi konuşmayı yansıtır.
+
+```python
+import asyncio
+from typing import Annotated
+
+from agent_framework import Agent, tool
+from agent_framework.openai import OpenAIChatClient
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+@tool
+def search_flights(
+    origin: Annotated[str, "Origin airport code"],
+    destination: Annotated[str, "Destination airport code"],
+    date: Annotated[str, "Departure date, YYYY-MM-DD"],
+) -> str:
+    """Search flights between two airports."""
+    return f"Options {origin}->{destination} on {date}: DL204 Delta $412, UA880 United $438."
+
+@tool
+def search_hotels(
+    city: Annotated[str, "City name"],
+    check_in: Annotated[str, "Check-in date, YYYY-MM-DD"],
+    check_out: Annotated[str, "Check-out date, YYYY-MM-DD"],
+) -> str:
+    """Search hotels in a city."""
+    return f"Hotels in {city}: Kimpton Gray $285/nt, Hyatt Place $199/nt."
+
+client = OpenAIChatClient(model="gpt-5-mini")
+
+flight_agent = Agent(
+    client=client,
+    name="FlightAgent",
+    instructions="You are a flight search specialist. Return one recommended flight.",
+    tools=[search_flights],
+)
+
+hotel_agent = Agent(
+    client=client,
+    name="HotelAgent",
+    instructions="You are a hotel booking specialist. Return one recommended hotel.",
+    tools=[search_hotels],
+)
+
+concierge = Agent(
+    client=client,
+    name="Concierge",
+    instructions=(
+        "You are a travel concierge. Always call book_flight and book_hotel, "
+        "then summarize the trip. Do not ask follow-up questions."
+    ),
+    tools=[
+        flight_agent.as_tool(name="book_flight", description="Find and book a flight."),
+        hotel_agent.as_tool(name="book_hotel", description="Find and book a hotel."),
+    ],
+)
+
+@observe(name="plan-trip")
+async def main():
+    result = await concierge.run(
+        "Plan a trip from JFK to Chicago on 2026-05-12, returning 2026-05-15."
+    )
+    print(result.text)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Bu çalıştırmanın trace'i şöyle iç içe geçer:
+
+```text
+plan-trip
+└── Concierge
+    ├── chat gpt-5-mini
+    ├── book_flight
+    │   └── FlightAgent
+    │       ├── chat gpt-5-mini
+    │       ├── search_flights
+    │       └── chat gpt-5-mini
+    ├── book_hotel
+    │   └── HotelAgent
+    │       ├── chat gpt-5-mini
+    │       ├── search_hotels
+    │       └── chat gpt-5-mini
+    └── chat gpt-5-mini
+```
+
+## Akış, iş akışları ve MCP araçları
+
+Bunlar ek kurulum olmadan izlenir:
+
+- **Akış**: `agent.run(..., stream=True)`, akışsız bir çalıştırmayla aynı span'leri üretir; tam yanıt, akış bittiğinde `chat` span'ine kaydedilir.
+- **İş akışları**: `SequentialBuilder` gibi orkestrasyonlar iş akışı ve executor span'leri üretir; her katılımcı ajanın çalıştırması kendi adımının içinde iç içe geçer.
+- **MCP araçları**: `MCPStdioTool` ve diğer MCP istemcilerinden gelen araçlar araç çağrısı olarak görünür; MCP oturumunun istekleri altında iç içe geçer.
+- **Kendi kodunuz**: `@observe` ile işaretlenmiş fonksiyonlar ve bir araç içinde yapılan sağlayıcı SDK çağrıları, o aracın span'inin altında iç içe geçer.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *concierge bir alt ajanı ne sıklıkla atlıyor, bir araç ne zaman bozuk bir tarihle çağrılıyor, kaç çalıştırma rezervasyon olmadan bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Microsoft Agent Framework trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran aynı süreçte ayarlandığını doğrulayın.
+    - `Laminar.initialize()` çalıştığında `agent-framework-core` yüklü olmalıdır. Entegrasyon `agent-framework-core` 1.x ve `lmnr >= 0.7.66` gerektirir.
+    - `ENABLE_INSTRUMENTATION=false` ayarladıysanız veya `agent_framework.observability.disable_instrumentation()` çağırdıysanız framework kendi span'lerini üretmez. Laminar buna uyar ve yalnızca alttaki sağlayıcı SDK çağrıları izlenir.
+  </Accordion>
+  <Accordion title="Model çağrılarında prompt veya yanıt yok">
+    Laminar, framework'ün hassas veri yakalamasını açar; böylece `chat` span'leri mesajları, araç span'leri de argümanları ve sonuçları taşır. `ENABLE_SENSITIVE_DATA` değerini kendiniz ayarladıysanız bu ayara dokunmaz, bu yüzden `false` olmadığını kontrol edin. İçeriği kasıtlı olarak trace'lerin dışında tutmak istediğinizde `ENABLE_SENSITIVE_DATA=false` veya `LMNR_TRACE_CONTENT=false` ayarlayın.
+  </Accordion>
+  <Accordion title="Microsoft Agent Framework entegrasyonunu kapatmak istiyorum">
+    `Laminar.initialize()` çağrısına `disabled_instruments={Instruments.MICROSOFT_AGENT_FRAMEWORK}` geçirin. Framework'ün span'leri o zaman framework'ün ürettiği haliyle dışa aktarılır: hassas veriyi kendiniz açmadıkça mesaj içeriği olmaz, kendi span'leriniz araç çağrılarının altına yerleşmez ve sağlayıcı SDK çağrıları ayrı LLM span'leri olarak izlenir.
+
+    ```python
+    from lmnr import Laminar, Instruments
+
+    Laminar.initialize(disabled_instruments={Instruments.MICROSOFT_AGENT_FRAMEWORK})
+    ```
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı bir ajan framework'ü olmadan doğrudan mı kullanıyorsunuz? Buradan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Pydantic AI" href="/tr/integrations/pydantic-ai">
+    Pydantic AI ajanlarını, tipli araçları ve alt ajanları izleyin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

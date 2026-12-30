@@ -1,0 +1,437 @@
+---
+title: Kendi sunucunda barındırılan Laminar için Helm yapılandırma referansı
+sidebarTitle: Yapılandırma
+---
+
+Kendi sunucunda barındırılan bir Laminar'ın her özelliği, `helm upgrade -i laminar laminar/laminar -f laminar.yaml` komutuna verdiğiniz geçersiz kılma dosyası olan `laminar.yaml` içindeki değerlerle yapılandırılır. Bu sayfa çoğu kurulumun ihtiyaç duyduğu ayarları kapsar: yapay zeka özellikleri, Sinyaller, kurumsal lisans, Slack, oturum açma sağlayıcıları, depolama, TLS, PII redaksiyonu, gizli bilgiler ve imaj sabitleme. Tam değer listesi için chart deposundaki [`values.yaml`](https://github.com/lmnr-ai/lmnr-helm/blob/main/charts/laminar/values.yaml) dosyasına bakın.
+
+Herhangi bir değişikliği kurulum komutunu yeniden çalıştırarak uygulayın:
+
+```bash
+helm upgrade -i laminar laminar/laminar -f laminar.yaml
+```
+
+## Yapay zeka özellikleri ve LLM sağlayıcısı
+
+Trace ile sohbet ve SQL-with-AI, tek bir birleşik LLM sağlayıcı yapılandırması üzerinden çalışır. Sağlayıcıyı üç uygulama pod'unun hepsinde ayarlayın (varsayılanları `gemini`'dir) ve anahtarı verin:
+
+- `LLM_PROVIDER`: `gemini` (varsayılan), `openai` veya `bedrock`. `frontend.env.llmProvider`, `appServer.env.llmProvider` ve `appServerConsumer.env.llmProvider` ile ayarlanır.
+- `LLM_API_KEY`: `gemini` veya `openai` için anahtar. `secrets.data` ile ayarlanır.
+- `LLM_BASE_URL`: isteğe bağlı; OpenAI uyumlu ağ geçitleri (LiteLLM, OpenRouter, vLLM) veya özel Gemini uç noktaları için. `*.env.llmBaseUrl` ile ayarlanır.
+- `LLM_MODEL_SMALL` / `LLM_MODEL_MEDIUM` / `LLM_MODEL_LARGE`: isteğe bağlı, katman başına model geçersiz kılmaları. Ayarlanmadığında sağlayıcı başına varsayılanlar geçerlidir. Bedrock için bunlar Inference Profile ID'leridir.
+
+Frontend'deki yapay zeka özellikleri, `LLM_API_KEY` (veya Bedrock için AWS kimlik bilgileri) doldurulur doldurulmaz etkinleşir.
+
+<Note>
+[Sinyaller](/tr/signals/introduction) ve [playground](/tr/playground) bu değerleri kullanmaz. Her Sinyal bir [LLM profili](/tr/platform/llm-profiles) üzerinde çalışır: bir sağlayıcı, kimlik bilgileri ve izin verdiğiniz modelleri tutan çalışma alanı düzeyinde bir kayıt. Yukarıdaki özellikler için `LLM_API_KEY` ayarlayın; Sinyaller ve playground için profilleri çalışma alanı ayarlarında ekleyin.
+</Note>
+
+### Gemini (varsayılan)
+
+Yalnızca anahtarı verin:
+
+```yaml
+secrets:
+  data:
+    LLM_API_KEY: "your-gemini-key"
+```
+
+### OpenAI veya OpenAI uyumlu ağ geçidi
+
+```yaml
+frontend:
+  env:
+    llmProvider: "openai"
+    # Optional gateway (LiteLLM, OpenRouter, vLLM):
+    # llmBaseUrl: "http://my-gateway:4000"
+
+appServer:
+  env:
+    llmProvider: "openai"
+
+appServerConsumer:
+  env:
+    llmProvider: "openai"
+
+secrets:
+  data:
+    LLM_API_KEY: "your-openai-or-gateway-key"
+```
+
+### AWS Bedrock
+
+Bedrock, `LLM_API_KEY` yerine `secrets.data` içindeki AWS kimlik bilgilerini kullanır:
+
+```yaml
+frontend:
+  env:
+    llmProvider: "bedrock"
+
+appServer:
+  env:
+    llmProvider: "bedrock"
+
+appServerConsumer:
+  env:
+    llmProvider: "bedrock"
+
+secrets:
+  data:
+    AWS_ACCESS_KEY_ID: "your-aws-access-key-id"
+    AWS_SECRET_ACCESS_KEY: "your-secret-access-key"
+    AWS_REGION: "us-east-1"
+```
+
+### Model geçersiz kılmaları
+
+Boyut katmanı başına belirli modelleri sabitleyin (Bedrock için değerler Inference Profile ID'leridir):
+
+```yaml
+appServerConsumer:
+  env:
+    llmModelSmall: "gemini-3-flash-preview"
+    llmModelMedium: "gemini-3-flash-preview"
+    llmModelLarge: "gemini-3-pro-preview"
+```
+
+## Sinyaller
+
+[Sinyaller](/tr/signals/introduction), trace'lerinizden yapılandırılmış olaylar çıkarır. Kurumsal bir özelliktir: 30 günlük deneme süresince çalışırlar, ardından bir [lisans anahtarı](#kurumsal-lisans) gerekir. Kendi sunucunda barındırılan bir kurulumda her Sinyal, bir çalışma alanı üyesinin uygulamada oluşturduğu bir [LLM profili](/tr/platform/llm-profiles) üzerinde çalışır: sağlayıcı, kimlik bilgileri ve Sinyalin kullanabileceği modeller `laminar.yaml` içinde değil, profilde durur. Sinyaller frontend'de **varsayılan olarak etkindir** ve açılmaları için `LLM_API_KEY` gerekmez.
+
+Profiller var olmadan önce oluşturulan Sinyaller, onları bir profile yönlendirene kadar yukarıdaki `LLM_PROVIDER` yapılandırmasında çalışmaya devam eder. Profil kullanan Sinyaller `LLM_PROVIDER`, `LLM_BASE_URL` ve `LLM_MODEL_*` geçersiz kılmalarını tamamen yok sayar.
+
+Sinyalleri kapatmak için:
+
+```yaml
+frontend:
+  env:
+    signalsEnabled: "false"
+```
+
+Trace ile sohbeti bağımsız olarak kapatmak için:
+
+```yaml
+frontend:
+  env:
+    agentChatEnabled: "false"
+```
+
+<Note>
+Sinyal çıkarımı `app-server-consumer` pod'unda çalışır. Profili olmayan bir Sinyal için o pod'un `llmProvider` değeri (ve varsa model geçersiz kılmaları) Sinyalin nasıl hesaplandığını belirler; bu yüzden onları ayırmak için bir nedeniniz yoksa sağlayıcıyı `frontend`, `appServer` ve `appServerConsumer` arasında tutarlı tutun. Profil kimlik bilgileri frontend tarafından şifrelenir ve uygulama sunucusu tarafından çözülür; ikisi de `AEAD_SECRET_KEY` kullanır, bu yüzden bu değerin pod'lar arasında eşleşmesi gerekir (chart hepsi için tek bir anahtar ayarlar).
+</Note>
+
+## Kurumsal lisans
+
+Chart, Enterprise Edition imajlarını çalıştırır. Kurumsal özellikler (Sinyaller, sinyal olay kümeleri, uyarılar, Slack entegrasyonu ve Laminar Agent) 30 günlük deneme süresince çalışır, ardından lisans anahtarı gerekir. Denemenin neleri kapsadığı için [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar) bölümüne bakın.
+
+Anahtarı iki yerden birine ekleyin:
+
+- **Uygulamada:** herhangi bir çalışma alanında **Settings > License**. Anahtarı yalnızca çalışma alanı sahipleri ekleyebilir veya değiştirebilir ve anahtar tüm örneğe uygulanır.
+- **`laminar.yaml` içinde:** bu, uygulamada kaydedilmiş bir anahtarın önüne geçer ve **Settings > License** içindeki formu gizler.
+
+```yaml
+secrets:
+  data:
+    LMNR_LICENSE_KEY: "lmnr_lic_..."
+```
+
+[Okta SCIM](/tr/self-hosting/okta-scim) çalışma alanlarınızı yönettiğinde bunların sahibi olmaz, bu yüzden anahtarı `LMNR_LICENSE_KEY` ile ayarlayın.
+
+**Settings > License** ve her proje sayfasındaki bir afiş, denemede kalan günleri ve lisansın sona erme tarihini gösterir. Lisans anahtarı almak, yenilemek veya denemeyi uzatmak için [founders@lmnr.ai](mailto:founders@lmnr.ai) adresine yazın.
+
+## Slack bildirimleri
+
+Laminar, [uyarıları](/tr/signals/alerts) ve [raporları](/tr/signals/reports) Laminar Cloud tarafından işletilen bir aracı üzerinden Slack'e gönderir: örneğiniz Laminar Cloud'un resmi Slack uygulamasını kullanır, bu yüzden kendi Slack uygulamanızı kaydetmezsiniz. Laminar Cloud, OAuth akışının her iki ayağını sizin adınıza çalıştırır; bot token'ı örneğinize sunucudan sunucuya döndürülür ve durağan halde şifrelenir. Örneğiniz aracıya bir **kurumsal lisans anahtarı** ile kimlik doğrular. Slack'te Laminar Agent, kendi sunucunda barındırılan kurulumlarda kullanılamaz.
+
+Lisans anahtarını `laminar.yaml` içinde ayarlayın:
+
+```yaml
+secrets:
+  data:
+    LMNR_LICENSE_KEY: "your-enterprise-license-key"
+```
+
+Lisans anahtarı ayarlandığında çalışma alanı ayarlarındaki "Connect Slack" düğmesi aracılı akışı kullanır. `SLACK_BROKER_URL` varsayılan olarak Laminar Cloud kaynağıdır (`https://laminar.sh`), bu yüzden genellikle yalnızca lisans anahtarını ayarlarsınız. **Settings > License** içinde kaydedilmiş bir anahtar da işe yarar. Bkz. [Kurumsal lisans](#kurumsal-lisans) ve Slack entegrasyonunun nelere bağlandığı için [Giden bağlantılar](/tr/self-hosting/outbound-connections#slack-entegrasyonu).
+
+Slack bot token'ları durağan halde `SLACK_ENCRYPTION_KEY` ile şifrelenir. Bunu genellikle ayarlamazsınız: boş bırakıldığında chart bunu `AEAD_SECRET_KEY` değerinize varsayar, böylece yönetilecek tek bir şifreleme anahtarı kalır. Slack token'larının ayrı bir anahtarla şifrelenmesini istiyorsanız bunu yalnızca o zaman `secrets.data` içinde açıkça ayarlayın.
+
+## Oturum açma sağlayıcıları
+
+Kendi sunucunda barındırılan Laminar; GitHub, Google, Microsoft (Entra ID), Okta ve Keycloak (OIDC) ile oturum açmayı ve Okta SCIM sağlamayı destekler. Laminar Cloud, GitHub, Google ve Microsoft (Entra ID) ile oturum açmayı destekler. SAML desteklenmez.
+
+Sağlayıcı kimlik bilgilerini `secrets.data` içine ekleyin ve frontend URL'lerini gerçek alan adınıza ayarlayın. Bir sağlayıcıyı kapatmak için kimlik bilgilerini atlayın. Okta uygulama ayarları ve SCIM sağlama için [Okta SSO ve SCIM](/tr/self-hosting/okta-scim) sayfasına bakın.
+
+<Warning>
+Geri çağırma / yönlendirme URL'leri `nextauthUrl` ile tam olarak eşleşmelidir; aksi halde sağlayıcı geri yönlendirdikten sonra OAuth akışı başarısız olur.
+</Warning>
+
+```yaml
+secrets:
+  data:
+    NEXTAUTH_SECRET: "your-nextauth-secret"
+
+    # GitHub: callback https://app.yourdomain.com/api/auth/callback/github
+    AUTH_GITHUB_ID: "your-github-client-id"
+    AUTH_GITHUB_SECRET: "your-github-client-secret"
+
+    # Google: redirect https://app.yourdomain.com/api/auth/callback/google
+    AUTH_GOOGLE_ID: "your-google-client-id"
+    AUTH_GOOGLE_SECRET: "your-google-client-secret"
+
+    # Microsoft (Entra ID): redirect https://app.yourdomain.com/api/auth/callback/azure-ad
+    AUTH_AZURE_AD_CLIENT_ID: "your-azure-client-id"
+    AUTH_AZURE_AD_CLIENT_SECRET: "your-azure-client-secret"
+    AUTH_AZURE_AD_TENANT_ID: "your-azure-tenant-id"
+
+    # Okta OIDC: redirect https://app.yourdomain.com/api/auth/callback/okta
+    AUTH_OKTA_CLIENT_ID: "your-okta-client-id"
+    AUTH_OKTA_CLIENT_SECRET: "your-okta-client-secret"
+    AUTH_OKTA_ISSUER: "https://your-okta-domain.com/oauth2/default"
+    # Okta SCIM provisioning (optional), see /self-hosting/okta-scim
+    # AUTH_OKTA_SCIM_TOKEN: "your-scim-token"
+
+    # Keycloak OIDC
+    AUTH_KEYCLOAK_ID: "your-keycloak-id"
+    AUTH_KEYCLOAK_SECRET: "your-keycloak-secret"
+    AUTH_KEYCLOAK_ISSUER: "https://your-keycloak-domain.com/realms/My_Realm"
+
+frontend:
+  env:
+    nextauthUrl: "https://app.yourdomain.com"
+    nextPublicUrl: "https://app.yourdomain.com"
+```
+
+Sağlayıcı kimlik bilgileriniz zaten bir Kubernetes Secret içinde duruyorsa (Keycloak operator, sealed-secrets veya external-secrets-operator tarafından oluşturulmuş), bunları satır içine yazmak yerine [`extraEnv`](#gizli-bilgi-yönetimi) ile başvurun.
+
+## Gizli bilgi yönetimi
+
+Chart gizli bilgileri üç arka uçtan okur:
+
+1. **Kubernetes Secrets** (varsayılan): `secrets.data` içindeki değerler.
+2. **AWS Secrets Manager**: IRSA ile EKS için, Secrets Store CSI Driver üzerinden.
+3. **HashiCorp Vault**: şirket içi veya çoklu bulut için.
+
+AWS Secrets Manager'dan bir gizli bilgi çekmek için anahtarlarını `secrets.awsSecretsManager` altında listeleyin ve `secrets.data` içinde yer tutucuları bırakın:
+
+```yaml
+secrets:
+  awsSecretsManager:
+    enabled: true
+    region: "us-east-1"
+    serviceAccount:
+      create: false
+      name: "lmnr-secrets-sa"
+    clusterName: "production"
+    secretKeys:
+      - NEXTAUTH_SECRET
+      - POSTGRES_PASSWORD
+  data:
+    NEXTAUTH_SECRET: ""
+    POSTGRES_PASSWORD: ""
+    AWS_REGION: "us-east-1"
+```
+
+Arka uçları karıştırabilirsiniz (kimlik doğrulama token'ları AWS'den, veritabanı parolaları Vault'tan, geri kalanı `secrets.data` içinden). Vault ve karışık kaynak kurulumları için chart'ın [Secrets Management kılavuzuna](https://github.com/lmnr-ai/lmnr-helm/blob/main/CONFIGURATION.md#secrets-management) bakın.
+
+### Mevcut Secret'lara extraEnv ile başvurma
+
+`extraEnv`, ortam değişkenlerini `frontend`, `appServer` veya `appServerConsumer` içine enjekte eder; düz değerleri, `secretKeyRef`, `configMapKeyRef` ve `fieldRef` destekler. Girdiler `secrets.data` içindeki eşleşen anahtarların önüne geçer, böylece gizli bilgi yapılandırmasını yeniden düzenlemeden tek tek değerleri seçerek değiştirebilirsiniz:
+
+```yaml
+frontend:
+  extraEnv:
+    - name: AUTH_KEYCLOAK_ID
+      valueFrom:
+        secretKeyRef:
+          name: keycloak-realm
+          key: client-id
+    - name: AUTH_KEYCLOAK_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: keycloak-realm
+          key: client-secret
+    - name: AUTH_KEYCLOAK_ISSUER
+      value: "https://keycloak.example.com/realms/my-realm"
+```
+
+## Konteyner imajları
+
+İki Laminar konteyneri (frontend ve uygulama sunucusu), `ghcr.io/lmnr-ai` üzerindeki genel Enterprise Edition imajlarından (`frontend-ee` ve `app-server-ee`) çekilir, bu yüzden çoğu kurulum bu bölüme hiç dokunmaz. Bunlar [Laminar Enterprise License (Elastic License 2.0)](https://laminar.sh/policies/ee-license) altında lisanslanır; bkz. [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar). Üretim için `latest` yerine belirli bir etiketi sabitleyin, böylece bir pod yeniden başlatması daha yeni bir derlemeyi almaz. İkisi birlikte yayımlanır: etiketlerini senkron tutun.
+
+```yaml
+images:
+  pullPolicy: IfNotPresent
+  frontend:
+    tag: "0.1.628"
+  appServer:
+    tag: "0.1.628"
+```
+
+<Note>
+Chart `0.2.0` ve sonrası, `0.1.628` veya daha yeni bir app-server etiketi ister ve daha eski birini sabitlerseniz render zamanında başarısız olur. Daha önceki chart'lar ayrı bir query-engine konteyneri gönderiyordu; bu artık app-server imajına katılmıştır, bu yüzden sabitlenecek bir `queryEngine` imajı yoktur.
+</Note>
+
+Kullanılabilir etiketler [GitHub'daki Packages sekmesinde](https://github.com/orgs/lmnr-ai/packages) listelenir. İmajları özel bir kayıt defterine yansıtmak için her imajı yeniden etiketleyip itin, `images.repository` değerini yansımaya yönlendirin ve `imagePullSecrets` öğesini varsayılan ServiceAccount'a bağlayın (chart bunu şablonlamaz; bkz. [chart referansı](https://github.com/lmnr-ai/lmnr-helm/blob/main/CONFIGURATION.md#container-images)).
+
+## Depolama
+
+ClickHouse ve Quickwit, Laminar verisinin büyük kısmını tutar ve ikisi de S3 ile desteklenebilir.
+
+### S3 üzerinde ClickHouse
+
+```yaml
+clickhouse:
+  s3:
+    enabled: true
+    endpoint: "https://my-bucket.s3.us-east-1.amazonaws.com/"
+    region: "us-east-1"
+    useEnvironmentCredentials: true  # use the node IAM role on EKS
+    cache:
+      enabled: true
+      maxSize: "50Gi"
+```
+
+GCP'de ClickHouse'un S3 arka ucu **HMAC kimlik bilgileri** ister (GKE metadata sunucusu, GCS'nin S3 API'sinin reddettiği OAuth2 token'ları döndürür). Uç noktayı `https://storage.googleapis.com/YOUR_BUCKET/` adresine yönlendirin ve HMAC anahtarlarını verin. Chart, tek bir HMAC anahtar çiftinin hem ClickHouse hem de Quickwit'i desteklemesi için tasarlanmıştır. Chart'ın [ClickHouse S3 kılavuzuna](https://github.com/lmnr-ai/lmnr-helm/blob/main/CONFIGURATION.md#clickhouse-s3-storage) bakın.
+
+### Quickwit (tam metin arama)
+
+Quickwit, span'ler üzerinde tam metin [aramayı](/tr/platform/search) güçlendirir. `quickwit.s3.defaultIndexRootUri`, tüm Quickwit yığını için ana anahtardır: boş bırakın; Quickwit iş yükleri atlanır ve arama zarif biçimde düşer (platformun geri kalanı etkilenmez). Aramayı açmak için bunu sahip olduğunuz bir kovaya ayarlayın:
+
+```yaml
+quickwit:
+  s3:
+    defaultIndexRootUri: "s3://my-bucket/indexes"
+    region: "us-east-1"
+```
+
+`global.cloudProvider: gcp` olduğunda chart GCS türünü ve uç noktasını sizin için otomatik doldurur; ClickHouse için kullanılan aynı HMAC anahtarlarını `quickwit.extraEnv` ile verin.
+
+### Kalıcı birimler
+
+Chart, listelediğiniz kullanılabilirlik bölgelerine kapsamı alınmış bir EBS depolama sınıfı oluşturur. Kalıcı birimleri olan pod'lar yalnızca aynı bölgedeki düğümlerde zamanlanabilir, bu yüzden düğümlerinizin bu bölgelerde çalıştığından emin olun:
+
+```yaml
+storage:
+  storageClass:
+    type: "gp3"
+    reclaimPolicy: "Retain"
+    zones:
+      - "us-east-1a"
+      - "us-east-1b"
+      - "us-east-1c"
+```
+
+Her durumlu hizmet (`postgres`, `clickhouse`, `rabbitmq`) depolama sınıfını ve boyutunu `<service>.persistence` altında bağımsız olarak geçersiz kılabilir.
+
+## TLS ve ingress
+
+Laminar iki genel uç nokta açar: frontend (web arayüzü) ve uygulama sunucusu (`443` üzerinde HTTP trace alımı, `8443` üzerinde gRPC). TLS'nin üç yolu vardır.
+
+### cert-manager (otomatik, GCP ve genel kümeler için önerilir)
+
+cert-manager ücretsiz Let's Encrypt sertifikalarını sağlar ve yeniler. Let's Encrypt'in HTTP-01 doğrulamasını tamamlayabilmesi için ana bilgisayar adının genel DNS'te çözülebilir olması gerekir:
+
+```yaml
+frontend:
+  ingress:
+    hostname: "app.yourdomain.com"
+    className: "traefik"
+    tls:
+      enabled: true
+      clusterIssuer: "letsencrypt"
+      secretName: "laminar-frontend-tls"
+  env:
+    nextauthUrl: "https://app.yourdomain.com"
+    nextPublicUrl: "https://app.yourdomain.com"
+```
+
+### AWS ACM (AWS için önerilir)
+
+AWS'de NLB ve ALB, TLS'yi bir ACM sertifika ARN açıklamasıyla sonlandırır; küme içinde sertifika yönetimi yoktur:
+
+```yaml
+frontend:
+  ingress:
+    hostname: "app.yourdomain.com"
+    annotations:
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:region:account:certificate/xxx"
+      alb.ingress.kubernetes.io/ssl-redirect: '443'
+  env:
+    nextauthUrl: "https://app.yourdomain.com"
+    nextPublicUrl: "https://app.yourdomain.com"
+```
+
+### Önceden var olan sertifika
+
+Bir PEM sertifikasını Kubernetes TLS secret olarak içe aktarın ve boş bir `clusterIssuer` ile başvurun. Uygulama sunucusu TLS ve DNS seçeneklerinin tamamı, external-dns otomasyonu dahil, için chart'ın [NETWORKING kılavuzuna](https://github.com/lmnr-ai/lmnr-helm/blob/main/NETWORKING.md) bakın.
+
+<Note>
+AWS'de uygulama sunucusunun NLB'si HTTP (`443`) ve gRPC (`8443`) trafiğini zaten dışarı açar; genellikle ayrı bir app-server Ingress gerekmez. GCP'de yük dengeleyici saf TCP geçişidir ve TLS'yi sonlandıramaz: her iki portta TLS almak için uygulama sunucusunun önüne Traefik (veya başka bir ingress denetleyicisi) koyun.
+</Note>
+
+## PII redaksiyonu
+
+[PII redaktörü](/tr/platform/pii-redaction), alım sırasında span'lerde kişisel olarak tanımlanabilir bilgileri algılayan isteğe bağlı, yalnızca CPU kullanan bir gRPC hizmetidir. Her iki redaksiyon kipini de destekler: **On**, span kalıcı hale gelmeden önce PII'yi değiştirir; **Dual** özgün metni bir kez saklar ve okuyucu başına redakte eder, böylece sahipler ve yöneticiler özgün metni görürken üyeler, API anahtarları ve CLI oturumları yer tutucuları görür. Hizmet **varsayılan olarak kapalıdır** ve veritabanı veya gizli bilgi bağımlılığı yoktur (algılama modeli imaja gömülüdür). Etkinleştirildiğinde chart, `PII_REDACTOR_URL` değerini `app-server` ve `app-server-consumer` pod'larına enjekte eder ve span işleme sırasında algılamayı açar; kip daha sonra proje başına **Project Settings → Security** altında seçilir.
+
+```yaml
+piiRedactor:
+  enabled: true
+```
+
+PII algılama CPU yoğun ONNX çıkarımıdır ve model bellekte yaklaşık 5,5 GB yer kaplar, bu yüzden onu ayrı bir işlem için optimize edilmiş düğüme sabitleyin ve cömert boyutlandırın. Daha fazla iş hacmi için daha büyük bir düğüm yerine kopya ekleyin:
+
+```yaml
+piiRedactor:
+  enabled: true
+  nodeSelector:
+    node.kubernetes.io/instance-type: c8i.2xlarge
+  resources:
+    requests:
+      cpu: "2"
+      memory: "8Gi"
+    limits:
+      cpu: "8"
+      memory: "16Gi"
+```
+
+## Bir Postgres veritabanını paylaşma
+
+Varsayılan olarak Laminar tablolarını `public` şemasına koyar. Bir Postgres veritabanını başka bir hizmetle paylaşmak için `global.postgresSchema` ile onu ayrı bir şemaya yönlendirin. Tek değer üç uygulama pod'unun hepsine dağıtılır, böylece aynı `search_path` değerini çözerler. Bunu ilk dağıtımdan önce ayarlayın:
+
+```yaml
+global:
+  postgresSchema: "laminar"
+```
+
+İlk açılışta frontend, `public` olmayan bir şema için `CREATE SCHEMA IF NOT EXISTS` çalıştırır. Şema önceden sağlanmışsa veya DB rolünde `CREATE` yoksa bu adımı `frontend.env.postgresCreateSchema: "false"` ile kapatın.
+
+## Kullanım nabzı
+
+Kendi sunucunda barındırılan Laminar, her 6 saatte bir Laminar'a bir kullanım nabzı gönderir. Bu nabız satır sayılarını, hangi özelliklerin açık olduğunu, lisans durumunu ve örneğin kullanıcılarının en fazla 20 e-posta alan adını içerir (örneğin `example.com`, tam adresler değil). Trace içeriği içermez ve hiçbir IP adresi saklanmaz. Kapatmak için frontend'de `LAMINAR_TELEMETRY_DISABLED=true` ayarlayın:
+
+```yaml
+frontend:
+  extraEnv:
+    - name: LAMINAR_TELEMETRY_DISABLED
+      value: "true"
+```
+
+[Giden bağlantılar](/tr/self-hosting/outbound-connections#kullanım-nabzı) sayfası, nabzın gönderdiği her şeyi ve kendi sunucunda barındırılan bir kurulumun yaptığı diğer tüm bağlantıları listeler.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Kubernetes (Helm)" icon="server" href="/tr/self-hosting/kubernetes">
+    Kurulum anlatımına dönün.
+  </Card>
+  <Card title="Sinyaller" icon="radio" href="/tr/signals/introduction">
+    Trace'leriniz üzerinde sonuç ve hata çıkarımı.
+  </Card>
+  <Card title="PII redaksiyonu" icon="shield" href="/tr/platform/pii-redaction">
+    Redaksiyonun arayüzde ve SQL'de nasıl göründüğü.
+  </Card>
+  <Card title="İzlemeye başlayın" icon="play" href="/tr/tracing/introduction">
+    İlk trace'lerinizi örneğinize gönderin.
+  </Card>
+</CardGroup>

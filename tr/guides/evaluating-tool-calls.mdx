@@ -1,0 +1,667 @@
+---
+title: Laminar ile LLM araç çağrılarını değerlendirme
+sidebarTitle: Araç çağrılarını değerlendirme
+---
+
+## Genel bakış
+
+Bu kılavuzda, kullanıcıların verilerini analiz etmesine, görselleştirmeler oluşturmasına ve içgörüler üretmesine yardımcı olan bir yapay zeka ajanı olan **Veri Analizi Asistanı**'nı oluşturma ve iyileştirme yolculuğunun tamamını izleyeceğiz. Bu örnek, Laminar'ın uçtan uca platformunun güvenilir araç çağıran ajanlar oluşturmanıza nasıl yardımcı olduğunu gösterir.
+
+### **Bu kılavuz neden önemli**
+Araç çağıran ajanlar güçlüdür ama karmaşıktır: doğru araçları seçmeleri, doğru parametreleri kullanmaları ve çok adımlı iş akışlarını yönetmeleri gerekir. Basit metin üretiminden farklı olarak, bu ajanları değerlendirmek karar verme süreçlerini anlamayı ve gerçek kullanıcı etkileşimlerine dayalı sistematik iyileştirmeyi gerektirir.
+
+### **Neler öğreneceksiniz**
+
+**Adım 1: Üretimde ajanı izleme**  
+Ajanın üretimde nasıl davrandığını anlamak için gerçek kullanıcı etkileşimlerini otomatik olarak yakalayın.
+
+**Adım 2: Kullanıcı geri bildirimi toplama**  
+Ajanın kullanıcılara ne zaman yardımcı olduğunu, ne zaman hayal kırıklığı yarattığını anlamak için Laminar SDK ile etiketleme yoluyla kullanıcı geri bildirimi toplayın.
+
+**Adım 3: SQL sorgu düzenleyicisiyle hata kalıplarını belirleme**  
+Hata kalıplarını bulmak için izlenen etkileşimleri sorgulayarak sistematik sorunları belirleyin.
+
+**Adım 4: Veriyi etiketleme ve değerlendirme veri kümesi oluşturma**  
+Sorunlu vakaları etiketleyin ve Laminar'ın etiketleme kuyruğu arayüzünü kullanarak bir değerlendirme veri kümesi oluşturun.
+
+**Adım 5: Değerlendirmeleri çalıştırma**  
+Ajanın yeni prompt ile iyileşip iyileşmediğini görmek için ajan prompt'uyla deney yapın.
+
+Bu uçtan uca yaklaşım, Veri Analizi Asistanımızın varsayımsal test vakaları yerine gerçek kullanıcı etkileşimlerine dayalı olarak sürekli iyileşmesini sağlar.
+
+## Veri Analizi Asistanı
+
+Asistanımız, kullanıcıların aşağıdaki gibi doğal dil sorgularıyla veriyi analiz etmesine yardımcı olur:
+- *"Geçen çeyrek gelirimiz nasıl performans gösterdi?"*
+- *"Kullanıcı etkileşimi eğilimlerini zaman içinde göster"*
+- *"Dönüşüm oranlarımızdaki anomalileri bul"*
+
+### Kullanılabilir araçlar
+
+```python
+tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "query_database",
+            "description": "Execute SQL queries to retrieve data from the database",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "SQL query to execute"},
+                    "database": {"type": "string", "enum": ["analytics", "sales", "users"]}
+                },
+                "required": ["query", "database"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_visualization",
+            "description": "Create charts and graphs from data",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data": {"type": "string", "description": "Data to visualize"},
+                    "chart_type": {"type": "string", "enum": ["line", "bar", "pie", "scatter"]},
+                    "title": {"type": "string", "description": "Chart title"}
+                },
+                "required": ["data", "chart_type"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_summary",
+            "description": "Generate insights and summary from analysis",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data": {"type": "string", "description": "Data to summarize"},
+                    "focus": {"type": "string", "description": "What to focus the summary on"}
+                },
+                "required": ["data"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_periods",
+            "description": "Compare metrics across different time periods",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "metric": {"type": "string", "description": "Metric to compare"},
+                    "period1": {"type": "string", "description": "First time period"},
+                    "period2": {"type": "string", "description": "Second time period"}
+                },
+                "required": ["metric", "period1", "period2"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "detect_anomalies",
+            "description": "Identify unusual patterns or outliers in data",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data": {"type": "string", "description": "Data to analyze for anomalies"},
+                    "sensitivity": {"type": "string", "enum": ["low", "medium", "high"]}
+                },
+                "required": ["data"]
+            }
+        }
+    }
+]
+```
+
+## Adım 1: Laminar ile üretim izlemesi
+
+Önce Veri Analizi Asistanımız için üretimde otomatik izlemeyi kuralım:
+
+```python production_agent.py
+import os
+import json
+from openai import OpenAI
+from lmnr import Laminar, observe
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Initialize Laminar for automatic tracing
+Laminar.initialize()
+
+client = OpenAI()
+
+@observe(name="analyze_data")
+def analyze_data(messages: list):
+    """Main agent function that accepts input messages and handles tool calls"""
+    
+    # Hardcode system message at the beginning
+    full_messages = [
+        {
+            "role": "system",
+            "content": """You are a data analysis assistant. Use the available tools to help users analyze their data and generate insights. Always:
+1. Query the appropriate database first
+2. Create visualizations when helpful
+3. Provide clear summaries of findings
+4. Compare time periods when relevant
+
+IMPORTANT: Always start by understanding what data you need, then query it, then process it."""
+        }
+    ]
+    
+    # Add input messages (skip any existing system messages)
+    for msg in messages:
+        if msg["role"] != "system":
+            full_messages.append(msg)
+    
+    # Loop to handle multiple rounds of tool calls
+    max_iterations = 5  # Prevent infinite loops
+    iteration = 0
+    
+    while iteration < max_iterations:
+        iteration += 1
+        
+        # Make LLM call
+        response = client.chat.completions.create(
+            model="o4-mini",
+            messages=full_messages,
+            tools=tools,
+            tool_choice="auto"
+        )
+        
+        # Add assistant's response to messages
+        assistant_message = {
+            "role": "assistant",
+            "content": response.choices[0].message.content
+        }
+        if response.choices[0].message.tool_calls:
+            assistant_message["tool_calls"] = response.choices[0].message.tool_calls
+        full_messages.append(assistant_message)
+        
+        # If no tool calls, we have our final response
+        if not response.choices[0].message.tool_calls:
+            return response.choices[0].message.content
+        
+        # Execute tool calls
+        for tool_call in response.choices[0].message.tool_calls:
+            tool_name = tool_call.function.name
+            tool_args = json.loads(tool_call.function.arguments)
+            
+            # Simulate tool execution (replace with actual implementations)
+            result = simulate_tool_execution(tool_name, tool_args)
+            
+            # Add tool result to messages
+            full_messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "name": tool_name,
+                "content": result
+            })
+    
+    # If we've hit max iterations, return what we have
+    return response.choices[0].message.content or "Analysis completed with multiple tool calls."
+
+def simulate_tool_execution(tool_name, args):
+    # this will mark this span as a tool span
+    with Laminar.start_as_current_span(name=tool_name, span_type="TOOL"):
+        """Simulate tool execution - replace with real implementations"""
+        if tool_name == "query_database":
+            return "Sample data: Revenue Q4 2024: $1.2M, Q3 2024: $1.0M"
+        elif tool_name == "create_visualization":
+            return "Chart created successfully"
+        elif tool_name == "generate_summary":
+            return "Key insight: 20% revenue growth quarter-over-quarter"
+        elif tool_name == "compare_periods":
+            return "Q4 vs Q3: +20% increase in revenue"
+        elif tool_name == "detect_anomalies":
+            return "No significant anomalies detected"
+        
+        return "Tool executed successfully"
+
+# Example usage in production
+if __name__ == "__main__":
+    messages = [
+        {
+            "role": "user",
+            "content": "How did our revenue perform last quarter compared to the previous quarter?"
+        }
+    ]
+    result = analyze_data(messages)
+    print(result)
+```
+
+### Laminar izlemesi nasıl çalışır
+
+Bu ajan birkaç temel izleme kavramını gösterir:
+
+1. **Üst düzey span**: `@observe(name="analyze_data")` dekoratörü, ajanın tüm yürütmesini yakalayan bir üst düzey span oluşturur
+2. **Otomatik LLM izlemesi**: Laminar, OpenAI API üzerinden yapılan LLM çağrısını (ve Langchain, Anthropic gibi desteklenen diğer popüler LLM çerçevelerini ve SDK'larını) otomatik olarak izler
+3. **Manuel araç span'leri**: Her araç yürütmesi, özel araç span'leri oluşturmak için `Laminar.start_as_current_span(name=tool_name, span_type="TOOL")` içine sarılır
+
+Bu kurulumla her etkileşim Laminar'da hiyerarşik bir trace oluşturur:
+```
+📊 analyze_data (top-level span)
+├── 🤖 LLM call #1 (automatic)
+├── 🔧 query_database (manual tool span)  
+├── 🤖 LLM call #2 (automatic)
+├── 🔧 create_visualization (manual tool span)
+└── 🤖 LLM call #3 (automatic)
+```
+
+Bu şunları yakalar:
+- Hangi araçların hangi sırayla çağrıldığı
+- Araç yürütme sonuçları ve zamanlaması
+- Konuşma boyunca tüm LLM istekleri/yanıtları
+- Performans metrikleri ve hatalar
+
+Laminar'da izlenen etkileşimlerin bir ekran görüntüsü:
+<Frame caption="Laminar'da izlenen etkileşimler">
+<img src="/images/guides/eval-tools/tools.png" alt="Laminar'da izlenen etkileşimler" />
+</Frame>
+
+## Adım 2: Kullanıcı geri bildirimini yakalama
+
+Şimdi Laminar'ın etiketleme sistemini kullanarak kullanıcı geri bildirimi toplamayı ekleyelim. Önemli olan, yürütme sırasında trace kimliğini kaydetmek ve kullanıcı geri bildirimi aldığınızda trace'i daha sonra etiketlemektir.
+
+```python production_agent_with_feedback.py
+import os
+import json
+from openai import OpenAI
+from lmnr import Laminar, LaminarClient, observe
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Initialize Laminar for automatic tracing
+Laminar.initialize(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+laminar_client = LaminarClient()
+
+client = OpenAI()
+
+@observe("analyze_data")
+def analyze_data(user_query: str):
+    
+    # ... rest of the code ...
+
+    # get trace id from the current span
+    trace_id = Laminar.get_trace_id()
+    
+    # add trace id to the response
+    return {"trace_id": trace_id, "response": # ... original response ...}
+
+# Example of how to add tag with feedback to the trace
+def add_negative_feedback(trace_id: str):
+    """Tag the trace with user feedback using the trace ID"""
+    
+    # Tag the entire trace with user feedback
+    # This applies the tag to the top-level span of the trace
+    laminar_client.tags.tag(trace_id, ["unhelpful"])
+```
+
+### Etiketleme hakkında önemli noktalar
+
+1. **Span bağlamında trace kimliğini alın**: Trace kimliğini yakalamak için `@observe` fonksiyonunun içinde veya manuel oluşturulan span içinde `Laminar.get_trace_id()` çağırın
+2. **Sonrası için saklayın**: Geri bildirim geldiğinde etiketleyebilmek için trace kimliğini oturum verilerinizle birlikte kaydedin
+3. **Trace'i etiketleyin**: Tüm trace'e etiket uygulamak için `laminar_client.tags.tag(trace_id, [tag_name])` kullanın. Örneğin, uygulamanızda kullanıcı geri bildirim verdiğinde trace'i `unhelpful` ile etiketleyen bir kullanıcı geri bildirimi özelliği olabilir.
+4. **Üst düzey span**: Bir trace'i etiketlediğinizde, etiket üst düzey span'e uygulanır; bu da SQL sorgularında filtrelemeyi kolaylaştırır
+
+Bu yaklaşım, geri bildirimi eşzamansız olarak toplamanıza olanak tanır: kullanıcılar etkileşimden dakikalar veya saatler sonra geri bildirim verebilir ve siz yine de bunu doğru trace ile ilişkilendirebilirsiniz.
+
+## Adım 3: SQL Editor ile sorunlu vakaları analiz etme
+
+Üretimde geri bildirim topladıktan sonra, başarısız etkileşimlerdeki kalıpları belirlemek için Laminar'ın SQL Editor'ünü kullanın.
+SQL editor, Laminar'da herhangi bir sayfadan kullanılabilir ve gezinme çubuğunun sağ üst köşesindeki "console" düğmesine tıklanarak erişilebilir.
+
+```sql
+-- Get the LLM spans from traces tagged as "unhelpful"
+SELECT 
+  input,
+  output
+FROM spans
+WHERE span_type = 'LLM' 
+  AND trace_id IN (SELECT trace_id FROM spans WHERE tag = 'unhelpful')
+ORDER BY start_time DESC;
+```
+
+<Frame caption="İzlenen etkileşimleri sorgulamak için Laminar SQL Editor kullanımına bir örnek">
+<img src="/images/guides/eval-tools/sql.png" alt="Yararsız etkileşimler için sorgu sonuçlarını gösteren SQL Editor" />
+</Frame>
+
+Ardından sonuçları bir veri kümesine aktarmak için `export to dataset` düğmesine tıklayın.
+`output` alanını `target` sütununa, `input` alanını `data` sütununa sürükleyin.
+Ardından yeni veri kümesi oluşturmak için `create dataset` düğmesine tıklayın.
+
+<Frame caption="Etiketleme için sorgu sonuçlarını veri kümesine aktarma">
+<img src="/images/guides/eval-tools/export.png" alt="Etiketleme için sorgu sonuçlarını veri kümesine aktarma" />
+</Frame>
+
+### Veri kümesini etiketleme kuyruğuna gönderin
+
+Şimdi önceki adımdan yeni oluşturulan veri kümesine gidin. Veri kümesi görünümünde:
+
+1. **Etiketleme kuyruğuna aktarın**: "Add all to labeling queue" düğmesine tıklayın  
+2. **Etiketleme kuyruğunu seçin**: Yeni bir etiketleme kuyruğu oluşturun veya mevcut birini seçin
+
+Bu işlem, sorunlu vakalarınızı veri kümesinden, insan anotatörlerin araç çağrıları için doğru beklenen çıktıları sağlayabileceği yapılandırılmış bir etiketleme iş akışına taşır.
+
+## Adım 4: Veriyi etiketleyin ve değerlendirme veri kümesi oluşturun
+
+Laminar, verinizi hızlıca etiketlemeyi ve değerlendirme veri kümeleri oluşturmayı kolaylaştıran kullanışlı bir bölünmüş ekran etiketleme arayüzü sunar.
+Bu adımda, veriyi etiketlemek ve bir değerlendirme veri kümesi oluşturmak için önceki adımdaki etiketleme kuyruğunu kullanacağız.
+
+### Etiketleme arayüzü
+
+Etiketleme kuyruğunuzu açtığınızda verimli bir bölünmüş ekran arayüzü görürsünüz:
+
+**Sol panel - Payload görünümü**: Geçerli öğenin tam JSON yapısını gösterir; kullanıcının orijinal sorgusu `data` alanında, ajanın sorunlu yanıtı `target` alanında yer alır.
+
+**Sağ panel - Hedef düzenleyici**: Doğru beklenen çıktıyı burada sağlarsınız. Şunları yapabilirsiniz:
+- Araç seçimi sorunlarını düzeltmek için mevcut yanıtı düzenlemek
+- Doğru araç çağrılarıyla tamamen yeni hedef yanıtlar yazmak
+- Sözdizimi vurgulamalı uygun JSON biçimlendirmesi kullanmak
+
+<Frame caption="Araç çağrısı değerlendirmesi için Laminar etiketleme arayüzü">
+<img src="/images/guides/eval-tools/labeling-interface.png" alt="Payload ve hedef düzenleyiciyi gösteren bölünmüş ekran etiketleme arayüzü" />
+</Frame>
+
+### Etiketleme iş akışı
+
+Her sorunlu araç çağrısı vakası için:
+
+1. Payload görünümünde (sol panel) **orijinal sorguyu inceleyin**
+2. Ajanın yanıtında **neyin yanlış gittiğini analiz edin**
+3. Hedef düzenleyicide (sağ panel) **doğru beklenen çıktıyı yazın**
+4. Açılır menüden **hedef veri kümenizi seçin**. Yeni bir veri kümesi oluşturabilir veya mevcut birini seçebilirsiniz.
+5. Kaydetmek ve sonraki öğeye geçmek için **"Complete"** düğmesine tıklayın
+
+Her `completed` veri noktası otomatik olarak hedef veri kümesine eklenir.
+Bu veri kümesi sonraki adımda değerlendirme için kullanılacaktır.
+
+Hedef düzenleyicide yazdıkça sol panel gerçek zamanlı güncellenir ve değerlendirme veri kümenize tam olarak neyin kaydedileceğini gösterir. Bu anlık geri bildirim, etiketlemenizin doğruluğunu sağlamaya yardımcı olur.
+
+Veri kümeniz oluşturulduktan sonra, değerlendirmelerde `LaminarDataset("eval_dataset")` kullanarak ona başvurabiliriz.
+
+## Adım 5: Araç çağrısı değerlendirmelerini çalıştırma
+
+Etiketli veri kümemiz hazır olduğuna göre artık sistematik değerlendirmeler çalıştırabiliriz.
+Temel içgörü, veri kümemizin OpenAI biçiminde orijinal konuşma mesajlarını içermesidir; bu da kullanıcı sorgularını tutarlı tutarken farklı sistem prompt'larını test etmemizi sağlar.
+
+### Veri kümesi yapısını anlama
+
+Etiketleme sürecinden, değerlendirme veri kümemizdeki her veri noktası şu yapıya sahiptir:
+
+```json
+{
+  "data": {
+    "input": [
+      {"role": "system", "content": "You are a data analysis assistant..."},
+      {"role": "user", "content": "Show me sales performance compared to last quarter"},
+      {"role": "assistant", "content": "..."},
+      {"role": "tool", "tool_call_id": "call_9tNpqAft21sjn8UgSojJN5b8"}
+    ]
+  },
+  "target": {
+    "output": [
+        {
+            "id": "call_9tNpqAft21sjn8UgSojJN5b8",
+            "name": "create_visualization",
+            "arguments": {
+            "data": "[{\"quarter\":\"Q3 2024\",\"revenue\":1000000},{\"quarter\":\"Q4 2024\",\"revenue\":1200000}]",
+            "title": "Revenue by Quarter: Q3 vs Q4 2024",
+            "chart_type": "bar"
+            }
+        }
+    ]
+  }
+}
+```
+
+Bu yapı şunları yapmamızı sağlar:
+1. Sistem mesajını değiştirerek **yeni sistem prompt'larını test etmek**
+2. Adil karşılaştırma için **kullanıcı sorgularını tutarlı tutmak**
+3. İnsan etiketlemesinden gelen **beklenen araç çağrılarıyla karşılaştırmak**
+
+### Değerlendirme dizin yapısını oluşturun
+
+```
+├── src/
+├── evals/
+│   ├── eval_tool_selection.py
+```
+
+### Ana değerlendirme dosyası
+
+```python evals/eval_tool_selection.py
+from lmnr import evaluate, LaminarDataset
+from openai import OpenAI
+import json
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+client = OpenAI()
+
+# Same tools as production - consistency is key
+tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "query_database",
+            "description": "Execute SQL queries to retrieve data from the database",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "SQL query to execute"},
+                    "database": {"type": "string", "enum": ["analytics", "sales", "users"]}
+                },
+                "required": ["query", "database"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_visualization",
+            "description": "Create charts and graphs from data",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "data": {"type": "string", "description": "Data to visualize"},
+                    "chart_type": {"type": "string", "enum": ["line", "bar", "pie", "scatter"]},
+                    "title": {"type": "string", "description": "Chart title"}
+                },
+                "required": ["data", "chart_type"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_periods",
+            "description": "Compare metrics across different time periods",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "metric": {"type": "string", "description": "Metric to compare"},
+                    "period1": {"type": "string", "description": "First time period"},
+                    "period2": {"type": "string", "description": "Second time period"}
+                },
+                "required": ["metric", "period1", "period2"]
+            }
+        }
+    }
+]
+
+def data_analysis_agent(data):
+    """Executor function that tests new system prompts"""
+    
+    # Get the original messages from the dataset
+    original_messages = data["input"]
+    
+    # Create new messages with improved system prompt
+    # This is where you test prompt improvements!
+    messages = [
+        {
+            "role": "system", 
+            "content": """You are a data analysis assistant. Use the available tools to help users analyze their data and generate insights. Always:
+1. Query the appropriate database first
+2. Create visualizations when helpful  
+3. Provide clear summaries of findings
+4. Compare time periods when relevant
+
+IMPORTANT: Always start by understanding what data you need, then query it, then process it."""
+        }
+    ]
+    
+    # Add all non-system messages from the original conversation
+    for msg in original_messages:
+        if msg["role"] != "system":
+            messages.append(msg)
+    
+    response = client.chat.completions.create(
+        model="o4-mini",
+        messages=messages,
+        tools=tools,
+        tool_choice="auto"
+    )
+    
+    return response
+
+def evaluate_tool_selection(output, target):
+    """Evaluator to check if correct tools were selected"""
+    
+    # Extract actual tool calls from the response
+    actual_tool_calls = []
+    if hasattr(output.choices[0].message, 'tool_calls') and output.choices[0].message.tool_calls:
+        actual_tool_calls = [
+            {
+                "name": call.function.name,
+                "arguments": json.loads(call.function.arguments)
+            }
+            for call in output.choices[0].message.tool_calls
+        ]
+    
+    # Extract expected tool calls from target - fix based on actual structure
+    if isinstance(target, dict):
+        expected_tool_calls = target.get("output", [])
+        # Handle nested list structure: [[{tool_objects}]] -> [{tool_objects}]
+        if expected_tool_calls and isinstance(expected_tool_calls[0], list):
+            expected_tool_calls = expected_tool_calls[0]
+    elif isinstance(target, list):
+        expected_tool_calls = target
+    else:
+        # If target is something else (like a string), try to parse it
+        try:
+            if isinstance(target, str):
+                parsed_target = json.loads(target)
+                expected_tool_calls = parsed_target.get("output", []) if isinstance(parsed_target, dict) else parsed_target
+            else:
+                expected_tool_calls = []
+        except:
+            expected_tool_calls = []
+    
+    # Check if we called the expected tools
+    expected_tool_names = [tool["name"] for tool in expected_tool_calls]
+    actual_tool_names = [tool["name"] for tool in actual_tool_calls]
+
+    # Simple binary check: did we call all expected tools?
+    for expected_tool in expected_tool_names:
+        if expected_tool not in actual_tool_names:
+            return 0
+    
+    return 1
+
+# Run the evaluation
+evaluate(
+    data=LaminarDataset("eval_dataset"),
+    executor=data_analysis_agent,
+    evaluators={
+        "tool_selection": evaluate_tool_selection
+    },
+    project_api_key=os.environ["LMNR_PROJECT_API_KEY"],
+    group_name="improved_system_prompt_v1"
+)
+```
+
+### Farklı sistem prompt'larını test etme
+
+Bu yaklaşımın gücü, farklı sistem prompt'larını kolayca test edebilmenizdir:
+
+```python
+# Version 1: Original prompt
+system_prompt_v1 = """You are a data analysis assistant. Use available tools to analyze data."""
+
+# Version 2: More detailed instructions  
+system_prompt_v2 = """You are a data analysis assistant. Always:
+1. Query appropriate database first
+2. Create visualizations when helpful
+3. Provide clear summaries"""
+
+# Version 3: Emphasize tool sequencing
+system_prompt_v3 = """You are a data analysis assistant. CRITICAL: Always follow this sequence:
+1. Understand what data is needed
+2. Query the database to get that data  
+3. Process/analyze the results
+4. Create visualizations if helpful
+5. Summarize findings clearly"""
+```
+
+Farklı sürümleri test etmek ve gerçek üretim hata vakalarınızda hangisinin daha iyi performans gösterdiğini görmek için sistem mesajındaki `content` alanını değiştirmeniz yeterlidir.
+
+### Değerlendirmeyi çalıştırma
+
+Bu değerlendirmeyi iki şekilde çalıştırabilirsiniz:
+
+#### CLI kullanarak
+
+```bash
+# Set your project API key
+export LMNR_PROJECT_API_KEY=<YOUR_PROJECT_API_KEY> # skip if you set LMNR_PROJECT_API_KEY in .env file
+
+# Run single evaluation file
+lmnr eval evals/eval_tool_selection.py
+
+# Or run all evaluations in the evals directory
+lmnr eval
+```
+
+#### Bağımsız bir betik olarak çalıştırma
+
+```bash
+python evals/eval_tool_selection.py
+```
+
+## Sonuçları görüntüleme ve yineleme
+
+<Frame caption="Laminar'da değerlendirme sonuçları">
+<img src="/images/guides/eval-tools/eval_1.png" alt="Laminar'da değerlendirme sonuçları" />
+</Frame>
+
+Değerlendirmeleri çalıştırdıktan sonra Laminar değerlendirme görünümü şunları gösterir:
+
+1. **Genel puanlar**: Ajanınızın tüm metriklerde nasıl performans gösterdiği
+2. **Bireysel vakalar**: Her değerlendirmenin trace'leri
+3. **Performans eğilimleri**: Puanların yinelemeler boyunca nasıl iyileştiği
+
+Bu içgörüleri şunlar için kullanın:
+- **Prompt'ları iyileştirin**: Hata kalıplarına göre sistem prompt'larını geliştirin
+- **Araç seçimi mantığını ayarlayın**: Araç açıklamalarını veya parametreleri güncelleyin
+- **Yeni araçlar ekleyin**: Kullanıcı geri bildiriminden eksik yetenekleri belirleyin
+- **Eğitim verisini güncelleyin**: Daha çeşitli değerlendirme vakaları oluşturun
+
+Bu yaklaşım, Veri Analizi Asistanının gerçek kullanıcı etkileşimlerine ve sistematik değerlendirmeye dayalı olarak sürekli iyileşmesini sağlar ve daha güvenilir, daha kullanışlı yapay zeka ajanlarına yol açar.
+
+## Daha fazla bilgi
+
+Bu kılavuzda ele alınan kavramları daha derinlemesine incelemek için:
+
+- **[İzleme belgeleri](/tr/tracing/introduction)**: Otomatik enstrümantasyon, manuel span oluşturma ve gelişmiş izleme kalıpları hakkında daha fazla bilgi edinin
+- **[Değerlendirmeler belgeleri](/tr/evaluations/introduction)**: Gelişmiş değerlendirme kalıplarını, özel değerlendiricileri ve değerlendirme en iyi uygulamalarını keşfedin

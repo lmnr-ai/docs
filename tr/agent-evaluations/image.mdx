@@ -1,0 +1,128 @@
+---
+title: Ajan değerlendirmeleri için konteyner imajını oluşturun
+sidebarTitle: İmajı oluşturun
+---
+
+Bir [ajan değerlendirmesinin](/tr/agent-evaluations/introduction) her denemesi, runner'ın `eval.py` içinde bildirdiği imajdan başlar. İmaj uygulamanızı ve bağımlılıklarını tutar. Geçerli kaynak ağacınızdan oluşturulur, böylece değerlendirmeler gönderdiğiniz kodu test eder.
+
+`lmnr-cli` imajı her çalıştırmadan önce oluşturur ve [servisleri](/tr/agent-evaluations/services) ona ekler. Hiçbir şey değişmediğinde Docker'ın önbelleği yeniden kullanılır. Etiket yükseltmez veya bir registry'ye push etmezsiniz.
+
+## İmajı bildirin
+
+`Image` metotlarını, katmanların oluşturulması gereken sırada zincirleyin. Her metot yeni bir `Image` döndürür ve bir katman ekler. Örneğin bu, bir sistem paketine ihtiyaç duyan bir Python uygulaması için bir imajdır:
+
+```python Example: evals/support/agent/eval.py
+from lmnr.evals import EvalRunner, Image
+
+class SupportEval(EvalRunner):
+    image = (
+        Image.python("3.12")                                   # python:3.12-slim-trixie
+        .apt_install("poppler-utils")                          # system packages the app needs
+        .uv_sync("../../../pyproject.toml")                    # locked dependencies, not the project
+        .add_dir("../../../app", "/srv/app/app")               # the code, last
+        .env(APP_ENV="production")
+    )
+```
+
+| Metot | Ne ekler |
+| --- | --- |
+| `Image.python(v)`, `Image.uv_python(v)`, `Image.node(v)`, `Image.debian_slim()` | Bir taban: Python, `uv` ile Python, Node.js veya Debian. Hepsi Debian trixie slim imajlarıdır. |
+| `Image.from_registry(ref)` | Taban olarak bir registry'den herhangi bir imaj; örneğin `"python:3.13-slim"`. |
+| `uv_sync(pyproject)` | `pyproject.toml` ve `uv.lock` içindeki kilitli bağımlılıklar, imajın Python'una `uv sync --frozen` ile kurulur. |
+| `pip_install_from_requirements(path)`, `pip_install(...)`, `uv_pip_install(...)` | Bir requirements dosyasından veya ada göre Python paketleri. |
+| `npm_ci(dir, dst)` | `dir` içinden `package.json` ve lockfile, ardından `dst` içinde `npm ci`. |
+| `pnpm_install(dir, dst)` | `dir` içinden `package.json`, `pnpm-lock.yaml` ve `pnpm-workspace.yaml`. Ardından `packageManager` içindeki pnpm sürümüyle dondurulmuş bir kurulum. `.npmrc` yalnızca kurulum için bağlanır ve imaja kopyalanmaz. |
+| `apt_install(...)` | Sistem paketleri. |
+| `add_dir(src, dst)`, `add_file(src, dst)` | Reponuzdan dosyalar. |
+| `run_commands(...)`, `env(...)`, `workdir(path)` | Shell komutları, env değişkenleri ve çalışma dizini. Varsayılan çalışma dizini `/case` değeridir. Her vakanın `environment/` dosyaları oraya yüklenir. |
+
+Veritabanları ve önbellekler imaj adımlarına gitmez. Onları [`services`](/tr/agent-evaluations/services) içinde bildirin; `lmnr-cli` onları sizin için kurar.
+
+Bazı yönergeler:
+
+- **Projenin lockfile'ından kurun**, böylece imaj üretimin çalıştırdığı sürümlere sahip olur. Dil sürümünü de eşleştirin.
+- **Adımları nadiren değişenden sık değişene doğru sıralayın**: sistem paketleri, bağımlılıklar, ardından kod. O zaman uygulamadaki bir değişiklik tek küçük bir katmanı yeniden oluşturur. Bir `--remote` çalıştırma ardından yalnızca o katmanı yükler. Servisler sizin adımlarınızdan önce kurulur, bu yüzden bir uygulama değişikliği onları yeniden kurmaz.
+- **Kaynak ağacınızdan belirli yollar ekleyin**, ve `evals/` içinden hiçbir şey eklemeyin. Harness betikleri konteynere `ctx.container.run_file` üzerinden ulaşır. Referans yanıtlar her vakanın `tests/` klasöründe kalır.
+
+## Yollar ve oluşturma bağlamı
+
+Host yolları, adımı bildiren dosyaya göredir; genellikle `eval.py`. Yani `evals/<dataset>/agent/eval.py` içinden `../../..` repo köküdür.
+
+Oluşturma bağlamı, imajın eklediği tüm yolları tutan en derin klasördür. Docker'a yalnızca o yollar gönderilir, bu yüzden büyük bir repo oluşturmayı yavaşlatmaz. Bağlamdaki `.dockerignore` uygulanır. `lmnr-cli` tarafından başlatılan oluşturmalar `.git` veya `.env*` dosyalarını almaz.
+
+## Ne oluşturulduğunu görün
+
+```bash
+npx lmnr-cli@latest eval describe support
+```
+
+`eval describe` her imajın adımlarını ve servislerini, her birini bildiren dosya ve satırla birlikte yazdırır. `--json` ile çıktı, üretilen Dockerfile'ın tamamını içerir. Her yerel çalıştırma, oluşturduğu Dockerfile'ın bir kopyasını da iş klasöründe tutar: `evals/<dataset>/jobs/<job>/<image>.Dockerfile`. Bir `--remote` çalıştırma için denemenin **Files** görünümü onu `agent/.generated/` altında tutar.
+
+## Bir Dockerfile'dan başlayın
+
+Uygulamanızın zaten bir imaj tanımı olabilir veya bu adımlardan fazlasına ihtiyaç duyabilir. O zaman onun Dockerfile'ından başlayın. Örneğin:
+
+```python Example: evals/support/agent/eval.py
+image = Image.from_dockerfile("Dockerfile", context="../../..")
+```
+
+Yol, `from_dockerfile` çağıran dosyaya göredir. `context` varsayılan olarak Dockerfile'ın klasörüdür. Dockerfile'ın kaynağınızı kopyalayabilmesi için onu repo köküne ayarlayın. Servisler ve ondan sonra zincirlediğiniz herhangi bir metot, son aşamasının üzerine gider.
+
+```dockerfile Example: evals/support/agent/Dockerfile
+FROM python:3.12-slim-trixie
+COPY requirements.txt /srv/app/
+RUN pip install --no-cache-dir -r /srv/app/requirements.txt
+COPY app/ /srv/app/app/
+WORKDIR /case
+```
+
+- **Repo kökünden `COPY . .` yerine ihtiyaç duyduğunuz belirli yolları `COPY` edin.** Geniş bir kopya, vakaların `tests/` klasörlerini referans yanıtlarla birlikte imaja koyardı. Ajan onları orada okuyabilirdi.
+- **Servislerin migration'ları `context` içinde olmalıdır**, çünkü `lmnr-cli` onları oradan imaja kopyalar. Biri değilse, `eval describe` bir ipucuyla durur.
+- **Derlenmiş ikilileri aynı Dockerfile'ın bir builder aşamasında oluşturun.** Mac'inizde oluşturulan bir ikilinin biçimi yanlıştır. Builder tabanının libc'si, son aşamanınkinden daha yeni olmamalıdır.
+
+## Birden fazla imaj
+
+Çoğu veri kümesi bir imaja ihtiyaç duyar. Bir vaka farklı bir sisteme ihtiyaç duyduğunda, adlandırılmış imajları bir dict olarak bildirin. Ardından o vakanın `task.toml` dosyasında birini seçin. Örneğin, OCR'a ihtiyaç duyan vakalar için:
+
+```python Example: evals/support/agent/eval.py
+base = Image.python("3.12").uv_sync("../../../pyproject.toml").add_dir("../../../app", "/srv/app/app")
+
+class SupportEval(EvalRunner):
+    image = {"support-evals": base, "support-ocr": base.apt_install("tesseract-ocr")}
+```
+
+```toml Example: evals/support/tasks/scanned-invoice/task.toml
+[environment]
+docker_image = "support-ocr"
+```
+
+İlk imaj varsayılandır; `lmnr-cli` onu yeni vakalara yazar. Aynı tabandan oluşturulan bir varyant katmanlarını paylaşır, bu yüzden maliyeti bir ekstra katmandır. Tek bir imaj `<dataset folder>-evals` olarak adlandırılır.
+
+Vakalar kendi imajlarını getiremez. Bir vakanın bir `environment/Dockerfile` dosyası varsa veya runner'ın bildirmediği bir `docker_image` varsa, çalıştırma hiçbir şey başlamadan önce durur.
+
+## lmnr-cli imaja ne ekler
+
+Sizin adımlarınızın üzerine `lmnr-cli` şunları ekler:
+
+- **Servisler.** Her satıcının resmi imajından, sabitlediğiniz sürümde kopyalanırlar. Her biri kendi aşamasındadır, bu yüzden uygulamanızdaki değişiklikler onları yeniden kurmaz.
+- **Servislerin migration'ları**, son bir küçük katmanda.
+- **`/opt/lmnr` altındaki Laminar katmanı.** Runner'ın yardımcıları ve mock sunucusu için `lmnr` paketiyle kendi Python'una sahiptir. `PATH` değerine hiçbir şey eklemez, bu yüzden uygulamanızın Python'u ve Node'u olduğu gibi kalır.
+
+Bunlar bir Debian veya Ubuntu tabanı gerektirir. Bkz. [Taban imaj uyumluluğu](/tr/agent-evaluations/services#taban-imaj-uyumluluğu). `--remote` çalıştırmaların birkaç [imaj gereksinimi](/tr/agent-evaluations/running-evals#uzak-sınırlar-ve-imaj-gereksinimleri) daha vardır.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Servisler" href="/tr/agent-evaluations/services" icon="database">
+    Postgres, ClickHouse, Valkey, özel servisler ve simüle edilmiş SaaS API'leri.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="lmnr-cli ile değerlendirmeleri çalıştırın" href="/tr/agent-evaluations/running-evals" icon="terminal">
+    Yerel ve uzak kipler, bayraklar, CI ve sandbox sınırları.
+  </Card>
+  <Card title="Sorun giderme" href="/tr/agent-evaluations/troubleshooting" icon="life-buoy">
+    Eski imajlar, eksik env değişkenleri ve boş trace'ler için düzeltmeler.
+  </Card>
+</CardGroup>

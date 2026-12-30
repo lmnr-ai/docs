@@ -1,0 +1,411 @@
+---
+title: CLI
+---
+
+`lmnr-cli`, bir projeyi kullanıma açmak, Laminar verisini sorgulamak, veri kümelerini, Signals'ı ve LLM profillerini yönetmek ve debug oturumlarını terminalinizden notlamak için bir komut satırı aracıdır. Yeni bir projeyi bağlamanın, trace'leri bir kabuk hattına çekmenin, veri kümesi bakımını betiklemenin veya kabuk komutu çalıştırabilen bir yapay zeka kodlama ajanını bağlamanın en hızlı yoludur; bunların tümünü komut satırından çıkmadan yaparsınız.
+
+<Note>
+CLI, bağımsız bir npm paketidir (`lmnr-cli`) ve `@lmnr-ai/lmnr` SDK'sından ayrı yayınlanır. Bir projeyi kullanıma açmak, veri sorgulamak veya veri kümelerini yönetmek için SDK'nın kurulu olması gerekmez.
+</Note>
+## Kurulum
+
+```bash
+# Run directly with npx (no install)
+npx lmnr-cli@latest <command>
+
+# Or install globally
+npm install -g lmnr-cli
+```
+
+## Hızlı başlangıç
+
+`lmnr-cli setup`, tek bir komutla sizi taze bir kurulumdan izlenen bir projeye götürür:
+
+```bash
+lmnr-cli setup
+```
+
+CLI'yi yetkilendirmek için tarayıcınızı açar, ardından:
+
+1. Oturum açmanızı sağlar (henüz açmadıysanız).
+2. Bir proje seçmenize veya oluşturmanıza izin verir.
+3. Uygulamanızın SDK'sı için bir proje API anahtarı üretir ve `LMNR_PROJECT_API_KEY=...` değerini env dosyanıza yazar (varsa mevcut bir `.env.local`, yoksa `.env`). Bu proje için geçerli bir anahtar zaten yapılandırılmışsa onu korur.
+4. `.lmnr/project.json` yazarak dizini bağlar.
+5. Laminar ajan skill'ini projenize kurar (`.claude/`, `.cursor/`, `.codex/` veya `.agents/`).
+
+CLI'nin kendisi bu anahtarı asla kullanmaz: sizin kimliğinizle doğrulanır (bkz. [Kimlik doğrulama](#kimlik-doğrulama)). Anahtar yalnızca uygulamanızdaki SDK'nın trace göndermesi içindir.
+
+SDK'yı uygulamanıza ekleyin, çalıştırın, ardından trace'lerin geldiğini doğrulayın:
+
+```bash
+lmnr-cli sql query "SELECT * FROM traces ORDER BY start_time DESC LIMIT 1"
+```
+
+`setup`, kodlama ajanları tarafından sürülmek üzere tasarlanmıştır. stdout'ta tek bir makine tarafından okunabilir satır için `--json` geçirin:
+
+```bash
+lmnr-cli setup --json
+```
+
+Yararlı bayraklar:
+
+```bash
+lmnr-cli setup --project-id <uuid>   # Disambiguate when you can access multiple projects
+lmnr-cli setup --no-write-env        # Skip writing ./.env
+lmnr-cli setup --no-browser          # Print the device-flow URL instead of opening it
+```
+
+Aynı dizinde `setup`'ı yeniden çalıştırmak bağlı projeyi yeniden kullanır ve çalışan bir anahtarı yerinde bırakır: bu proje için geçerli bir anahtar zaten yapılandırılmışsa (ortamınızda veya env dosyanızda) ona dokunmaz. API anahtarınız geçersizse veya iptal edildiyse yeni bir tane üretir. API anahtarınız `.lmnr/project.json` içinde yapılandırılmış projeyle eşleşmiyorsa bir hatayla durur. Anahtarlar **Settings → Project API Keys** altında görünür (ve iptal edilebilir) kalır.
+
+## Kimlik doğrulama
+
+Her CLI komutu, oturum açmış kullanıcı olarak sizin kimliğinizle doğrulanır. `lmnr-cli login` ile bir kez oturum açın (veya ilk adımı olarak sizi oturum açtıran `lmnr-cli setup`'ı çalıştırın):
+
+```bash
+lmnr-cli login
+```
+
+Bu, bir OAuth cihaz akışı başlatır: CLI bir doğrulama URL'si ve kodu yazdırır ve tarayıcınızı açar. Oturumu tamamlamak için isteği onaylayın. Kimlik bilgileri `~/.config/lmnr/credentials.json` konumunda saklanır (yedek öncelik `&XDG_CONFIG_HOME/`, `%APPDATA%\`, `~/.config/`). Kısa ömürlü erişim jetonu, süresi dolmaya yaklaştıkça otomatik yenilenir; oturumunuz iptal edilirse `lmnr-cli login`'i yeniden çalıştırın.
+
+```bash
+lmnr-cli logout   # Remove the stored credentials
+```
+
+## Kendi sunucunda barındırma
+
+Kendi sunucunda barındırılan bir dağıtım için CLI'yi örneğinize yönlendirin. `login` frontend'inizle konuşur (kimlik doğrulama yayımlayıcısı); veri komutları (`sql`, `dataset`, `signal`, `llm-profile`, `project`, `debug`) API'nizle konuşur.
+
+En temiz yol, URL'leri bir kez ortam değişkenleriyle ayarlamaktır. CLI bunları ortamınızdan ve geçerli dizindeki bir `.env` veya `.env.local` dosyasından okur.
+```bash
+LMNR_FRONTEND_URL=https://example.com   
+LMNR_BASE_URL=https://api.example.com  
+LMNR_HTTP_PORT=8000                             
+```
+
+Bunlar ayarlıyken her komut her zamanki gibi çalışır:
+
+```bash
+lmnr-cli login
+lmnr-cli sql query "SELECT 1"
+```
+
+URL'leri komut başına da geçirebilirsiniz. `login` `--frontend-url` alır; veri komutları `--base-url` (ve `--port`) alır:
+
+```bash
+lmnr-cli login --frontend-url https://laminar.example.com
+lmnr-cli sql query "SELECT 1" --base-url https://api.laminar.example.com
+```
+
+<Note>
+CLI bir proje API anahtarı kullanmaz. `lmnr-cli setup`'ın env dosyanıza yazdığı `LMNR_PROJECT_API_KEY`, uygulamanızdaki Laminar SDK'sının trace göndermesi içindir; CLI bunun yerine sizin kimliğinizle doğrulanır.
+</Note>
+
+## Dizin kapsamlı projeler
+
+Her proje komutu (`sql`, `dataset`, `signal`, `llm-profile`, `project`, `debug`), hedeflediği projeyi çalıştırdığınız dizinden çözer. `lmnr-cli setup`, proje köküne bir `.lmnr/project.json` bağlantı dosyası yazar (proje kimliğini ve görünen ayrıntıları tutar, asla gizli bilgi tutmaz). Komutlar ardından projeyi şu sırayla çözer:
+
+1. `--project-id <id>` bayrağı.
+2. Geçerli dizinden yukarı yürüyerek bulunan en yakın `.lmnr/project.json`.
+
+Böylece bir dizin bağlandıktan sonra, o dizindeki (veya herhangi bir alt dizindeki) her komut ek bayrak olmadan o projeyi hedefler. Komut başına `--project-id` ile geçersiz kılın.
+
+Erişebildiğiniz projeleri listeleyin ve burada hangisinin bağlı olduğunu görün:
+
+```bash
+lmnr-cli project list
+lmnr-cli project list --json
+```
+
+Bağlı proje bir `●` ile işaretlenir.
+
+## SQL ile veri sorgulama
+
+Projenizin span'leri, trace'leri, sinyal olayları ve daha fazlası üzerinde ClickHouse SQL çalıştırın. `sql` bağlı projeye karşı çalışır, bu yüzden `lmnr-cli login` artı bağlı bir dizin (veya `--project-id`) yeterlidir:
+
+```bash
+lmnr-cli sql query "SELECT name, duration FROM spans WHERE start_time > now() - INTERVAL 1 HOUR LIMIT 20"
+```
+
+stdout'ta yapılandırılmış JSON üretmek için `--json` ekleyin (iletiler ve hatalar stderr'e gider); bu, çıktıyı `jq`'ya, yerel bir betiğe veya bir yapay zeka kodlama ajanına aktarmayı kolaylaştırır:
+
+```bash
+lmnr-cli sql query "SELECT trace_id, total_cost FROM spans WHERE span_type = 'LLM' LIMIT 10" --json \
+  | jq '.[] | select(.total_cost > 0.01)'
+```
+
+Kullanılabilir tabloları ve sütunları listeleyin:
+
+```bash
+lmnr-cli sql schema
+```
+
+Tam şema ve sorgu kılavuzu için [SQL Editor](/tr/platform/sql-editor) sayfasına bakın.
+
+<Note>
+Yalnızca `SELECT` sorgularına izin verilir. Sorgu otomatik olarak projenize göre sınırlı çalışır; WHERE yan tümcesinde kiracı filtresi gerekmez.
+</Note>
+
+## Ajana sorun
+
+SQL'i kendiniz yazmak istemediğinizde, [Laminar Agent](/tr/platform/laminar-agent)'a düz dille bir soru sorun. Sizin için salt okunur SQL çalıştırır ve trace bağlamını okur, ardından yanıtını projenizin verisine dayandırır:
+
+```bash
+lmnr-cli ask "What failed in the most recent run for my dev-claude session?"
+```
+
+Diğer komutlar gibi `ask` de bağlı projeye karşı çalışır ve oturum açmış kullanıcının kimliğiyle doğrulanır, bu yüzden `lmnr-cli login` artı bağlı bir dizin (veya `--project-id`) yeterlidir.
+
+```bash
+lmnr-cli ask "List the 5 slowest traces in the last hour and explain the slowest one"
+lmnr-cli ask "How much did we spend on LLM calls today, broken down by model?" --project-id <uuid>
+```
+
+### Bir konuşmayı sürdürme
+
+Her yanıtın ardından bir konuşma kimliği yazdırılır. Aynı konuşmayı sürdürmek için bir sonraki sorunuzda bu kimliği `--conversation`'a geçirin; böylece ajan önceki bağlamı korur ve takip soruları sorabilirsiniz:
+
+```bash
+lmnr-cli ask "What failed in the most recent run for my dev-claude session?"
+# ...answer, then: continue with: lmnr-cli ask "<question>" --conversation <id>
+lmnr-cli ask "and which model did it use?" --conversation <id>
+```
+
+`--json` ile konuşma kimliği çıktıda `conversationId` olarak döner (`{ answer, conversationId, tools }`), böylece bir betik onu yakalayıp çok turlu bir alışverişte iletebilir:
+
+```bash
+lmnr-cli ask "summarize the most expensive trace today" --json
+```
+
+Yapabildiklerinin tam listesi ve çalıştığı diğer yüzeyler (MCP, Slack) için [Laminar Agent](/tr/platform/laminar-agent) sayfasına bakın.
+
+## Signals'ı yönetme
+
+[Signals](/tr/signals/introduction)'ı terminalden oluşturun, inceleyin, güncelleyin ve silin.
+
+```bash
+lmnr-cli signal create "Refund requests" \
+  --prompt "Detect when the user asks for a refund. Extract the reason they gave." \
+  --schema '{"properties":{"reason":{"type":"string","description":"Refund reason"}}}'
+
+lmnr-cli signal list
+lmnr-cli signal get "Refund requests" --json
+lmnr-cli signal versions "Refund requests"
+lmnr-cli signal update "Refund requests" --mode batch
+lmnr-cli signal delete "Refund requests"
+```
+
+Kendi sunucunda barındırılan dağıtımlarda bir Signal'ı bir [LLM profili](/tr/platform/llm-profiles) üzerinden yönlendiren `--llm-profile-id` ve `--model` çifti dahil tam referans için [Signals CLI](/tr/signals/cli) sayfasına bakın.
+
+## LLM profillerini yönetme
+
+Bir [LLM profili](/tr/platform/llm-profiles), bir sağlayıcıyı, kimlik bilgilerini ve istediğiniz modelleri tek bir çalışma alanı düzeyinde kayıtta toplar. `llm-profile` bunlar üzerinde tam CRUD sağlar, böylece sağlayıcıları ayarlar sayfası yerine bir betikten hazırlayabilirsiniz.
+
+```bash
+lmnr-cli llm-profile list
+lmnr-cli llm-profile get <profile-id> --json
+
+lmnr-cli llm-profile create "Staging OpenAI" \
+  --provider openai_responses --api-key sk-... \
+  --model gpt-5-mini --model gpt-4.1-mini
+
+lmnr-cli llm-profile update <profile-id> --model gpt-5
+lmnr-cli llm-profile delete <profile-id>
+```
+
+Gizli bilgiler yalnızca yazılır: okumalar bir maske döndürür ve bir gizli bilgiyi atlayan güncelleme saklanan değeri korur. Sağlayıcıya özel bayraklar ve güncelleme kuralları için [CLI'dan LLM profilleri](/tr/platform/llm-profiles#profilleri-cli-üzerinden-yönetme) sayfasına bakın.
+
+## Ajan değerlendirmelerini çalıştırma
+
+`eval run`, `evals/` klasörünüzdeki [ajan değerlendirmesi](/tr/agent-evaluations/introduction) veri kümelerini yerel Docker'da veya Laminar sandbox'larında çalıştırır. `eval describe`, bir veri kümesinin `eval.py` dosyasının neye çözüldüğünü yazdırır. `eval task new` bir vaka klasörü oluşturur. `eval dataset push` ve `eval dataset pull`, veri kümelerinin vakalarını Laminar'da saklar ve sürümlerini `dataset.toml` içinde sabitler.
+
+```bash
+lmnr-cli eval run
+lmnr-cli eval run support --remote --n-concurrent 20
+lmnr-cli eval describe support
+lmnr-cli eval task new support duplicate-charge
+
+lmnr-cli eval dataset push
+lmnr-cli eval dataset pull
+```
+
+Bayraklar ve çıkış kodları için [lmnr-cli ile değerlendirme çalıştırma](/tr/agent-evaluations/running-evals) ve [Veri kümeleri](/tr/datasets/overview) sayfalarına bakın.
+
+## Eski veri kümelerini yönetme
+
+<Note>
+`lmnr-cli dataset`, `lmnr-cli` 0.5.8 itibarıyla kullanımdan kaldırılmıştır. Ajan değerlendirmeleri için yeni [veri kümelerini](/tr/datasets/overview) ve `lmnr-cli eval dataset`'i kullanın.
+</Note>
+
+[Eski veri kümelerini](/tr/datasets/introduction) oluşturun, listeleyin, inceleyin, yeniden adlandırın, silin, gönderin ve çekin. Dosya işlemleri `.jsonl`, `.json` ve `.csv` destekler. `sql` gibi bu komutlar da bağlı projeye karşı çalışır.
+
+```bash
+# List all datasets in the project
+lmnr-cli dataset list --json
+
+# Inspect, rename, or delete a dataset by its canonical ID
+lmnr-cli dataset get <dataset-id> --json
+lmnr-cli dataset update <dataset-id> --name renamed-dataset
+lmnr-cli dataset delete <dataset-id>
+
+# Push new datapoints into an existing dataset
+lmnr-cli dataset push data.jsonl -n my-dataset
+
+# Pull a dataset down to a local file
+lmnr-cli dataset pull output.jsonl -n my-dataset
+
+# Create a new dataset from a file, writing a local copy with dataset IDs
+lmnr-cli dataset create my-dataset data.jsonl -o my-dataset.jsonl
+```
+
+Sürümleme semantiği dahil tam iş akışı için [Eski veri kümeleri CLI](/tr/datasets/cli) sayfasına bakın.
+
+## Debug oturumlarını notlama
+
+Bu komutlar [Debugger](/tr/debugger/process) için operasyonel katmandır: ajanı `LMNR_DEBUG=true` ile çalıştırırsınız, ardından bunları oturumu adlandırmak, not yazmak ve oturum görünümünü açmak için kullanırsınız. Diğer komutlar gibi bunlar da bağlı projeye karşı çalışır.
+
+<Note>
+Bu komutların hiçbiri bir kimlik geçirilmesini gerektirmez. Varsayılan olarak `.lmnr/debug-session.json` içindeki oturumu hedeflerler (bu dizindeki en son `LMNR_DEBUG=true` çalıştırması). Farklı birini hedeflemek için `--session-id` geçirin.
+</Note>
+
+### debug session add-note
+
+Debug oturumuna bir markdown notu ekleyin. Her çağrı bağımsız bir not ekler; not, hem oturum görünümünde hem de `debug session summary` içinde oturumun çalıştırmaları ve değerlendirmeleri arasına zamana göre yerleştirilir. Not metni tek zorunlu argümandır.
+
+```bash
+lmnr-cli debug session add-note "## What this run showed
+Length cap is working. Next: check citations."
+
+lmnr-cli debug session add-note "Length cap is working." --session-id <session-id>
+```
+
+Nottaki span başvuruları XML etiketleri olarak yazılır; Laminar arayüzü bunları tıklanabilir çipler olarak işler:
+
+```bash
+lmnr-cli debug session add-note "<span id='<spanId>' name='synthesis call' />"
+```
+
+### debug session new
+
+Yeni bir debug oturumu üretin ve `.lmnr/debug-session.json` dosyasını ona sıfırlayın. Bu dizindeki bir sonraki `LMNR_DEBUG=true` çalıştırması önceki oturumu sürdürmek yerine yeni oturuma katılır. Temiz bir incelemeye başlamak için bunu kullanın.
+
+```bash
+lmnr-cli debug session new
+lmnr-cli debug session new --json
+lmnr-cli debug session new --no-browser
+```
+
+Yalın oturum kimliği stdout'a yazdırılır (böylece bir ajan onu yakalayabilir); `--json` bunun yerine `{"sessionId","projectId","debuggerUrl"}` üretir. `--no-browser` geçirmezseniz komut oturumu tarayıcınızda açar.
+
+### debug session open
+
+Debug oturumunun debugger sayfasını tarayıcınızda açın. Bayrak yoksa `.lmnr/debug-session.json` içindeki oturumu açar; başka birini açmak için `--session-id` geçirin. URL de stdout'a yazdırılır (`--json`, `{"sessionId","debuggerUrl"}` üretir). Bu komut yalnızca yereldir: oturum açma veya ağ çağrısı yoktur.
+
+```bash
+lmnr-cli debug session open
+lmnr-cli debug session open --session-id <session-id>
+```
+
+### debug session set-name
+
+Geçerli debug oturumunun (`.lmnr/debug-session.json` içindeki) görünen adını ayarlayın veya başka birini adlandırmak için `--session-id` geçirin. Oturum zaten var olmalıdır (`LMNR_DEBUG=true` çalıştırması veya `debug session new` ile oluşturulmuş). Bir oturumu, oturum görünümünde başlığına tıklayarak satır içinde de yeniden adlandırabilirsiniz.
+
+```bash
+lmnr-cli debug session set-name "Fix report length + search tool"
+lmnr-cli debug session set-name "Fix report length" --session-id <session-id>
+```
+
+### debug session summary
+
+Debug oturumunun tam zaman çizelgesini en eskiden başlayarak yazdırın: her çalıştırma, değerlendirme, not ve izlenen komut. Bağlam sıfırlamasından sonra süren bir oturumda yeniden yön bulmak için bunu kullanın. Varsayılan olarak geçerli oturumu kullanır; başka biri için `--session-id` geçirin.
+
+```bash
+lmnr-cli debug session summary
+lmnr-cli debug session summary --session-id <session-id> --json
+```
+
+Trace'ler ve değerlendirmeler, SQL sorgularına aktarabileceğiniz kendi kendini kapatan `<trace id="..."/>` ve `<evaluation id="..."/>` etiketleri olarak yazdırılır; [izlenen komutlar](#cli-komutlarını-debugger’da-izleme) `<command exitCode="..." reasoning="...">...</command>` etiketleri olarak yazdırılır; notlar ham markdown olarak yazdırılır. `--json` ile çıktı, `{"id","createdAt","type","content"}` bloklarından oluşan bir dizidir.
+
+Tam kayıt/yeniden oynatma süreci için [Debugger](/tr/debugger/process) sayfasına bakın.
+
+## CLI komutlarını debugger'da izleme
+
+Geçerli dizinde bir debug oturumu etkinken (herhangi bir `LMNR_DEBUG=true` çalıştırması `.lmnr/debug-session.json` yazmışsa) inceleme komutlarınız o oturuma otomatik kaydedilir. Oturumu izleyen bir gözden geçiren, yalnızca etrafındaki çalıştırmaları ve notları değil, ajanın tam olarak ne sorduğunu görür.
+
+İki komut izlenir: [`sql query`](#sql-ile-veri-sorgulama) ve [`ask`](#ajana-sorun). İzlenen her çalıştırma, oturum zaman çizelgesinde bir `command` bloğu olur ve şunları taşır:
+
+- Komut ve argümanları (ham SQL veya ham soru).
+- Çıkış kodu.
+- Yakalanan stdout/stderr çıktısı.
+
+Blok, oturum görünümünde terminal tarzı bir satır olarak (komut sıfırdan farklı bir kodla çıktığında kırmızı vurgulu) ve [`debug session summary`](#debug-session-summary) içinde bir `<command>` etiketi olarak işlenir. İzleme en iyi çaba esasına göredir: bir komutun çıktısını veya çıkış kodunu asla değiştirmez ve normal bir çalıştırmada sessiz kalır.
+
+### Niyeti `--reasoning` ile açıklama
+
+Komut bloğuna kısa bir açıklama eklemek için `--reasoning "<why you're running this>"` geçirin. Arayüzde blokta (ve oturum özetinde) görünür, böylece oturumu izleyen bir insan, ham SQL'i okumadan ajanın bir sorguyu *neden* çalıştırdığını anlar. Yaklaşık 15 kelimelik kısa bir ifadeyle sınırlı tutun.
+
+```bash
+lmnr-cli sql query "SELECT status, count(*) FROM traces GROUP BY status" \
+  --reasoning "checking how many runs errored in this session"
+
+lmnr-cli ask "why did the most recent run fail?" \
+  --reasoning "triaging the failure before editing the prompt"
+```
+
+<Note>
+`--reasoning` yalnızca dizinde bir debug oturumu etkinken kaydedilir. Etkin oturum yoksa bayrak yok sayılır ve CLI sizi uyarır; `lmnr-cli debug session new` ile bir tane başlatın.
+</Note>
+
+### İzlemeyi kapatma
+
+Bir oturum etkinken izleme varsayılan olarak açıktır. Tek bir komut için `--no-track` ile veya tüm kabuk için `LMNR_NO_COMMAND_TRACKING=1` ayarlayarak kapatın:
+
+```bash
+lmnr-cli sql query "SELECT 1" --no-track      # this command only
+export LMNR_NO_COMMAND_TRACKING=1             # every command in this shell
+```
+
+## Pipe ve ajan dostu çıktı
+
+CLI, betiklenebilir olacak ve yapay zeka kodlama ajanlarına temiz biçimde bağlanacak şekilde tasarlanmıştır:
+
+- **Tek seferlik kullanıma açma.** `lmnr-cli setup --json` tek bir makine tarafından okunabilir satır üretir (proje kimliği, üretilen anahtar, dashboard URL'si) ve bir ajanın hata türüne göre dallanabilmesi için ayrı çıkış kodları kullanır: `6` oturum açma başarısız, `7` seçilecek proje yok, `8` `.env` yazma başarısız, `9` anahtar üretme başarısız, `10` proje keşfi başarısız.
+- **stdout'ta yapılandırılmış çıktı, stderr'de günlükler.** Destekleyen her komut `--json` alır ve makine tarafından okunabilir çıktıyı stdout'a yazdırırken insan dostu ilerleme iletileri stderr'e yazılır. Bu, pipe'ları temiz tutar.
+
+`sql query --json` ile birlikte bu, CLI'yi kabuk komutu çalıştırabilen herhangi bir ajan için tak-çalıştır bir SQL katmanı yapar; SDK kurulumu gerekmez.
+
+## Yardım
+
+Her komut `-h` / `--help` kabul eder:
+
+```bash
+lmnr-cli --help
+lmnr-cli setup --help
+lmnr-cli login --help
+lmnr-cli project --help
+lmnr-cli sql --help
+lmnr-cli sql query --help
+lmnr-cli dataset --help
+lmnr-cli signal --help
+lmnr-cli llm-profile --help
+lmnr-cli debug --help
+lmnr-cli debug session --help
+lmnr-cli debug session new --help
+lmnr-cli debug session open --help
+```
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="SQL Editor" href="/tr/platform/sql-editor">
+    Şema referansı ve örneklerle, anlık SQL sorguları için arayüz karşılığı.
+  </Card>
+  <Card title="MCP Server" href="/tr/platform/mcp">
+    Claude Code, Cursor veya herhangi bir MCP istemcisini doğrudan Laminar'a bağlayın.
+  </Card>
+  <Card title="Eski veri kümeleri CLI" href="/tr/datasets/cli">
+    Bir veri kümesini çekme, düzenleme ve göndermenin uçtan uca örneği.
+  </Card>
+  <Card title="Debugger" href="/tr/debugger/introduction">
+    Ajanınızı bir kontrol noktasından yeniden çalıştırın ve düzeltmeyi bir değerlendirmeyle kanıtlayın.
+  </Card>
+</CardGroup>

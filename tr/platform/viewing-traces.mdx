@@ -1,0 +1,151 @@
+---
+title: Trace'leri görüntüleme
+sidebarTitle: Trace'leri görüntüleme
+---
+
+Bir Laminar trace'inde binlerce span olabilir. Trace görünümü onu okumanın birkaç yolunu sunar: **Transcript** (varsayılan), **Tree**, [özel render şablonları](#render-şablonlarıyla-özel-görünümler) ve **Timeline**, ayrıca **Metadata** ve **Chat** yan panelleri. Herhangi bir görünümde bir span seçmek, sağda tam span ayrıntı bölmesini açar.
+
+## Transcript görünümü
+
+Transcript görünümü, bir ajan trace'ini span adlarından oluşan bir ağaç yerine bir konuşma olarak sunar. Laminar ajan girdisini, LLM turlarını, araç çağrılarını ve alt ajan çağrılarını otomatik çıkarır ve yukarıdan aşağı yerleştirir; böylece tıklayarak aramak yerine ne olduğunu okursunuz. Her trace'te varsayılan görünümdür.
+
+<Frame caption="Tek ajanlı bir fizzbuzz incelemesinin transcript görünümü: girdi, iki LLM turu ve bir Read araç çağrısı okuma sırasıyla.">
+  <img src="/images/transcript-view/single-agent.png" alt="Transcript görünümünde tek ajanlı trace" />
+</Frame>
+
+### Neden transcript, neden span ağacı değil
+
+Bir span ağacı her satıra eşit görsel ağırlık verir: dış ajan span'i, sorgu span'i, planlama LLM turu, her araç çağrısı ve iç içe her alt ajan yalnızca birer satırdır. Uzun bir trace'te (altı ila on alt ajan, onlarca araç çağrısı) ajanın gerçekte ne yaptığını yeniden kurmak için bir ana hattı kaydırırsınız.
+
+Transcript görünümü bunu tersine çevirir: **ajan girdisini**, **LLM çıktılarını**, **araç çağrısı argümanlarını ve sonuçlarını** ve her **alt ajanı tek bir kapalı kart** olarak gösterir. Yalnızca çocukları tutmak için var olan span'ler (sarmalayıcılar, çerçeve iç işleri) okuma akışından çıkarılır. Bir ajanı ayıklarken önemsediğiniz karar (*ne gördü, neye karar verdi, neyi çağırdı*) transcript görünümünün önce yüzeye çıkardığı şeydir.
+
+### Her ajan ve alt ajana girdiler, ücretsiz yüzeye çıkar
+
+Kök çağrıya ve her alt ajana girdi, sistem ve kullanıcı iletilerinden ayrıştırılır ve etiketli bir `Input` bloğu olarak satır içinde gösterilir. Hiçbir şeyi enstrümante etmeniz gerekmez: OpenAI veya Anthropic tarzı herhangi bir sohbet completion'ı otomatik ayrıştırılır ve Laminar, görev prompt'u istekte birçok ileti derinde gömülü olsa bile onu yüzeye çıkarır.
+
+Bu, başkasının yazdığı bir trace'i veya üç gün önce başlattığınız bir çalıştırmanın trace'ini okurken en çok önem taşır. Transcript görünümünden önce *bu ajandan gerçekte ne yapmasını istedik?* sorusunu yanıtlamak, ilk LLM span'ini açmak, girdi JSON'unu bulmak, messages dizisini genişletmek ve son kullanıcı iletisine kaydırmak demekti. Artık sayfadaki ilk şeydir.
+
+Aynı görev, traces tablosunda **Input** sütunu ve SQL'de `agent_input` olarak görünür. Laminar'ın onu nasıl bulduğu ve nasıl sorgulanacağı için [Görev çıkarma](/tr/tracing/task-extraction) sayfasına bakın.
+
+### Alt ajanlar karttır, span seli değil
+
+Çok ajanlı çalıştırmalar (Claude Agent SDK, OpenAI Agents SDK, LangGraph, özel orkestratörler) derin iç içe ağaçlar üretir. Transcript görünümü her alt ajan çağrısını, alt ajanın adını, süresini, token/maliyet rozetlerini, kendisine verilen **Input** prompt'unu ve son iletisinin bir **Output** önizlemesini gösteren adlandırılmış bir karta katlar.
+
+<Frame caption="Çok ajanlı bir Claude Agent SDK çalıştırmasının transcript görünümü. Her Code Analyst alt ajanı, girdi prompt'u ve çıktı önizlemesi satır içinde olan tek bir karttır. Yerinde genişletmek için bir karta tıklayın.">
+  <img src="/images/transcript-view/multi-agent.png" alt="Transcript görünümünde çok ajanlı trace" />
+</Frame>
+
+Bir karta tıklamak onu yerinde genişletir: kart, alt ajanın kendi LLM turları, araç çağrıları ve daha da iç içe alt ajanlarla dolar. Sayfadaki diğer kartlar kapalı kalır; böylece görünümün geri kalanını doldurmadan bir dala inebilirsiniz.
+
+<Frame caption="Yerinde genişletilmiş ilk Code Analyst alt ajan kartı. Input'u, alt ajanın LLM turu ve yaptığı Read araç çağrısı kartın içindedir.">
+  <img src="/images/transcript-view/subagent-expanded.png" alt="Yerinde genişletilmiş alt ajan kartı" />
+</Frame>
+
+### Her satırda satır içi önizlemeler
+
+LLM turları ve araç çağrıları, satırın yanında tek satırlık bir önizleme gösterir: bir LLM turu için model yanıtının ilk kısmı, bir araç çağrısı için ilk argüman veya sonuç (örneğin `Read fizzbuzz.py` veya `Read /sandbox/scratch/...`). Uzun bir trace'i tarayıp hiçbir şeyi genişletmeden her adımda ne olduğunu anlayabilirsiniz.
+
+### Transcript ve Tree arasında geçiş
+
+Transcript varsayılandır, ancak Tree görünümü bir tık uzaktadır ve üst/alt iç içe geçmeyi doğrulamanız, özel bir entegrasyonu ayıklamanız veya hiyerarşideki belirli düğümlerde span özniteliklerini incelemeniz gerektiğinde işe yarar. Trace araç çubuğundaki görünüm kipi açılır listesini kullanın.
+
+<Frame caption="Aynı çok ajanlı trace Tree görünümünde: her span bir satır olarak, üç alt ajan ve çocukları listede iç içe.">
+  <img src="/images/transcript-view/multi-agent-tree.png" alt="Ağaç görünümünde çok ajanlı trace" />
+</Frame>
+
+## Tree görünümü
+
+### Tree görünümünü açma
+
+1. Bir trace açın (**Traces**'ten).
+2. Trace görünümü araç çubuğunda görünüm kipi açılır listesini açın.
+3. **Tree**'yi seçin (aynı yolla geri dönün).
+
+- **Önce hiyerarşi**: Trace'in çağrı yapısını izleyebilmeniz için üst/alt iç içe geçmeyi gösterir.
+- **Katlanabilir dallar**: Tüm alt ağaçları gizlemek için çocukları olan span'leri katlayın.
+- **Satır içi metrikler**: Her satırda süre; LLM span'lerinde token ve maliyet rozetleri.
+- **Hızlı gezinme**: Sanallaştırılmış liste büyük trace'lerde duyarlı kalır.
+- **Eşitlenmiş mini harita**: Span'lere atlayın ve paylaşılan oturum zamanı imlecini kaydırın.
+
+Yapıyı anlamak istediğinizde Tree görünümünü kullanın: neyin neyi çağırdığı ve zamanın veya maliyetin hiyerarşide nerede durduğu.
+
+## Render şablonlarıyla özel görünümler
+
+Aynı görünüm kipi açılır listesi, projenizin [trace render şablonlarını](/tr/platform/render-templates#trace-şablonları) **Custom** altında listeler. Bir trace şablonu, küçük bir JSX bileşeni artı trace'in span'leri üzerinde bir SQL filtresidir: eşleşen span'leri alır ve tüm trace'i transcript veya ağaç olarak değil, sizin tanımladığınız gibi gösterir.
+
+<Frame caption="Özel bir SQL diff şablonu üzerinden işlenmiş bir değerlendirme trace'i: soru, puanlar ve model çıktısı ile hedef arasındaki sözcük farkı, yürütücü ve değerlendirici span'lerinden kurulmuş.">
+  <img src="/images/evaluations/eval-custom-renderer.png" alt="Model çıktısı ile hedef arasında yan yana SQL farkını gösteren özel bir şablon üzerinden işlenmiş trace" />
+</Frame>
+
+Aynı biçimdeki bir trace'i tekrar tekrar incelediğinizde trace görünümü bunun için yapılmıştır: değerlendirme çalıştırmaları, çıkarma hatları, bilinen plan/eylem yapısı olan ajan çalıştırmaları. Bölme seçtiğiniz görünümü hatırlar; bir çalıştırmanın veri noktaları arasında tıklamak özel görünümünüzü açık tutar. Yük şekli ve tam bir işlenmiş örnek için [Render şablonları](/tr/platform/render-templates#trace-şablonları) sayfasına bakın.
+
+## Timeline
+
+### Timeline'ı açma
+
+1. Bir trace açın (**Traces**'ten).
+2. Trace başlığında, arama çubuğunun altındaki **Timeline** anahtarına (Gantt simgesi) tıklayın.
+3. Yoğunlaştırılmış zaman çizelgesi trace görünümünün üstünde görünür. Gizlemek için anahtara yeniden tıklayın.
+
+![Zaman çizelgesi görünümü](/images/timeline-view.png)
+
+- **Önce zaman özeti**: Span'ler tek bir zaman ekseninde renkli çubuklar olarak gösterilir.
+- **Yakınlaştırma denetimleri**: Yakınlaştırmak ve uzaklaştırmak için +/- düğmelerini (veya cmd/ctrl + kaydırma) kullanın.
+- **Üzerine gelme iğnesi**: Kesin zaman işaretlerini görmek için imleci hareket ettirin.
+- **Span seçimi**: Bir aralık seçmek için sürükleyin; seçilmeyen span'ler solar ve seçim temizlenebilir.
+- **Oturum oynatma kafası (varsa)**: Tarayıcı oturumu konumunu zaman çizelgesinde gösterir.
+
+Gecikme, örtüşme, boşluk veya uzun süren adımları teşhis ederken yoğunlaştırılmış zaman çizelgesini kullanın.
+
+## Metadata
+
+### Metadata'yı açma
+
+1. Bir trace açın (**Traces**'ten).
+2. Trace görünümü araç çubuğunda **Metadata**'ya tıklayın.
+
+![Meta veri görünümü](/images/metadata-view.png)
+
+- **Salt okunur kaynak**: Trace meta verisini tam saklandığı gibi gösterir.
+- **Önce JSON**: Biçimlendirme ve sözdizimi vurgusuyla bir JSON görünümüne varsayılan gelir.
+- **Arama/kopyalama dostu**: Anahtarları/değerleri hızla bulun ve gerektiğinde ham metni kopyalayın.
+
+Bağlam alanlarını (girdiler, çalıştırma yapılandırması, etiketler, özel öznitelikler) span'leri karıştırmadan doğrulamanız gerektiğinde Metadata'yı kullanın. Bkz. [Meta veri](/tr/tracing/structure/metadata).
+
+## Bir trace hakkında sohbet
+
+1. Bir trace açın (**Traces**'ten).
+2. Trace görünümü araç çubuğunda **Chat**'e tıklayın.
+
+Bu, açık trace bağlam olarak [Laminar Agent](/tr/platform/laminar-agent)'ı bir yan panelde açar.
+
+![Bir trace'in yanında açık sohbet paneli](/images/ai-view.png)
+
+- **Otomatik özet**: Sizi hızla yönlendirmek için bir trace özeti (ve daha derin analiz) üretir.
+- **Span farkındalıklı yanıtlar**: Asistan span'lere atıfta bulunduğunda, başvurulan span'e götüren tıklanabilir çipler olarak görünürler.
+- **Hızlı yineleme**: Hatalar, beklenmeyen çıktılar, araç çağrıları veya performans hakkında takip soruları sorun.
+- **Sıfırlanabilir**: Yeni bir iş parçacığı istediğinizde yeni bir sohbet başlatın.
+
+Tüm trace'i elle taramadan hızlı bir anlatı açıklaması veya yönlendirilmiş hata ayıklama istediğinizde sohbeti kullanın.
+
+## SQL Editor'da açma
+
+1. Bir trace açın (**Traces**'ten).
+2. Trace görünümü başlığında **Trace** açılır listesini açın.
+3. **Open in SQL editor**'ı seçin (yeni bir sekmede açılır).
+
+- **Önceden doldurulmuş sorgu (trace)**: `SELECT * FROM spans WHERE trace_id = ... ORDER BY start_time ASC` ile başlar.
+- **Önceden doldurulmuş sorgu (span)**: Bir span'in ayrıntı başlığı açılır listesinden **Open in SQL editor**, `SELECT * FROM spans WHERE span_id = ...` oluşturur.
+
+Arayüzün gösterdiğinin ötesinde ham spans tablosunda kesin filtreleme, toplama veya denetim gerektiğinde SQL Editor'ı kullanın. Bkz. [SQL Editor](/tr/platform/sql-editor).
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Sinyalleri tanımlayın" icon="radio" href="/tr/signals/introduction">
+    Transcript'te gördüğünüz sonuçları ve hataları, sorgulayabileceğiniz ve uyarı kurabileceğiniz yapılandırılmış olaylara dönüştürün.
+  </Card>
+  <Card title="Trace'ler arasında sorgulama" icon="database" href="/tr/platform/sql-editor">
+    Trace'lerinizdeki her span'i, olayı ve sinyali dilimlemek için SQL editor, SQL API, [CLI](/tr/platform/cli) veya [MCP server](/tr/platform/mcp) kullanın.
+  </Card>
+</CardGroup>

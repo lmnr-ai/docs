@@ -1,0 +1,291 @@
+---
+title: OpenCode gözlemlenebilirliği
+sidebarTitle: OpenCode
+description: "OpenCode kodlama ajanı oturumlarını izleyin: her model turu ve araç çağrısı, oturum başına gruplanır ve Laminar'da bir konuşma olarak okunur."
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+[OpenCode](https://opencode.ai/), açık kaynaklı bir yapay zeka kodlama ajanıdır. CLI olarak kullanabilir veya sunucu olarak çalıştırıp oturumları kendi kodunuzdan sürerek ajanın üzerine ürünler inşa edebilirsiniz. Laminar, OpenCode V2 ve OpenCode V1 (1.4 ve üzeri) ile çalışan `@lmnr-ai/opencode-plugin` eklentisiyle bu çalıştırmaları gözlemlenebilir kılar.
+
+Laminar'ın yakaladıkları:
+
+- Her konuşma turu, tur başına bir trace.
+- LLM prompt'ları, yanıtlar, token sayıları, gecikme ve maliyet.
+- Argümanları ve sonuçlarıyla araç çağrıları (`bash`, `read`, `write`, `edit`, özel araçlar).
+- Onları başlatan araç çağrısının altında iç içe alt ajanlar.
+- Bir prompt'u `observe` içinden gönderdiğinizde sunucu tarafı tur, çağıran span'inizin altında iç içe durur; böylece tüm çağrı yığını tek bir trace'e düşer.
+
+Her trace, OpenCode oturum kimliğini Laminar oturum kimliği olarak taşır; böylece aynı OpenCode konuşmasındaki her tur Laminar'da tek bir oturum altında görünür.
+
+## OpenCode'u TypeScript'ten çağırma
+
+Laminar birlikte çalışan iki parça sunar:
+
+- **`@lmnr-ai/opencode-plugin`** OpenCode sunucusunun içinde çalışır ve tur, LLM ve araç çağrısı span'lerini üretir.
+- **`@lmnr-ai/lmnr`** sizin kodunuzda çalışır. Prompt'unuz geçerli span bağlamını sunucuya taşır ve eklenti turu onun altına bağlar. V2'de bağlamı prompt'un `metadata` alanına geçirirsiniz; V1'de `@lmnr-ai/lmnr`, `@opencode-ai/sdk` paketini yamalar ve bağlamı sizin yerinize enjekte eder.
+
+Sonuç: `observe` bloğunuzdan sunucunun `opencode turn` span'ine ve her LLM çağrısına kadar uzanan, tur başına bir trace.
+
+<Steps>
+<Step title="Laminar eklentisini OpenCode yapılandırmanıza ekleyin">
+
+Tur ve araç span'lerini gerçekten üreten parça eklentidir. Onu kodunuzun yanındaki OpenCode yapılandırmasına ekleyin. Anahtar sürümlere göre değişir:
+
+<Tabs>
+  <Tab title="OpenCode V2">
+
+```json opencode.jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["@lmnr-ai/opencode-plugin"]
+}
+```
+
+  </Tab>
+  <Tab title="OpenCode V1">
+
+```json opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": ["@lmnr-ai/opencode-plugin"]
+}
+```
+
+  </Tab>
+</Tabs>
+
+V2 `plugins` okur, V1 `plugin` okur. Diğer sürümün anahtarını kullanırsanız eklenti hiç yüklenmez.
+
+<Note>
+OpenCode yapılandırmayı birkaç konumdan okur ve geçerli projedeki bir dosya, `~/.config/opencode/` içindeki genel dosyaya göre önceliklidir. İzlemenin her yerde varsayılan olarak açık olmasını istiyorsanız eklenti girdisini genel dosyaya koyun. Tam kurallar için OpenCode'un [V2](https://opencode.ai/v2/docs/plugins/) ve [V1](https://opencode.ai/docs/config/#plugins) eklenti belgelerine bakın.
+</Note>
+
+</Step>
+<Step title="LMNR_PROJECT_API_KEY ayarlayın">
+
+Eklenti, `LMNR_PROJECT_API_KEY` değerini OpenCode sunucusunu çalıştıran sürecin ortamından okur; bu yüzden onu sunucuyu başlattığınız kabukta dışa aktarın. V1'de `opencode.createOpencode()` sunucuyu TypeScript sürecinizden başlatır, yani bu aynı kabuktur. Eklenti proje dizinindeki `.env` dosyalarını da okur.
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+```
+
+<GetProjectApiKey />
+
+<Tip>
+Laminar'ı kendi sunucunuzda mı barındırıyorsunuz? Örneğinizi göstermek için `LMNR_BASE_URL` ve `LMNR_GRPC_PORT` değerlerini de ayarlayın. OSS varsayılanı için bunlar `http://localhost` ve `8001` değerleridir. V2'de bunun yerine `projectApiKey` ve `baseUrl` değerlerini eklenti seçenekleri olarak geçirebilirsiniz: düz eklenti adının yerine `{ "package": "@lmnr-ai/opencode-plugin", "options": { "baseUrl": "..." } }`.
+</Tip>
+
+</Step>
+<Step title="Prompt'ları observe içinden gönderin">
+
+<Tabs>
+  <Tab title="OpenCode V2">
+
+Laminar SDK'sını ve OpenCode'un [JavaScript istemcisini](https://opencode.ai/v2/docs/build/client/) yükleyin ve sunucuyu `opencode serve` ile başlatın:
+
+```bash
+npm install @lmnr-ai/lmnr@latest @opencode/client@latest
+```
+
+Geçerli span bağlamını prompt'un `metadata` alanında `lmnrSpanContext` olarak geçirin:
+
+```typescript {1,4,11,15,21}
+import { Laminar, observe } from "@lmnr-ai/lmnr";
+import { OpenCode } from "@opencode/client";
+
+Laminar.initialize();
+
+const client = OpenCode.make({ baseUrl: "http://localhost:4096" });
+const session = await client.session.create({
+  location: { directory: "/workspace" },
+});
+
+await observe({ name: "my-agent-step" }, async () => {
+  await client.session.prompt({
+    sessionID: session.id,
+    text: "Create a Python factorial function and test it.",
+    metadata: { lmnrSpanContext: Laminar.serializeLaminarSpanContext() },
+  });
+  // Wait for the turn to finish so it stays inside this span.
+  await client.session.wait({ sessionID: session.id });
+});
+
+await Laminar.shutdown();
+```
+
+  </Tab>
+  <Tab title="OpenCode V1">
+
+Laminar SDK'sını ve `@opencode-ai/sdk` paketini yükleyin:
+
+```bash
+npm install @lmnr-ai/lmnr@latest @opencode-ai/sdk@latest
+```
+
+Laminar'ı `opencode` modülüyle başlatın. Enstrümantasyon, `observe` içinde yapılan her `client.session.prompt` çağrısına span bağlamını enjekte eder:
+
+```typescript {1,2,5-9,16}
+import * as opencode from "@opencode-ai/sdk";
+import { Laminar, observe } from "@lmnr-ai/lmnr";
+
+// Initialize Laminar once at the entry point.
+Laminar.initialize({
+  instrumentModules: {
+    opencode,
+  },
+});
+
+const { client, server } = await opencode.createOpencode();
+
+try {
+  const sessionRes = await client.session.create({ body: { title: "agent run" } });
+
+  await observe({ name: "my-agent-step" }, async () => {
+    await client.session.prompt({
+      path: { id: sessionRes.data.id },
+      body: {
+        model: { providerID: "anthropic", modelID: "claude-haiku-4-5" },
+        parts: [{ type: "text", text: "Create a Python factorial function and test it." }],
+      },
+    });
+  });
+} finally {
+  server.close();
+  await Laminar.shutdown();
+}
+```
+
+<Note>
+`@opencode-ai/sdk` paketini `Laminar.initialize()` öncesinde içe aktarırsanız (`package.json` içinde `"type": "module"` olan projelerde yaygındır), yerel başvurunuz otomatik olarak sarmalanmaz. Modülü yukarıda gösterildiği gibi `instrumentModules` ile geçirin; enstrümantasyon SDK'nın `Session` sınıfına bağlanır ve her yeni `OpencodeClient` bunu alır.
+</Note>
+
+  </Tab>
+</Tabs>
+
+</Step>
+</Steps>
+
+## Trace yapısı
+
+Prompt'unuz span bağlamını sunucu tarafı eklentiye verdiği için trace tek bir ağaç olarak döner: `observe` span'iniz köktür, sunucunun tur span'i onun çocuğudur ve her model çağrısı ile araç çağrısı tura bağlıdır. Sunucu için ayrı bir trace yoktur: OpenCode sürecinin bu turda yaptığı her şey, onu başlatan TypeScript kodunun altında iç içe görünür.
+
+V2'de tur span'i `opencode turn` olur ve her model çağrısı bir `ai.llm <provider>:<model>` span'idir. Aşağıdaki ekran görüntüleri, turun bunun yerine `session.llm` span'lerini sardığı bir V1 çalıştırmasından gelir.
+
+Ağaç görünümü bu iç içe yapıyı açıkça gösterir:
+
+<Frame caption="Ağaç görünümü: TypeScript çağırıcısındaki dış my-agent-step span'i, sunucunun turunun ebeveynidir; tur, ajanın bu turda yaptığı her session.llm, model çağrısı ve araç çağrısını (write, bash) sarar.">
+<img src="/images/traces/opencode-sdk-tree.png" alt="Laminar'da OpenCode SDK trace'i, ağaç görünümü" />
+</Frame>
+
+Konuşmayı okumak için aynı trace'te transcript görünümüne geçin: kullanıcı prompt'u, model çıktısı, araç çağrıları ve araç sonuçları bir span ağacı yerine bir diyalog gibi okunur. Trace deneyimi hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+<Frame caption="Aynı trace transcript görünümünde: tur, model yanıtları ve araç çağrıları satır içinde bir diyalog gibi okunur.">
+<img src="/images/traces/opencode-sdk.png" alt="Laminar'da OpenCode SDK trace'i, transcript görünümü" />
+</Frame>
+
+## OpenCode CLI kullanımı
+
+Eklenti, bağımsız bir `opencode` CLI çalıştırmasında da aynı şekilde çalışır: onu OpenCode yapılandırmanıza ekleyin, `LMNR_PROJECT_API_KEY` değerini dışa aktarın ve her konuşma turu izlenir. Ebeveyn span olacak bir TypeScript çağırıcısı yoktur; bu yüzden her tur kendi üst düzey trace'i olur.
+
+<Steps>
+<Step title="OpenCode CLI'yi yükleyin">
+
+[OpenCode kurulum kılavuzunu](https://opencode.ai/docs/#install) izleyin. Eklenti paketini kendiniz yüklemeniz gerekmez; OpenCode onu npm'den çözer.
+
+</Step>
+<Step title="Eklentiyi ve anahtarı yapılandırın">
+
+Yukarıdaki bölümdeki aynı eklenti girdisini kullanın (V2'de `plugins`, V1'de `plugin`) ve `LMNR_PROJECT_API_KEY` değerini `opencode` başlattığınız kabukta dışa aktarın. Anahtarı proje dizinindeki bir `.env` dosyasına da koyabilirsiniz; eklenti onu otomatik olarak yükler.
+
+</Step>
+<Step title="opencode çalıştırın">
+
+```bash
+opencode
+```
+
+Eklenti başladığında V2'de `[laminar] tracing initialized → https://api.lmnr.ai`, V1'de ise `Laminar tracing initialized → https://api.lmnr.ai` kaydını yazar. V1'de eklenti OpenCode'un deneysel OpenTelemetry bayrağını da sizin yerinize açar; OTel yapılandırmasına dokunmanız gerekmez. V2'de bu bayrak yoktur ve eklenti span'lerini OpenCode'un olay akışından oluşturur.
+
+</Step>
+</Steps>
+
+<Frame caption="Kendi başına izlenen CLI çalıştırması: tur span'i köktür; bir Python faktöriyel görevi için model yanıtını, write araç çağrısını ve bash araç çağrısını sarar.">
+<img src="/images/traces/opencode.png" alt="Laminar'da OpenCode CLI trace'i" />
+</Frame>
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu turda ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan istenmeyen bir dosyayı ne sıklıkla düzenliyor, bash aracı ne zaman yıkıcı bir komut çalıştırıyor, hangi turlar bir dosyaya dokunmadan token yakıyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe yayarak doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları [sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. OpenCode trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- **[SQL düzenleyici](/tr/platform/sql-editor)** trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için.
+- **SQL API** betiklerden ve işlem hatlarından programatik erişim için.
+- **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`) terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için.
+- **[MCP sunucusu](/tr/platform/mcp)** Laminar'ı doğrudan OpenCode, Claude Code, Cursor veya Codex'ten sorgulamak için.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY`, yalnızca OpenCode istemcisini oluşturan süreçte değil, OpenCode sunucusunu başlatan sürecin ortamında ayarlı olmalıdır. Eklenti sunucu tarafında çalışır ve anahtarı orada okur.
+    - OpenCode günlüğünde `tracing initialized → ...` kaydını kontrol edin. Bunun yerine `LMNR_PROJECT_API_KEY not set` görüyorsanız eklenti yüklendi ama anahtarı yoktu.
+    - OpenCode sürümünüzün yapılandırma anahtarını kontrol edin: V2 `"plugins"` okur, V1 `"plugin"` okur. Diğer sürümün anahtarı sessizce hiçbir şey yapmaz.
+  </Accordion>
+  <Accordion title="TypeScript çağırıcımdan gelen trace'ler sunucu turuna bağlı değil">
+    - Her iki tarafın da güncel bir `@lmnr-ai/lmnr` üzerinde olduğundan emin olun (`@latest` ile yükleyin). Çağırıcı tarafı enstrümantasyonu ile eklentinin bağlam çıkarması eşleşmelidir.
+    - Sunucu sürecinin OpenCode yapılandırmasında da eklenti olmalıdır. Bu olmadan Laminar'a yalnızca çağırıcı tarafı span'iniz ulaşır.
+    - Prompt'u `observe` (veya başka bir etkin span) içinden gönderin. Aksi halde geçirilecek bir bağlam yoktur.
+    - V2'de prompt ile birlikte `metadata: { lmnrSpanContext: Laminar.serializeLaminarSpanContext() }` geçirin. Bağlam yalnızca V1'in `@opencode-ai/sdk` paketinde otomatik olarak enjekte edilir.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    `LMNR_BASE_URL` ve `LMNR_GRPC_PORT` değerlerini `LMNR_PROJECT_API_KEY` ile aynı ortamda dışa aktarın. Yerel bir OSS örneği için bunlar `LMNR_BASE_URL=http://localhost` ve `LMNR_GRPC_PORT=8001` değerleridir. Eklenti, Laminar'ı başlatırken bunları iletir.
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her OpenCode turundaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    OpenCode'u Claude Agent SDK ile birlikte mi çalıştırıyorsunuz? İkisini de burada izleyin.
+  </Card>
+  <Card title="Claude Code" href="/tr/integrations/claude-code">
+    Claude Code oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="Codex" href="/tr/integrations/codex">
+    Codex CLI oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="Pi" href="/tr/integrations/pi">
+    Pi kodlama ajanı oturumlarını tek komutluk bir uzantıyla izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

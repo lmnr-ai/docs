@@ -1,0 +1,240 @@
+---
+title: Pydantic AI gözlemlenebilirliği
+sidebarTitle: Pydantic AI
+description: "Python'da Pydantic AI ajan çalıştırmalarını izleyin: her model turu, tipli araç çağrısı ve alt ajan çalıştırması Laminar'da bir konuşma olarak okunur."
+---
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Tek bir `Laminar.initialize()` çağrısıyla her [Pydantic AI](https://ai.pydantic.dev/) ajan çalıştırmasını, model turunu ve araç çağrısını izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+Pydantic AI, Pydantic ekibinin oluşturduğu bir Python ajan framework'üdür. Döngüyü `Agent` yürütür, tipli araçlar `@agent.tool` ile eklenir ve framework ajan çalıştırmaları, model çağrıları ve araç yürütmeleri için kendi OpenTelemetry GenAI semconv span'lerini üretir. Laminar bu span'leri tracer provider'ına bağlar; böylece tam konuşma, elle exporter kurulumu olmadan projenize düşer.
+
+Laminar'ın yakaladıkları:
+
+- Gönderdiğiniz prompt ve nihai çıktıyla kök `agent run` span'i.
+- Prompt'lar, yanıtlar, token sayıları, gecikme ve maliyetle her `chat <model>` turu.
+- Argümanlar ve dönüş değeriyle her `execute_tool <name>` çağrısı.
+- Onları başlatan çağrının altında iç içe çok ajanlı handoff'lar ve alt ajan çalıştırmaları.
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.49` veya daha yeni, `pydantic-ai-slim >= 1.0` (veya tam `pydantic-ai` dağıtımı) olduğundan emin olun:
+
+<CodeGroup>
+```bash uv
+uv add lmnr "pydantic-ai-slim>=1.0"
+```
+```bash pip
+pip install -U lmnr "pydantic-ai-slim>=1.0"
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+`pydantic-ai-slim` veya `pydantic-ai` içe aktarılabiliyorsa `Laminar.initialize()` Pydantic AI'yi otomatik olarak enstrümante eder. `Agent.instrument_all()` çağrısı gerekmez: Laminar, sonrasında oluşturduğunuz her `Agent` için varsayılan enstrümantasyon olarak kendini kurar.
+
+```python {4-6}
+import asyncio
+
+from pydantic_ai import Agent
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+agent = Agent(
+    "openai:gpt-5-mini",
+    system_prompt="You are a concise assistant. Answer in one sentence.",
+)
+
+@observe(name="capital-lookup")
+async def main():
+    result = await agent.run("What is the capital of France?")
+    print(result.output)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Note>
+Giriş noktanızı `@observe()` ile sarmak isteğe bağlıdır ama önerilir: girdi ve çıktıları yakalayan bir kök span oluşturur ve trace'i arayüzde bulmayı kolaylaştırır.
+</Note>
+
+</Step>
+</Steps>
+
+<Warning>
+Laminar, Pydantic AI enstrümanını otomatik açtığında örtüşen ham sağlayıcı enstrümanlarını (OpenAI, Anthropic, Google GenAI, Groq, Mistral, Cohere, Bedrock) varsayılan kümeden otomatik olarak çıkarır. Pydantic AI zaten model soyutlama katmanında GenAI-semconv span'leri üretir; bu yüzden sağlayıcı enstrümanlarını yanında çalıştırmak her model çağrısını iki kez sayardı. Aynı süreçte başka bir yerde sağlayıcı SDK'sını doğrudan çağırıyor ve her ikisinin de izlenmesini istiyorsanız `Laminar.initialize(instruments={Instruments.PYDANTIC_AI, Instruments.OPENAI, ...})` çağrısına açık bir `instruments` kümesi geçirin.
+</Warning>
+
+## Trace'te ne olduğunu görün
+
+Çok ajanlı bir trace açın ve Pydantic AI'nin alt ajanları ve araç çağrılarını nasıl iç içe yerleştirdiğini görmek için ağaç görünümüne geçin. Aşağıdaki örnek, uçuş ve otel rezervasyonunu iki alt ajana devreden bir concierge ajanıdır; her biri kendi model turlarını ve araç çağrılarını çalıştırır, böylece tam hiyerarşi bir bakışta görünür.
+
+<Frame caption="Çok ajanlı bir Pydantic AI çalıştırmasının ağaç görünümü.">
+<img src="/images/traces/pydantic-ai-tree.png" alt="Laminar'da iç içe alt ajanları gösteren Pydantic AI çok ajanlı trace, ağaç görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Araç delegasyonuyla çok ajanlı yapı
+
+Araçları `@agent.tool_plain` (bağımlılık durumu yok) veya `@agent.tool` (enjekte edilen `RunContext` ile) ile kaydedin. Bir koordinatör ajan, bir araç içinde `Agent.run()` çağırarak uzman alt ajanlara iş devredebilir. Pydantic AI her çağrı için bir `execute_tool <name>` span'i üretir ve Laminar alt ajanın çalıştırmasını onun altına yerleştirir; böylece hiyerarşi konuşmayı yansıtır.
+
+```python
+import asyncio
+
+from pydantic_ai import Agent, RunContext
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+flight_agent = Agent(
+    "openai:gpt-5-mini",
+    system_prompt="You are a flight search specialist. Return one recommended flight.",
+)
+
+@flight_agent.tool_plain
+def search_flights(origin: str, destination: str, date: str) -> str:
+    return f"Options {origin}->{destination} on {date}: DL204 Delta $412, UA880 United $438."
+
+hotel_agent = Agent(
+    "openai:gpt-5-mini",
+    system_prompt="You are a hotel booking specialist. Return one recommended hotel.",
+)
+
+@hotel_agent.tool_plain
+def search_hotels(city: str, check_in: str, check_out: str) -> str:
+    return f"Hotels in {city}: Kimpton Gray $285/nt, Hyatt Place $199/nt."
+
+concierge = Agent(
+    "openai:gpt-5-mini",
+    system_prompt="You are a travel concierge. Use the tools to book a flight and a hotel.",
+)
+
+@concierge.tool
+async def book_flight(ctx: RunContext, origin: str, destination: str, date: str) -> str:
+    result = await flight_agent.run(f"Find a flight from {origin} to {destination} on {date}.")
+    return result.output
+
+@concierge.tool
+async def book_hotel(ctx: RunContext, city: str, check_in: str, check_out: str) -> str:
+    result = await hotel_agent.run(f"Find a hotel in {city} from {check_in} to {check_out}.")
+    return result.output
+
+@observe(name="plan-trip")
+async def main():
+    result = await concierge.run(
+        "Plan a trip from JFK to Chicago on 2026-05-12, returning 2026-05-15."
+    )
+    print(result.output)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Transcript görünümü bir konuşma gibi okunur: girdi prompt'u, alt ajanının girdisi ve çıktısıyla her `book_flight` / `book_hotel` araç çağrısı ve nihai concierge özeti.
+
+<Frame caption="Yukarıdaki çok ajanlı çalıştırmanın transcript görünümü. Her `book_flight` / `book_hotel` araç çağrısı, alt ajanın girdisi ve çıktısıyla satır içinde açılır ve son LLM turu concierge'in özet yanıtını gösterir.">
+<img src="/images/traces/pydantic-ai.png" alt="Laminar'da Pydantic AI çok ajanlı trace, transcript görünümü" />
+</Frame>
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan eksik argümanlarla bir aracı ne sıklıkla çağırıyor, model ne zaman bir rezervasyon kodu uyduruyor, kaç çalıştırma nihai yanıt olmadan üç turu aşıyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Pydantic AI trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran aynı süreçte ayarlandığını doğrulayın.
+    - `Laminar.initialize()` çalıştığında `pydantic-ai-slim` (veya `pydantic-ai`) içe aktarılabilir olmalıdır. `pip install "pydantic-ai-slim>=1.0"` ile yükleyin.
+    - Entegrasyon `pydantic-ai-slim >= 1.0.0` ve `lmnr >= 0.7.49` gerektirir.
+  </Accordion>
+  <Accordion title="Her model çağrısı için yinelenen span'ler alıyorum">
+    Pydantic AI otomatik açıldığında Laminar ham sağlayıcı enstrümanlarını (OpenAI, Anthropic, Google GenAI, Groq, Mistral, Cohere, Bedrock) otomatik olarak kaldırır; bu yüzden varsayılan bir kurulumda bu olmamalıdır. Hem `Instruments.PYDANTIC_AI` hem de örtüşen sağlayıcılardan birini içeren açık bir `instruments` kümesi geçirdiyseniz sağlayıcı girdisini kaldırın veya yalnızca ham span'leri tutmak için `disabled_instruments={Instruments.PYDANTIC_AI}` kullanın.
+  </Accordion>
+  <Accordion title="Pydantic AI entegrasyonunu kapatmak istiyorum">
+    `Laminar.initialize()` çağrısına `disabled_instruments={Instruments.PYDANTIC_AI}` geçirin. Ham sağlayıcı enstrümanları yeniden otomatik olarak açılır.
+
+    ```python
+    from lmnr import Laminar, Instruments
+
+    Laminar.initialize(disabled_instruments={Instruments.PYDANTIC_AI})
+    ```
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken örneğinizin `base_url` değerini ve portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı Pydantic AI olmadan doğrudan mı kullanıyorsunuz? Buradan izleyin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Microsoft Agent Framework" href="/tr/integrations/microsoft-agent-framework">
+    Microsoft Agent Framework ajanlarını, araçlarını ve iş akışlarını izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Google ADK" href="/tr/integrations/google-adk">
+    Google ADK ajanlarını, Gemini çağrılarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

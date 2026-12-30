@@ -1,0 +1,141 @@
+---
+title: Laminar'ı Helm ile Kubernetes üzerinde kendi sunucunda barındırma
+sidebarTitle: Kubernetes (Helm)
+---
+
+Üretim kurulumları için Laminar'ı [Laminar Helm chart](https://github.com/lmnr-ai/lmnr-helm) ile Kubernetes üzerinde çalıştırın. Chart tam yığını dağıtır: frontend, uygulama sunucusu, PostgreSQL, ClickHouse, Redis, RabbitMQ ve Quickwit. Önerilen kümeler EKS ve GKE'dir.
+
+Bu sayfa asgari bir kurulumu kapsar. Yapay zeka özellikleri, Sinyaller, Slack, oturum açma sağlayıcıları, depolama ve TLS için [yapılandırma referansına](/tr/self-hosting/configuration) bakın. Chart, kurumsal özellikleri 30 günlük deneme süresince çalışan Enterprise Edition imajlarını dağıtır. Bkz. [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar).
+
+## Ön koşullar
+
+- Bir Kubernetes kümesi (EKS veya GKE önerilir)
+- Helm 3.x
+- ClickHouse ve Quickwit depolaması için S3 uyumlu bir kova (AWS S3 veya HMAC kimlik bilgileriyle GCS)
+- **AWS**: [AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html) ve [EBS CSI Driver](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html)
+- **GCP**: yerleşik GCE Ingress denetleyicisi ve GCE Persistent Disk CSI Driver
+
+## Kurulum
+
+Helm deposunu ekleyin, ardından düzenleyeceğiniz `laminar.yaml` değer dosyasını almak için chart deposunu klonlayın:
+
+```bash
+helm repo add laminar https://lmnr-ai.github.io/lmnr-helm
+helm repo update
+
+git clone https://github.com/lmnr-ai/lmnr-helm.git
+cd lmnr-helm
+```
+
+`laminar.yaml` dosyasını düzenleyin ve her yer tutucu değeri (`<region>`, `<bucket-name>` vb.) gerçek bulut sağlayıcınız, kimlik bilgileriniz, kovalarınız ve kullanılabilirlik bölgelerinizle değiştirin. En azından şunları ayarlayın:
+
+- `global.cloudProvider` değerini `aws` veya `gcp` yapın.
+- Bulut kimlik bilgileri ve ClickHouse depolaması için S3 kovası.
+- `openssl rand -hex 32` ile üretilen `AEAD_SECRET_KEY`. Bu, proje API anahtarlarını ve model API anahtarlarını şifreler.
+- `NEXTAUTH_SECRET`, herhangi bir rastgele dize.
+- Yapay zeka özelliklerinin (trace ile sohbet, SQL-with-AI) kutudan çıktığı gibi etkin olmasını istiyorsanız `LLM_API_KEY`. Sinyaller, uygulamada eklediğiniz [LLM profilleri](/tr/platform/llm-profiles) üzerinde çalışır.
+- ClickHouse ve Quickwit S3 kova uç noktaları ve bölgeleri.
+- Kullanılabilirlik bölgeleri (AWS EBS birimleri için zorunlu).
+
+<Warning>
+`<region>` gibi açılı ayraçlı yer tutucular ClickHouse yapılandırmasında geçersiz XML üretir ve değiştirilmeden bırakılırsa `CrashLoopBackOff` hatalarına yol açar. Kurulumdan önce hepsini değiştirin.
+</Warning>
+
+Chart'ı kurun, ardından adres sağlandıktan sonra frontend'i yük dengeleyicisine yönlendirin:
+
+```bash
+# 1. Install
+helm upgrade -i laminar laminar/laminar -f laminar.yaml
+
+# 2. Get the frontend ALB URL (wait 1-2 minutes for provisioning)
+ALB_URL=$(kubectl get ingress laminar-frontend-ingress -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+
+# 3. Configure frontend URLs
+helm upgrade -i laminar laminar/laminar -f laminar.yaml \
+  --set frontend.env.nextauthUrl="http://$ALB_URL" \
+  --set frontend.env.nextPublicUrl="http://$ALB_URL"
+```
+
+Özel ana bilgisayar adı olmayan GCP'de frontend, Ingress yerine bir `LoadBalancer` Service üzerinden açılır: adresi `kubectl get svc laminar-frontend-service -o jsonpath='{.status.loadBalancer.ingress[0].ip}'` ile okuyun.
+
+## Kurulumu doğrulayın
+
+Her pod'un çalıştığını denetleyin:
+
+```bash
+kubectl get pods
+```
+
+`app-server`, `app-server-consumer`, `clickhouse`, `frontend`, `postgres`, beş `quickwit-*` pod'u, `rabbitmq` ve `redis` öğelerinin tümünün `Running` olduğunu görmelisiniz. Bir pod `Init` durumunda takılıysa bir bağımlılığı bekliyordur: `kubectl logs <pod> -c wait-for-postgres` (veya `-c wait-for-redis`) ile inceleyin.
+
+## SDK'yı kümenize yönlendirin
+
+Uygulama sunucusunun yük dengeleyici adresini alın ve SDK temel URL'si olarak kullanın:
+
+```bash
+LMNR_BASE_URL=$(kubectl get svc laminar-app-server-load-balancer -o jsonpath='{.status.loadBalancer.ingress[0].hostname}') && echo $LMNR_BASE_URL
+```
+
+Uygulama sunucusu HTTP trace alımını `443` portunda, gRPC'yi `8443` portunda açar. İkisi de SDK'da varsayılandır, bu yüzden yalnızca `baseUrl` / `base_url` geçirirsiniz:
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: "<YOUR_PROJECT_API_KEY>",
+      baseUrl: "http://<LMNR_BASE_URL>",
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize(
+        project_api_key="<YOUR_PROJECT_API_KEY>",
+        base_url="http://<LMNR_BASE_URL>",
+    )
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+Aynı küme içinde çalışan SDK istemcileri yük dengeleyiciyi atlayıp uygulama sunucusuna doğrudan `http://laminar-app-server-service:8000` adresinden bağlanabilir.
+</Note>
+
+## Yükseltme
+
+Standart yükseltme Deployment'ları yuvarlar ve StatefulSet pod'larını birer birer yeniden başlatır:
+
+```bash
+helm upgrade -i laminar laminar/laminar -f laminar.yaml
+```
+
+Bazı sürümler değişmez StatefulSet alanlarını değiştirir ve ek adımlar ister (örneğin `<= 0.1.11` sürümünden `>= 0.1.12` sürümüne yükseltmek, önce RabbitMQ ve Quickwit StatefulSet'lerini `--cascade=orphan` ile silmeyi gerektirir). Küçük sürümler arasında yükseltmeden önce [chart'ın yükseltme notlarına](https://github.com/lmnr-ai/lmnr-helm/blob/main/CONFIGURATION.md#upgrading-the-chart) bakın.
+
+## Daha fazla ayrıntı
+
+Chart deposu kanonik adım adım referansları tutar:
+
+- [QUICKSTART](https://github.com/lmnr-ai/lmnr-helm/blob/main/QUICKSTART.md): kurulum anlatımı ve sorun giderme.
+- [CONFIGURATION](https://github.com/lmnr-ai/lmnr-helm/blob/main/CONFIGURATION.md): gizli bilgi yönetimi, OAuth, depolama ve yükseltmeler dahil her değer.
+- [NETWORKING](https://github.com/lmnr-ai/lmnr-helm/blob/main/NETWORKING.md): frontend ve uygulama sunucusunun nasıl açıldığı, TLS ve DNS.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Yapılandırma referansı" icon="sliders" href="/tr/self-hosting/configuration">
+    Yapay zeka özellikleri, Sinyaller, Slack, oturum açma, depolama, TLS ve PII redaksiyonu.
+  </Card>
+  <Card title="İzlemeye başlayın" icon="play" href="/tr/tracing/introduction">
+    SDK'yı kümenize yönlendirin ve trace gönderin.
+  </Card>
+  <Card title="Sinyaller" icon="radio" href="/tr/signals/introduction">
+    Trace'leriniz üzerinde sonuç ve hata algılayıcıları tanımlayın.
+  </Card>
+  <Card title="Trace'leri görüntüleyin" icon="eye" href="/tr/platform/viewing-traces">
+    Span adlarından oluşan bir ağaç yerine Transcript görünümünü okuyun.
+  </Card>
+</CardGroup>

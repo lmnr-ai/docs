@@ -1,0 +1,50 @@
+---
+title: Kullanıcı kimliği
+---
+
+Ayıklamayı ve analitiği kolaylaştırmak için trace'leri kullanıcılarınıza bağlayın.
+
+- Trace düzeyinde bir kullanıcı kimliği ayarlayın; böylece trace içindeki her span bunu taşır.
+- Laminar arayüzünde trace'leri kullanıcıya göre filtrelemek ve kullanıcı segmentleri genelindeki kalıpları çözümlemek için kullanın.
+
+Kullanıcı kimliğini uygulamanızın giriş noktasında (API işleyicisi, tüketici, iş) atayın; böylece tüm alt span'ler bunu devralır.
+
+## Kullanıcı kimliğini ayarlama
+
+Bir kullanıcıyı bir trace ile iki yoldan ilişkilendirebilirsiniz:
+
+1. `observe` / `@observe` çağrısına `userId` / `user_id` geçirmek
+2. Bir span bağlamı içinde `setTraceUserId` / `set_trace_user_id` çağırmak
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { observe } from '@lmnr-ai/lmnr';
+
+    export async function handleRequest(userId: string) {
+      return observe({ name: 'handleRequest', userId }, async () => {
+        // ... LLM calls / tools ...
+      });
+    }
+    ```
+
+    Ayrıca bakın: [`observe(..., { userId })`](/tr/sdk/observe#ts-observe) ve [`Laminar.setTraceUserId`](/tr/sdk/trace-methods#ts-laminar-set-trace-user-id)
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def handle_request(user_id: str):
+        Laminar.set_trace_user_id(user_id)
+        # ... LLM calls / tools ...
+    ```
+
+    Ayrıca bakın: [`@observe()`](/tr/sdk/observe#py-observe) ve [`Laminar.set_trace_user_id`](/tr/sdk/trace-methods#py-laminar-set-trace-user-id)
+  </Tab>
+</Tabs>
+
+## Gizlilik değerlendirmeleri
+
+- Kişisel veriler yerine anonim veya takma adlı kimlikleri tercih edin (e-posta, telefon numarası, ad kullanmaktan kaçının).
+- Hassas işlemlerde `observe({ ignoreInput: true, ignoreOutput: true })` / `@observe(ignore_input=True, ignore_output=True)` ile girdileri/çıktıları kaydetmekten kaçının.

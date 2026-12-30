@@ -1,0 +1,249 @@
+---
+title: eve gözlemlenebilirliği
+sidebarTitle: eve
+description: "eve dayanıklı ajanlarını TypeScript'te izleyin: her model turu, araç çağrısı, token sayısı ve maliyet Laminar'da bir konuşma olarak okunur."
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Laminar'ı bir OpenTelemetry hedefi olarak ekleyerek bir [eve](https://eve.dev/docs/introduction) dayanıklı ajanının her çalıştırmasını izleyin, ayıklayın ve izlemeye alın. eve; ajan turları, model çağrıları ve araç çağrıları için span üretir; Laminar tam çalıştırmayı çağrı başına bağlantı olmadan yakalar. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+eve'in içerik ayarlarına bağlı olarak Laminar'ın bir eve ajanından yakalayabilecekleri:
+
+- Modele gönderilen kullanıcı mesajları ve sistem talimatları.
+- Her tur için model çıktısı ve akıl yürütme.
+- Araç çağrıları, argümanları ve araç sonuçları.
+- Çağrı başına token sayıları, gecikme ve maliyet.
+- Her çağrının arkasındaki model adı ve sağlayıcı.
+
+eve, arka planda AI SDK'nın OpenTelemetry desteğini kullanır, bu yüzden span'leri GenAI semantik kurallarına uyar. Laminar bunları doğrudan okur ve çalıştırmayı bir transcript olarak işler: kullanıcı sorusu, her model turu, araç çağrıları ve nihai yanıt, sırasıyla.
+
+<Frame caption="Laminar'da bir eve ajan turu: kullanıcı sorusu, model turları, bir araç çağrısı ve nihai yanıt transcript olarak işlenir; sağda span zaman çizelgesi yer alır.">
+<img src="/images/integrations/eve-trace-view.png" alt="Laminar'da eve dayanıklı ajan trace'i" />
+</Frame>
+
+## Başlarken
+
+eve, `agent/instrumentation/` altındaki dosyaları otomatik olarak keşfeder. eve'in `otelIntegration()` işlevini kullanarak bir Laminar hedefi ekleyin; tracer provider ve ajanın trace bağlamı eve'e aittir. Bu kurulum `@lmnr-ai/lmnr` 0.8.51 veya daha yenisini ve eve 0.76.3 veya daha yenisini (Node.js 24) gerektirir.
+
+<Steps>
+<Step title="Yükleyin">
+
+```bash
+npm install @lmnr-ai/lmnr@latest eve@latest
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+# .env
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+```
+
+<GetProjectApiKey />
+
+</Step>
+<Step title="Laminar'ı OpenTelemetry hedefi olarak ekleyin">
+
+`agent/instrumentation/laminar.ts` dosyasını oluşturun. eve dosyayı keşfeder ve Laminar'ın span işlemcisini OpenTelemetry hattına bağlar. İşlemci, `LMNR_PROJECT_API_KEY` değerini ajanın ortamından okur.
+
+```typescript agent/instrumentation/laminar.ts {1-2,4-6}
+import { LaminarSpanProcessor } from "@lmnr-ai/lmnr";
+import { otelIntegration } from "eve/instrumentation/otel";
+
+export default otelIntegration({
+  spanProcessors: [new LaminarSpanProcessor()],
+});
+```
+
+Ajanda `Laminar.initialize()` çağırmayın: tracer provider eve'e aittir.
+
+<Note>
+`LMNR_PROJECT_API_KEY` değerini yalnızca eval çalıştırıcısının değil, **ajan sunucusunun** ortamında ayarlayın. Ajan kendi span'lerini dışa aktarır; reporter ise eval notlarını ayrı olarak dışa aktarır.
+</Note>
+
+</Step>
+<Step title="Ajanınızı çalıştırın">
+
+Ajanı her zamanki gibi derleyin ve başlatın. Her tur izlenir.
+
+```bash
+eve build
+eve start
+```
+
+Ajana bir mesaj gönderin; trace Laminar'da görünür.
+
+</Step>
+</Steps>
+
+## Değerlendirmeleri çalıştırın
+
+eve kendi eval çalıştırıcısını (`eve eval`) sunar. Her çalıştırmayı, eval başına bir veri noktasıyla bir [değerlendirme](/tr/evaluations/introduction) olarak görmek için Laminar'ı reporter olarak ekleyin. [Çalıştırmaları karşılaştırabilir](/tr/evaluations/comparing-runs) ve skorları bir grup genelinde grafiğe dökebilirsiniz.
+
+`@lmnr-ai/lmnr` 0.8.51 veya daha yenisiyle eve 0.76.3 veya daha yenisini kullanın.
+
+<Steps>
+<Step title="Laminar reporter'ını kaydedin">
+
+Eval yapılandırmanızdaki `reporters` dizisine `LaminarReporter` ekleyin. Reporter, `LMNR_PROJECT_API_KEY` değerini ortamdan okur.
+
+```typescript evals/evals.config.ts
+import { LaminarReporter } from "@lmnr-ai/lmnr";
+import { defineEvalConfig } from "eve/evals";
+
+export default defineEvalConfig({
+  reporters: [
+    new LaminarReporter({
+      name: "weather-agent",
+      groupName: "weather-agent",
+    }),
+  ],
+});
+```
+
+`groupName`, çalıştırmaları karşılaştırılabilir kılan şeydir: aynı grup altındaki her çalıştırma tek bir ilerleme grafiğinde görünür. Çalıştırma başladığında reporter, değerlendirmenin URL'sini stdout'a yazdırır.
+
+</Step>
+<Step title="Değerlendirmeleri çalıştırın">
+
+```bash
+eve eval
+```
+
+Her eval, eve onu notlandırır notlandırmaz bir veri noktası yazar. Skorları, assertion ayrıntısını ve her satırın arkasındaki trace'i görmek için reporter'ın yazdırdığı URL'yi açın.
+
+</Step>
+</Steps>
+
+### Yargıç model çağrılarını izleyin
+
+`t.judge(...)` assertion'ları ajanda değil çalıştırıcı süreçte çalışır, bu yüzden ajanın enstrümantasyonu onları hiç görmez. Yargıcın model çağrısını yakalamak için Laminar'ın AI SDK telemetrisini eval yapılandırmasında kaydedin. eve, AI SDK'nın `experimental_decide` işlevini kendi paketinin içinden çağırır ve AI SDK v7 kayıtlı telemetriyi küresel bir kayıttan okur, bu yüzden bu tek kayıt ona ulaşır.
+
+```typescript evals/evals.config.ts {1-2,5}
+import { LaminarAiSdkTelemetry, LaminarReporter } from "@lmnr-ai/lmnr";
+import { registerTelemetry } from "ai";
+import { defineEvalConfig } from "eve/evals";
+
+registerTelemetry(new LaminarAiSdkTelemetry());
+
+export default defineEvalConfig({
+  reporters: [new LaminarReporter({ name: "weather-agent" })],
+});
+```
+
+O tek satır tüm kurulumdur. Yargıç span'leri ve eval span'leri çalıştırıcıda tek bir tracer provider paylaşır: reporter veya telemetri entegrasyonundan hangisi önce çalışırsa onu başlatır, diğeri onu yeniden kullanır. Reporter, çalıştırma bittiğinde onu boşaltır, böylece `eve eval` işlemini sonlandıran `process.exit()` yüzünden hiçbir şey kaybolmaz.
+
+Her yargıç çağrısı, eval trace'inin altında kendi span'i olarak yer alır. Bu adım olmadan skorlar yine kaydedilir; yalnızca yargıcın model çağrısı eksik kalır.
+
+### Her veri noktasına ne yazılır
+
+Her eval, üç skorlu bir veri noktası üretir:
+
+| Skor | Değer |
+| --- | --- |
+| `eve.verdict.passed` | eve'in eval için kararı `passed` olduğunda 1 |
+| `eve.gates.passed` | her gate assertion'ı geçtiğinde 1 |
+| `eve.soft_thresholds.passed` | eşiği olan her soft assertion geçtiğinde 1 |
+
+Skorlar kasıtlı olarak her eval dosyasında aynı kalır. eve eval dosyaları farklı şeyleri doğrular ve assertion başına skor sütunları çoğu satırı boş bırakırdı.
+
+Assertion başına ayrıntı, veri noktası metadata'sında `assertions` altında yer alır; bir şey başarısız olduğunda daha kısa bir `failedAssertions` listesi de eklenir. Metadata ayrıca eve kararını, oturum durumunu, eve oturum kimliğini, model kimliğini ve ajanın çağırdığı araçları taşır. Trace'in kendisinde her assertion bir `EVALUATOR` span'i olur, böylece notu ve onu kazanan çalıştırmayı tek yerde okursunuz.
+
+### Reporter seçenekleri
+
+| Seçenek | Varsayılan | Açıklama |
+| --- | --- | --- |
+| `name` | eve çalıştırma adı | Çalıştırma için oluşturulan Laminar değerlendirmesinin adı. |
+| `groupName` | yok | Çalıştırmanın ait olduğu grup. Bir gruptaki çalıştırmalar bir ilerleme grafiğini paylaşır. |
+| `metadata` | yok | Değerlendirmeye eklenen ekstra metadata. |
+| `projectApiKey` | `LMNR_PROJECT_API_KEY` | Proje API anahtarı. |
+| `baseUrl` | `https://api.lmnr.ai` | Laminar API temel URL'si. Kendi sunucunuzda barındırılan Laminar için bunu ayarlayın. |
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan boş sonuç döndüren bir aracı ne sıklıkla çağırıyor, bir tur beklenenden fazla adım ne zaman çalıştırıyor, ajan çağırması gereken aracı çağırmadan ne sıklıkla yanıt veriyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her çalıştırmadaki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. eve trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin yalnızca eval çalıştırıcısının değil, ajan sunucusunun ortamında ayarlandığını doğrulayın.
+    - `agent/instrumentation/laminar.ts` dosyasının `otelIntegration({ spanProcessors: [new LaminarSpanProcessor()] })` değerini varsayılan olarak dışa aktardığını ve düzenledikten sonra ajanı yeniden başlattığınızı veya yeniden derlediğinizi doğrulayın.
+    - Ajanın ve reporter'ın aynı proje anahtarını kullandığını kontrol edin. Mevcut bir Vercel dağıtımında izleme örnekleme ayarlarını da kontrol edin: örneklenmemiş bir ajan trace'i dışa aktarılamaz.
+  </Accordion>
+  <Accordion title="Model ve araç çağrılarını görüyorum ama mesaj içeriği yok">
+    Prompt'ların ve yanıtların span'lere dahil edilip edilmeyeceğini eve kontrol eder. Laminar, eve'in kaydetmediği içeriği gösteremez. Ajanınızın içerik ayarlarını [eve'in OpenTelemetry kılavuzunda](https://eve.dev/docs/observability/otel) kontrol edin.
+  </Accordion>
+  <Accordion title="Eval skorlarını görüyorum ama yargıç model çağrısı yok">
+    `evals/evals.config.ts` dosyasına `registerTelemetry(new LaminarAiSdkTelemetry())` ekleyin. Yargıç assertion'ları, ajanın enstrümantasyonunun hiç görmediği eval çalıştırıcısında çalışır.
+  </Accordion>
+  <Accordion title="Çalışan bir eval satırı UI'da beklemede kalıyor">
+    Değerlendirme sayfasını yeniden yükleyin. eve reporter'ının yazdığı satırlar sonuçlarını henüz açık bir sayfaya akıtmaz. Saklanan veri tamdır, bu yüzden yeniden yükleme her skoru gösterir.
+  </Accordion>
+  <Accordion title="İki tracer provider veya yinelenen span'ler görüyorum">
+    Ajandan `Laminar.initialize()` veya diğer ekstra tracer-provider kurulumunu kaldırın. Tracer provider eve'e aittir ve `agent/instrumentation/laminar.ts` dosyasını ona bağlar; başka bir provider eklemek span'leri yineleyebilir veya koparabilir.
+
+    Bu, `evals/evals.config.ts` için geçerli değildir. O dosya eval çalıştırıcısında çalışır; orada reporter ve AI SDK telemetri entegrasyonu tek bir provider paylaşır.
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="Değerlendirmeler" href="/tr/evaluations/introduction">
+    Ajan davranışını bir veri kümesi üzerinde puanlayın ve ajan değiştikçe takip edin.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs">
+    Aynı eval grubunun iki çalıştırması arasındaki skor farklarını okuyun.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    eve, AI SDK üzerine kuruludur. `generateText` ve `streamText` çağrılarını doğrudan burada izleyin.
+  </Card>
+  <Card title="Mastra" href="/tr/integrations/mastra">
+    Mastra ajanlarını, iş akışlarını ve araçlarını TypeScript'te izleyin.
+  </Card>
+  <Card title="Temporal" href="/tr/integrations/temporal">
+    Temporal iş akışları olarak çalışan ajanları izleyin.
+  </Card>
+  <Card title="Pi Durable" href="/tr/integrations/pi-durable">
+    Pi Durable Harness çalıştırmalarını, model isteklerini ve araç çağrılarını yeniden başlatmalar boyunca izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

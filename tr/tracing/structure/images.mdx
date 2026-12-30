@@ -1,0 +1,175 @@
+---
+title: Görüntüleri izleme
+---
+
+Laminar, desteklenen entegrasyonlar genelinde görme yetenekli modellere gönderilen görüntü verisini otomatik olarak algılar ve saklar.
+
+- Hem **Base64 veri URL'lerini** hem de **görüntü URL'lerini** yakalar
+- Arka planda şeffaf çalışır (izlemeye özel kod gerekmez)
+- Çok kipli çalıştırmaları ayıklayabilmeniz için görüntüleri trace görünümünde satır içi işler
+
+## OpenAI örneği (Base64 görüntü)
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from 'openai';
+    import fs from 'node:fs';
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      instrumentModules: { OpenAI },
+    });
+
+    const openai = new OpenAI.OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    const analyzeImage = (imagePath: string, userQuestion: string) =>
+      observe({ name: 'analyzeImage' }, async () => {
+        const base64 = fs.readFileSync(imagePath).toString('base64');
+
+        const response = await openai.chat.completions.create({
+          model: 'gpt-4o',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: userQuestion },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:image/jpeg;base64,${base64}` },
+                },
+              ],
+            },
+          ],
+          max_tokens: 500,
+        });
+
+        return response.choices[0].message.content;
+      });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    import base64
+    from openai import OpenAI
+    from lmnr import Laminar, observe
+
+    Laminar.initialize()
+    client = OpenAI()
+
+    @observe()
+    def analyze_image(image_path: str, user_question: str) -> str:
+        with open(image_path, "rb") as f:
+            base64_image = base64.b64encode(f.read()).decode("utf-8")
+
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_question},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{base64_image}"
+                            },
+                        },
+                    ],
+                }
+            ],
+            max_tokens=500,
+        )
+        return response.choices[0].message.content
+    ```
+  </Tab>
+</Tabs>
+
+## Görüntü URL'leri
+
+Bir görüntüyü yüklemek yerine URL ile başvuruyorsanız Laminar URL'yi izler ve LLM çağrısıyla ilişkilendirir (ek izleme kodu gerekmez).
+
+### OpenAI örneği (görüntü URL'si)
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import OpenAI from 'openai';
+    import { observe } from '@lmnr-ai/lmnr';
+
+    const openai = new OpenAI.OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    const analyzeWebImage = (imageUrl: string, analysisPrompt: string) =>
+      observe({ name: 'analyzeWebImage' }, async () => {
+        const response = await openai.chat.completions.create({
+          model: 'gpt-4o',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: analysisPrompt },
+                { type: 'image_url', image_url: { url: imageUrl, detail: 'high' } },
+              ],
+            },
+          ],
+        });
+
+        return response.choices[0].message.content;
+      });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from openai import OpenAI
+    from lmnr import observe
+
+    client = OpenAI()
+
+    @observe()
+    def analyze_web_image(image_url: str, analysis_prompt: str) -> str:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": analysis_prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": image_url, "detail": "high"},
+                        },
+                    ],
+                }
+            ],
+        )
+        return response.choices[0].message.content
+    ```
+  </Tab>
+</Tabs>
+
+## Laminar platformunda görüntüleri görüntüleme
+
+LLM modellerine görüntü gönderdiğinizde Laminar bunları trace görünümünde işler:
+
+<img src="/images/traces/trace-image.png" alt="Bir görüntü girdisini gösteren trace görünümü" />
+
+Laminar platformunda şunları yapabilirsiniz:
+
+- Modele gönderilen gerçek görüntüleri görüntülemek
+- Daha büyük görünümde görmek için görüntüye tıklamak
+- Ayıklama için görüntüleri model yanıtlarıyla ilişkilendirmek
+- Farklı trace'ler ve oturumlar genelinde görüntü kullanımını izlemek
+
+## Desteklenen entegrasyonlar
+
+Buradan başlayın:
+
+- [OpenAI](/tr/integrations/openai)
+- [Anthropic](/tr/integrations/anthropic)
+- [Gemini](/tr/integrations/gemini)
+- [LangChain](/tr/integrations/langchain)
+- [Vercel AI SDK](/tr/integrations/vercel-ai-sdk)
+- [LiteLLM](/tr/integrations/litellm)
+- [Browser Use](/tr/integrations/browser-use)
+- [Stagehand](/tr/integrations/stagehand)

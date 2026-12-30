@@ -1,0 +1,126 @@
+---
+title: Ajan değerlendirmelerini lmnr-cli eval run ile çalıştırın
+sidebarTitle: lmnr-cli ile değerlendirmeleri çalıştırın
+---
+
+`lmnr-cli eval run`, `evals/` klasörünüzdeki [ajan değerlendirmesi](/tr/agent-evaluations/introduction) veri kümelerini çalıştırır. Bunları yerel olarak Docker üzerinde veya `--remote` ile Laminar'ın bulut sandbox'larında çalıştırır. Her deneme Laminar'da trace'iyle kaydedilir.
+
+`.env` ve `.env.local` dosyalarını orada aradığı için repo kökünden çalıştırın. Her değişiklikten sonra yineleme yaparken **yerel** kipi kullanın. Aynı anda çok daha fazla deneme çalıştırmak için **`--remote`** kullanın. Uzak kipte `lmnr-cli` imajları ve evals klasörünü yükler ve çalıştırmayı Laminar'da başlatır. Ardından çalıştırma bitene kadar çalıştırmanın günlüğünü yazdırır. Sonuçlar, denemeler bittikçe projede görünür. Ctrl-C günlüğü izlemeyi durdurur ve çalıştırma Laminar'da devam eder.
+
+| | Yerel | `--remote` |
+| --- | --- | --- |
+| Harbor çalıştırmaları | Makinenizde | Bir Laminar sandbox'ında |
+| Denemeler | Docker'ınızda | Laminar sandbox'larında, deneme başına bir tane |
+| Gerekenler | Docker, uv, `LMNR_PROJECT_API_KEY` ve [Rystic simülatörü](/tr/agent-evaluations/services#rystic-erişimi) olan veri kümeleri için `RYSTIC_TOKEN` | Docker, `lmnr-cli login` (veya CI'da `LMNR_PROJECT_API_KEY`) |
+| Harbor iş çıktısı | `evals/<dataset>/jobs/` | Laminar'daki denemenin **Files** görünümünde `logs/` |
+
+<Note>
+Her iki kip de `lmnr-cli` çalıştırdığınız makinede Docker ister, çünkü imajlar orada oluşturulur. Uzak kipte oluşturulan imajlar ardından yüklenir. Yalnızca Laminar'ın henüz sahip olmadığı katmanlar yüklenir.
+</Note>
+
+Herhangi bir şey oluşturmadan önce `eval run` her veri kümesinin `eval.py` dosyasını yükler. `eval.py` içe aktarılamazsa veya geçerli değilse çalıştırma hatasıyla durur. Ardından `eval run` bir vaka klasöründe eksik olan dosyaları yazar: `task.toml`, `instruction.md` ve taslak `tests/test.sh`. Var olan dosyaların üzerine yazmaz. Yerel bir çalıştırma ayrıca önce `LMNR_PROJECT_API_KEY` değerini Laminar ile kontrol eder; böylece sonuçlar kaybolmaz.
+
+`eval run`, `tasks/` içindeki vakaları diskte oldukları gibi çalıştırır; henüz push etmediğiniz düzenlemeler dahil. Pull yapmaz. Veri kümesinin vakaları Laminar'da saklanıyorsa önce, taze bir klonda veya `dataset.toml` değiştikten sonra [`lmnr-cli eval dataset pull`](/tr/datasets/overview#görevleri-laminar’dan-çekin) çalıştırın. `eval run`, sabitlenmiş bir vaka eksik olduğunda veya sabitiyle farklı olduğunda uyarır.
+
+```bash
+lmnr-cli eval run                                    # every dataset in ./evals
+lmnr-cli eval run billing --task "duplicate-*" --n-attempts 3
+lmnr-cli eval run --task duplicate-events            # one case
+lmnr-cli eval run --remote --n-concurrent 20
+lmnr-cli eval run --remote --model anthropic/claude-sonnet-5-5
+lmnr-cli eval run billing --group "billing (prompt v2)"
+```
+
+| Bayrak | Ne yapar |
+| --- | --- |
+| `[dataset]` | Yalnızca bu veri kümesini, klasör adı veya `[dataset] name` ile çalıştırır. Varsayılan tüm veri kümeleridir. |
+| `--dir <dir>` | Evals klasörü. Varsayılan `evals` değeridir. |
+| `--task <glob>` | Yalnızca klasör adı glob ile eşleşen vakaları çalıştırır. Yinelenebilir. |
+| `--n-attempts <n>` | Vaka başına deneme. `harbor.yaml` değerini geçersiz kılar. |
+| `--n-concurrent <n>` | Eşzamanlı denemeler. `harbor.yaml` değerini geçersiz kılar. |
+| `--model <name>` | `ctx.model` olarak okunan model. `harbor.yaml` ve runner'ın `model` değerini geçersiz kılar. |
+| `--env KEY[=VALUE]` | Konteynerin komutları için ek ortam değişkeni. Yinelenebilir. Yalın bir `KEY` ortamınızdan okunur. |
+| `--group <name>` | Bu çalıştırmanın değerlendirme grubu. Varsayılan veri kümesinin adıdır. Tek bir veri kümesi ister. |
+| `--remote` | Yerel Docker yerine Laminar sandbox'larında çalıştırır. |
+| `--json` | Günlükler yerine bir JSON özeti yazdırır. |
+
+Bir veri kümesinin her çalıştırması, [grubunda](/tr/evaluations/comparing-runs#çalıştırmaları-karşılaştırmak-için-gruplayın) yeni bir değerlendirmedir. Grup, ayarladıysanız `--group` değeridir. Aksi halde `tasks/dataset.toml` içindeki `[dataset] name` veya klasör adıdır. Yeni bir prompt gibi bir deneyi ana çalıştırma hattından ayrı tutmak için `--group` kullanın.
+
+Bir istisna fırlatan ve skor almayan bir deneme hatalıdır. Hatalı denemeleri olan bir veri kümesi, ilk istisnayla birlikte `N/M trials errored` günlüğünü yazar. Bir veri kümesinin tüm denemeleri hata verdiyse çalıştırma `23` çıkış koduyla başarısız olur.
+
+## Bir veri kümesini inceleyin ve vaka ekleyin
+
+```bash
+lmnr-cli eval describe billing                       # what eval.py resolves to
+lmnr-cli eval task new billing annual-plan-overage   # a new case folder
+```
+
+`eval describe`, hiçbir şey oluşturmadan veya çalıştırmadan runner'ın bildirdiği şeyi yazdırır:
+
+- runner'ın sınıf zinciri;
+- her imajın adımları ve servisleri, her birini bildiren dosya ve satırla;
+- mock'lar;
+- gizli değerlerin ve ortam değişkenlerinin adları.
+
+`--json`, üretilen Dockerfile'lar dahil tam açıklamayı yazdırır.
+
+`eval task new`, `task.toml`, `instruction.md` ve taslak `tests/test.sh` ile `<dataset>/tasks/<name>/` oluşturur. Ardından vakanın verisini eklersiniz. Bkz. [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar).
+
+## Laminar'da ne görürsünüz
+
+Her deneme, değerlendirmede bir veri noktasıdır; `verify()` skorları ve ajan çalıştırmasının [trace](/tr/platform/viewing-traces)'i ile. Veri kümesinin görevleri Laminar'da saklanıyorsa değerlendirmenin başlığı veri kümesine bağlanır. Her deneme, çalıştırdığı görevin sürümünü kaydeder.
+
+Bir denemeyi açın ve ardındaki dosyaları okumak için **Files** görünümüne geçin:
+
+- `task/`: denemenin çalıştırdığı görev. Push edilmiş bir sürüm için [veri kümesindeki](/tr/datasets/overview) sürüme bağlanır. Bir `--remote` çalıştırması push edilmemiş bir görevi yüklediğinde `task/` o kopyayı gösterir.
+- `agent/` (yalnızca `--remote`): çalıştırmayla yüklendiği haliyle veri kümesinin `agent/` klasörü. Üretilen Dockerfile'lar `.generated/` altındadır.
+- `runner/` (yalnızca `--remote`): runner'ın `agent/` dışından içe aktardığı paylaşılan modüller; örneğin `evals/_shared/`.
+- `logs/` (yalnızca `--remote`): Harbor'dan denemenin klasörü. `trial.log`, `result.json` ve `agent/` altındaki servis günlüklerini, ayrıca `verifier/` altındaki ödülleri ve `verify()` günlüğünü içerir. Tüm çalıştırma bittiğinde görünür.
+
+## CI'da
+
+`--json` ve çıkış kodunu kullanın:
+
+- Yerel bir çalıştırma `{mode: "local", datasets, failed, url, trials}` yazdırır. `trials`, her veri kümesinin toplam ve hatalı denemelerini sayar.
+- Bir `--remote` çalıştırması, çalıştırma bittiğinde `{mode: "remote", uploadId, sandboxId, datasets, url, evaluations, exitCode}` yazdırır.
+
+`LMNR_PROJECT_API_KEY` değerini ve `eval.py` dosyanızın bildirdiği gizli değerleri CI gizli değerleri olarak ayarlayın. Vakalarınız Laminar'da saklanıyorsa `eval run` öncesinde `lmnr-cli eval dataset pull` çalıştırın.
+
+| Çıkış kodu | Anlamı |
+| --- | --- |
+| `16` | Geçersiz evals klasörü; yüklenmeyen bir `eval.py` dahil, veya paketlenmiş klasör yükleme sınırının üzerinde |
+| `17` | `uv` veya Docker kurulu değil |
+| `18` | Bir veri kümesinin `harbor run` çalıştırması başarısız oldu. Diğer veri kümeleri yine çalışır. |
+| `19` | Bir gizli değer, bir `${VAR}` yer tutucusu, `LMNR_PROJECT_API_KEY` veya Rystic simülatörü olan yerel bir çalıştırma için `RYSTIC_TOKEN` ayarlanmamış |
+| `20` | Bir Docker oluşturma, çekme veya kaydetme başarısız oldu, veya bir imaj `linux/amd64` değil |
+| `21` | Bir `--remote` çalıştırması veri kümeleri çalışmadan önce başarısız oldu veya sandbox'ı kayboldu |
+| `23` | Bir veri kümesinin tüm denemeleri hata verdi, bu yüzden hiçbir şey notlanmadı. Diğer veri kümeleri yine çalışır. |
+| `24` | Yerel bir çalıştırmanın `LMNR_PROJECT_API_KEY` değeri reddedildi veya Laminar yanıt vermedi |
+
+## Uzak sınırlar ve imaj gereksinimleri
+
+- **Deneme başına bir konteyner.** Sandbox sınırının üzerindeki `cpus` ve `memory_mb` sınıra indirilir. Süre sınırını aşan bir çalıştırma durdurulur.
+- **Yalnızca evals klasörü yüklenir.** Bir denemenin okuduğu host dosyaları onun içinde olmalıdır. Uygulamanızın dosyaları denemelere imaj üzerinden ulaşır. Bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır).
+- **Klasör yüklemesi 1 GiB ile sınırlıdır.** Sembolik bağlar, `.git`, `node_modules`, sanal ortamlar, önbellekler ve `jobs/` dizinleri atlanır. `.env*` dosyaları yüklenmez. Sürümü zaten bir [veri kümesinde](/tr/datasets/overview) saklanan vakalar da yüklenmez. Çalıştırma onları Laminar'dan indirir.
+- **İmajlar `tar`, `gzip` ve `bash` ister**; bir vaka root olmayan bir kullanıcı olarak çalışıyorsa ayrıca `su`. İmajlar `linux/amd64` için oluşturulur; bu Apple silicon üzerinde öykünülür. Bu yüzden mimariye özgü indirmeler `ARG TARGETARCH` kullanmalıdır.
+- **Rystic simülatörleri anahtar istemez.** Laminar her denemeye kendi erişimini verir ve `lmnr-cli` bir uyarıyla `--env RYSTIC_TOKEN` değerini düşürür.
+- **Eşzamanlılık proje başına sınırlıdır**, varsayılan olarak 50 sandbox. Daha yüksek bir `--n-concurrent` ile fazla denemeler bir kuyrukta bekler.
+- **Büyük imajlar** daha yüksek bir `build_timeout_sec` isteyebilir. Bu, imajı hazırlama ve sandbox'ı başlatma süresini sınırlar ve varsayılan 600 saniyedir. Her vakanın `task.toml` dosyasında `[environment]` altında ayarlayın. Daha sonra oluşturulan vakalar için bunu runner'ın `new_task_toml` değerine de `{"environment": {"build_timeout_sec": 1200}}` olarak ekleyin. Bkz. [task.toml](/tr/agent-evaluations/evals-folder#task-toml).
+- **Kendi sunucunda barındırılan Laminar:** `--remote` çalıştırmaları için kabuğunuzda veya `.env` dosyanızda `LMNR_GRPC_PORT` ayarlayın. Aksi halde deneme trace'leri gelmez.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Veri kümeleri" href="/tr/datasets/overview" icon="database">
+    Vakaları Laminar'da saklayın, sürümlerini sabitleyin ve CI'da çekin.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırın" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Bir veri kümesinin tüm çalıştırmaları grubunda grafiğe dökülür. Hangi vakaların gerilediğini görmek için iki çalıştırmayı yan yana karşılaştırın.
+  </Card>
+  <Card title="Başarısız bir denemeyi okuyun" href="/tr/platform/viewing-traces" icon="scroll-text">
+    Düşük puanlı bir veri noktasını açın ve uygulamanın çalıştırmasını transcript olarak okuyun.
+  </Card>
+  <Card title="Sorun giderme" href="/tr/agent-evaluations/troubleshooting" icon="life-buoy">
+    Eski imajlar, eksik ortam değişkenleri ve boş trace'ler için düzeltmeler.
+  </Card>
+</CardGroup>

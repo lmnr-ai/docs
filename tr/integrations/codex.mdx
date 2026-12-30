@@ -1,0 +1,97 @@
+---
+title: Codex gözlemlenebilirliği
+sidebarTitle: Codex
+description: "Her Codex oturumunu bir eklentiyle izleyin: her prompt, LLM çağrıları ve araç çağrılarıyla bir trace olur ve bir Laminar oturumu olarak gruplanır."
+---
+
+## Genel bakış
+
+Codex eklentisi, her yerel [OpenAI Codex CLI](https://github.com/openai/codex) oturumunu izler: her tur, LLM çağrıları ve araç çalıştırmalarıyla birlikte tam bir trace olur ve Laminar'a gönderilir.
+
+## Kurulum
+
+<Steps>
+<Step title="Yükleyiciyi çalıştırın">
+
+```bash
+npx lmnr-cli@latest plugin add codex
+```
+
+CLI sizi oturum açtırır (tarayıcı cihaz akışı), Codex trace'lerinizi alacak Laminar projesini seçmenizi sağlar, eklenti ve makinenizin adını taşıyan bir proje API anahtarı üretir, bunu `~/.config/lmnr/codex-plugin.json` dosyasına yazar ve eklentiyi Codex'in yerel eklenti pazar yeri üzerinden yükler.
+
+<Tip>
+Kodlama ajanı trace'leri için ayrı bir proje seçin; böylece uygulamanızın trace'leriyle karışmazlar. Kurulum geneldir ve dizinden bağımsızdır: `.lmnr/project.json` dosyasına veya `.env` dosyanıza asla dokunmaz.
+</Tip>
+
+</Step>
+<Step title="Codex'i yeniden başlatın">
+
+Codex eklentileri başlangıçta yükler; eklentiyi etkinleştirmek için yeniden başlatın.
+
+</Step>
+<Step title="Codex'i her zamanki gibi kullanın">
+
+Her tur, seçtiğiniz projede bir trace olur. Gerçek zamanlı olarak düşmelerini izlemek için Laminar dashboard'unu açın.
+
+</Step>
+</Steps>
+
+<Note>
+**Laminar'ı kendi sunucunuzda mı barındırıyorsunuz?** Aynı komut örneğinizde de çalışır: frontend URL'nizi (kimlik doğrulama yayıncısı) ve API portunu içeren API URL'nizi geçirin:
+
+```bash
+npx lmnr-cli@latest plugin add codex \
+  --frontend-url https://laminar.example.com \
+  --base-url https://api.laminar.example.com
+```
+</Note>
+
+### Elle kurulum
+
+`lmnr-cli` kullanmak istemiyorsanız eklentiyi Codex'in eklenti komutlarıyla yükleyin ve yapılandırma dosyasını kendiniz oluşturun:
+
+```bash
+codex plugin marketplace add lmnr-ai/lmnr-codex-plugin
+codex plugin add lmnr@lmnr
+```
+
+Ardından bir proje API anahtarıyla `~/.config/lmnr/codex-plugin.json` dosyasını oluşturun. Anahtarı Laminar dashboard'unda **Settings → Project API Keys** altından alın (eklentiye ait olduğu belli olsun diye ayrı bir anahtar oluşturun):
+
+```json ~/.config/lmnr/codex-plugin.json
+{ "projectApiKey": "your-project-api-key", "baseUrl": "https://api.lmnr.ai" }
+```
+
+`projectApiKey` zorunludur. `baseUrl` isteğe bağlıdır ve varsayılanı `https://api.lmnr.ai` değeridir; kendi sunucusunda barındıranlar bunu örneklerinin API URL'sine ayarlar (örneğin `http://localhost:8000`).
+
+## Codex eklentisini yapılandırın
+
+Eklenti yapılandırmasını, `lmnr-cli plugin add codex` tarafından yazılan `~/.config/lmnr/codex-plugin.json` dosyasından okur:
+
+```json
+{ "projectApiKey": "...", "baseUrl": "https://api.lmnr.ai" }
+```
+
+`LMNR_PROJECT_API_KEY` ve `LMNR_BASE_URL` ortam değişkenleri ayarlandığında dosyanın üzerine yazar; bu, CI veya zaten yapılandırdığınız bir kabuk için kullanışlıdır. Trace'ler, varsa `lmnr-cli login` kimliğine atfedilir; trace'lere eklenen kullanıcı kimliğini geçersiz kılmak için `LMNR_USER_ID` ayarlayın.
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Claude Code" href="/tr/integrations/claude-code">
+    Claude Code oturumlarını tek komutluk bir eklentiyle izleyin.
+  </Card>
+  <Card title="OpenCode" href="/tr/integrations/opencode">
+    OpenCode kodlama ajanı oturumlarını izleyin.
+  </Card>
+  <Card title="Pi" href="/tr/integrations/pi">
+    Pi kodlama ajanı oturumlarını tek komutluk bir uzantıyla izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, aktarımları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

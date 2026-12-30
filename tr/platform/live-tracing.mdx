@@ -1,0 +1,45 @@
+---
+title: Canlı izleme
+sidebarTitle: Canlı izleme
+---
+
+Canlı izleme, bir trace henüz çalışırken dolmasını izlemenizi sağlar. Span'ler bittikçe görünür, böylece kök span bitene kadar beklemeden uzun süren iş akışlarında hata ayıklayabilirsiniz.
+
+<img className="block" src="/images/realtime/realtime.gif" alt="Span'ler geldikçe güncellenen canlı trace" />
+
+## Nasıl kullanılır
+
+1. Trace üreten bir çalıştırma başlatın.
+2. Trace'i Laminar'da açın.
+3. Trace'i açık tutun; yeni span'ler dışa aktarıldıkça görünür.
+
+## Gecikmeyi azaltma (geliştirme)
+
+Laminar, performans için span'leri varsayılan olarak toplu gönderir. Bu, bir span'in bitmesi ile arayüzde görünmesi arasında küçük bir gecikme ekleyebilir. Geliştirme sırasında daha hızlı güncelleme için toplu göndermeyi kapatın:
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      disableBatch: true,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize(
+        project_api_key="...",
+        disable_batch=True,
+    )
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+Toplu göndermeyi kapatmak dışa aktarma yükünü artırır. Üretimde toplu göndermeyi açık tutun ve kısa ömürlü süreçlerde span'leri açıkça flush edin. Bkz. [Span'leri flush etme ve kapatma](/tr/tracing/structure/flushing-and-shutdown).
+</Note>

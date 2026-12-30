@@ -1,0 +1,385 @@
+---
+title: deepagents gözlemlenebilirliği
+sidebarTitle: deepagents
+description: "Python'da deepagents çalıştırmalarını izleyin: ajan kök span'i, her araç çağrısı ve her alt ajan, Laminar'da bir konuşma olarak okunur."
+---
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Tek bir `Laminar.initialize()` çağrısıyla her [LangChain deepagents](https://github.com/langchain-ai/deepagents) çalıştırmasını, alt ajan oluşturmayı, araç çağrısını ve model turunu izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+`deepagents`, LangChain'in Claude-Code tarzı "deep agent" döngüsünün referans uygulamasıdır: bir planlayıcısı, sanal bir dosya sistemi (`write_todos`, `read_file`, `write_file`, `edit_file`) ve uzman alt ajanlar oluşturan yerleşik bir `task` aracı olan bir ana ajan. Laminar, `create_deep_agent` ile oluşturduğunuz her ajana middleware enjekte eder, derlenmiş LangGraph'ı giriş noktasında sarmalar ve temiz, düz bir trace üretir: her çağrı için bir kök span, her araç çağrısı için bir TOOL span; her alt ajanın LLM ve araç span'leri, onu oluşturan `task` çağrısının altında iç içe.
+
+Laminar'ın yakaladıkları:
+
+- Her üst düzey `invoke` / `ainvoke` / `stream` / `astream` çağrısı için, kullanıcı prompt'u ve nihai asistan mesajıyla birlikte kök `deep_agent` span'i.
+- Her araç çağrısı için bir TOOL span: yerleşik dosya sistemi araçları (`write_todos`, `read_file`, `write_file`, `edit_file`), `task` alt ajan aracı ve geçirdiğiniz herhangi bir özel araç.
+- Çağrıyı yapan ajanın veya alt ajanın çocukları olarak LLM turları (Anthropic, OpenAI vb.); prompt'lar, yanıtlar, token sayıları, gecikme ve maliyetle birlikte.
+- Transcript görünümünde daraltılabilir kartlar olarak alt ajanlar; her `task` çağrısının altında iç içe span'lerden otomatik gruplanır.
+
+## Başlarken
+
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.50` veya daha yeni, `deepagents` sürümünün `0.5.0` veya daha yeni olduğundan emin olun. Ajanı çalıştırmak istediğiniz model için bir LangChain sağlayıcı paketi yükleyin:
+
+<CodeGroup>
+```bash uv
+uv add lmnr "deepagents>=0.5.0" langchain-anthropic
+```
+```bash pip
+pip install -U lmnr "deepagents>=0.5.0" langchain-anthropic
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export ANTHROPIC_API_KEY=your-anthropic-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+Paket içe aktarılabilir olduğunda `Laminar.initialize()`, `deepagents`'ı otomatik enstrümante eder. Sarmalayıcı bir çağrı veya middleware kaydı gerekmez: Laminar, `create_deep_agent` ile oluşturulan her ajana kendi `AgentMiddleware`'ini enjekte eder ve derlenmiş graph'ı sarmalar.
+
+```python {4-6}
+from deepagents import create_deep_agent
+from langchain_anthropic import ChatAnthropic
+
+from lmnr import Laminar
+
+Laminar.initialize()
+
+
+def internet_search(query: str) -> str:
+    """Search the internet for `query` and return a short snippet."""
+    # Replace with a real search (Tavily, Exa, SerpAPI, etc.).
+    return f"Top result for '{query}': deepagents is a LangChain reference agent..."
+
+
+agent = create_deep_agent(
+    model=ChatAnthropic(model="claude-sonnet-4-5"),
+    tools=[internet_search],
+    system_prompt="You are an expert researcher. Answer concisely and cite sources.",
+)
+
+result = agent.invoke(
+    {"messages": [{"role": "user", "content": "What is deepagents?"}]}
+)
+print(result["messages"][-1].content)
+```
+
+<Note>
+`deepagents`'a geçirilen araç fonksiyonlarının bir docstring'i olmalıdır. LangChain bunu modele gönderilen araç açıklaması olarak kullanır.
+</Note>
+
+</Step>
+</Steps>
+
+<Warning>
+Laminar, deepagents enstrümanını otomatik etkinleştirdiğinde, çakışan LangChain ve LangGraph enstrümanlarını varsayılan kümeden otomatik kaldırır. Bunlar, `LaminarMiddleware`'in zaten yakaladıklarının üzerine LangSmith tarzı düğüm düzeyinde span'ler üretir; bu da sinyal eklemeden transcript'i kalabalıklaştırır. Ham LangChain / LangGraph span'lerine `deep_agent` trace'inin yanında ihtiyacınız varsa `Laminar.initialize(instruments={Instruments.DEEPAGENTS, Instruments.LANGCHAIN, Instruments.LANGGRAPH, ...})` çağrısına açık bir `instruments` kümesi geçirin.
+</Warning>
+
+## Trace'te ne olduğunu görün
+
+Laminar'da bir deepagents trace'i açtığınızda transcript görünümüne inersiniz: üstte kullanıcı prompt'u, her model turu bir konuşma satırı olarak, her araç çağrısı argümanları ve sonucuyla satır içi ve her alt ajan kendi girdisini ve çıktısını gösteren bir karta daraltılmış. Span ağacı çalıştırmanın şeklini söyler; transcript gerçekte ne olduğunu söyler.
+
+<Frame caption="Bir deepagents çalıştırmasının transcript görünümü: girdisi ve çıktısıyla Style Editor alt ajan kartı ve ana ajanın iç içe geçmiş `claude-sonnet-4-5`, `write_todos` ve `read_file` çağrıları.">
+<img src="/images/traces/deepagents-transcript.png" alt="Laminar'da bir alt ajan kartıyla transcript görünümünde deepagents trace'i" />
+</Frame>
+
+Trace UX hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Alt ajanlar: asıl ilginç kısım
+
+Düz LangChain yerine `deepagents`'a yönelmenizin nedeni, yerleşik `task` aracı ve alt ajan sistemidir. Alt ajanlar; bir ad, bir açıklama, bir sistem prompt'u ve isteğe bağlı olarak kapsamlı bir araç listesi veya farklı bir model içeren bir `SubAgent` belirtimi olarak tanımlanan uzman ajanlardır. Ana ajan, açıklamaya göre ne zaman yetki vereceğine karar verir ve kendi prompt'uyla `task(subagent_type="...", description="...")` çağırır.
+
+Laminar her `task` çağrısını bir TOOL span olarak izler. Alt ajanın kendi LLM turları ve araç çağrıları, OpenTelemetry bağlam yayılımı sayesinde otomatik olarak altında iç içe yerleşir; böylece hiyerarşi yukarıdan aşağıya okunur: *ana ajan → task → alt ajanın LLM'i → alt ajanın araçları → task döner → ana ajan devam eder*.
+
+### Paralel alt ajanlar
+
+Yaygın bir deepagents kalıbı: ana ajan bağımsız araştırma işlerini birkaç alt ajan örneğine paralel olarak dağıtır, ardından sonuçları sentezler. Burada bir koordinatör, iki `research-scout` alt ajanı göndererek (biri LangGraph ve CrewAI'yi, diğeri OpenAI Agents SDK'yı kapsar) üç ajan framework'ünü karşılaştırır ve taslağı sıkılaştıran özel bir `editor` alt ajanıyla bitirir.
+
+```python
+from deepagents import create_deep_agent, SubAgent
+from langchain_anthropic import ChatAnthropic
+
+from lmnr import Laminar
+
+Laminar.initialize()
+
+
+def internet_search(query: str) -> str:
+    """Search the internet for `query` and return a short snippet."""
+    # Replace with a real search (Tavily, Exa, SerpAPI, etc.).
+    return f"Top result for '{query}': ..."
+
+
+research_scout: SubAgent = {
+    "name": "research-scout",
+    "description": (
+        "Researches one or more agent frameworks and returns a concise bulleted "
+        "summary covering programming model, strengths, and a typical use case. "
+        "Call multiple scouts in parallel when the user asks about several frameworks."
+    ),
+    "system_prompt": (
+        "You are a research-scout. Research the frameworks the parent agent gives "
+        "you and return a bulleted summary covering: (1) programming model "
+        "(graph, role-play, orchestrator), (2) key strengths, (3) a typical use case."
+    ),
+    "tools": [internet_search],
+}
+
+editor: SubAgent = {
+    "name": "editor",
+    "description": (
+        "Polishes a markdown file in the virtual filesystem. Call once the draft "
+        "is written, not during research."
+    ),
+    "system_prompt": (
+        "You are a style editor. Read the markdown file the parent agent gives "
+        "you and tighten it under any word limit specified. Preserve all facts; "
+        "cut marketing prose. Keep headings and tables intact. The built-in "
+        "`read_file` and `edit_file` tools are available from the filesystem "
+        "middleware."
+    ),
+    # Built-in filesystem tools (`read_file`, `edit_file`) are injected by the
+    # `FilesystemMiddleware` stack; an empty `tools` list is sufficient.
+    "tools": [],
+}
+
+agent = create_deep_agent(
+    model=ChatAnthropic(model="claude-sonnet-4-5"),
+    tools=[internet_search],
+    subagents=[research_scout, editor],
+    system_prompt=(
+        "You are a senior research lead. For comparative questions, dispatch "
+        "`research-scout` subagents in parallel via the `task` tool, write the "
+        "draft into /final_report.md, then call the `editor` subagent to polish. "
+        "Use `write_todos` to plan before you start."
+    ),
+)
+
+result = agent.invoke({
+    "messages": [{
+        "role": "user",
+        "content": (
+            "Write a short briefing comparing LangGraph, CrewAI, and OpenAI Agents "
+            "SDK as agent harnesses. For each, cover: programming model "
+            "(graph vs. role-play vs. orchestrator), key strengths, and a typical "
+            "use case. Use two parallel research-scout subagent calls to gather "
+            "material, then synthesize and edit. Keep the final report under 400 "
+            "words."
+        ),
+    }]
+})
+print(result["messages"][-1].content)
+```
+
+<Note>
+`subagents[].tools` içindeki her girdi, bir dize adı değil, bir Python callable'ı (docstring'li) veya bir `BaseTool` olmalıdır. Alt ajanlar yerleşik dosya sistemi araçlarını (`read_file`, `edit_file`, `write_file`, `write_todos`) middleware yığınından otomatik olarak miras alır, bu yüzden boş bir `"tools": []` yine de onlara sanal dosya sistemini verir.
+</Note>
+
+<Frame caption="Transcript görünümü: iki paralel `task` çağrısının her biri bir Framework Researcher alt ajanı gönderir; kartları yan yana durur ve kapsamlı araştırma prompt'u ile scout'un döndürdüğü özeti gösterir.">
+<img src="/images/traces/deepagents-editor.png" alt="transcript görünümünde iki paralel Framework Researcher alt ajan kartı olan deepagents trace'i" />
+</Frame>
+
+<Note>
+Alt ajanlar transcript görünümünde daraltılabilir kartlar olarak görünür, çünkü Laminar'ın frontend'i her `task` TOOL span'inin altındaki LLM ve araç span'lerini tek bir alt ajan sınırında gruplar. Alt ajana özel herhangi bir enstrümantasyon veya span türü eklemeniz gerekmez; alt ajan çalıştırmasını `task` araç span'inin altına yerleştirmek yeterlidir.
+</Note>
+
+### Aynı çalıştırmanın ilerleyen kısmı
+
+Araştırma aşamasından sonra koordinatör, taslağı cilalamak için nihai bir `task` çağrısını `editor` alt ajanına devreder. Alt ajan, kendi girdisi (stil talimatları) ve çıktısıyla (eleştiri) ikinci bir daraltılabilir kart olarak görünür ve ana ajan nihai özet için çalıştırmanın kontrolünü elinde tutar.
+
+<Frame caption="Transcript görünümü: nihai `task` çağrısı Style Editor alt ajanına yetki verir; kartı cilalama talimatlarını ve düzenlenmiş taslağı gösterir, ardından ana ajanın son turu `/final_report.md` dosyasını okur ve özetler.">
+<img src="/images/traces/deepagents-final.png" alt="deepagents trace'i, transcript görünümünde Style Editor alt ajan kartı" />
+</Frame>
+
+## Akış
+
+`deepagents` derlenmiş bir LangGraph döndürür, bu yüzden ajanın ara adımlarını `.stream()` / `.astream()` ile akıtabilirsiniz. Laminar her ikisini de sarmalar. Kök span, döndürülen generator'ın içinde açılır, yinelediğiniz sürece yaşar ve generator kapandığında (erken break veya istisna dahil) sona erer.
+
+```python
+for chunk in agent.stream(
+    {"messages": [{"role": "user", "content": "Research deepagents and summarize."}]},
+    stream_mode="values",
+):
+    # Each `chunk` is a state snapshot. Print the newest message as it arrives.
+    messages = chunk.get("messages", [])
+    if messages:
+        print(messages[-1].content[:200])
+```
+
+<Note>
+`Pregel.invoke` dahili olarak `self.stream`'e yetki verse de tek bir üst düzey çağrı tek bir `deep_agent` kök span'i üretir. Enstrümantasyon, iç içe çağrıyı tek bir köke indirgemek için bir `ContextVar` sentinel kullanır.
+</Note>
+
+## Asenkron
+
+`agent.ainvoke` / `agent.astream`, senkron yollarla aynı şekilde izlenir.
+
+```python
+import asyncio
+
+async def main():
+    result = await agent.ainvoke(
+        {"messages": [{"role": "user", "content": "Research deepagents and summarize."}]}
+    )
+    print(result["messages"][-1].content)
+
+asyncio.run(main())
+```
+
+## Özel araçlar
+
+`tools=` değerine geçirdiğiniz herhangi bir callable, argümanları girdi ve dönüş değeri çıktı olacak şekilde bir TOOL span'ine sarmalanır. Araca net bir docstring verin: `deepagents` bunu modele aracın açıklaması olarak kullanır ve fonksiyon adı Laminar'da span adı olarak görünür.
+
+```python
+def fetch_ticket(ticket_id: str) -> dict:
+    """Fetch a support ticket by id from the internal database."""
+    return {"id": ticket_id, "status": "open", "title": "Timeout on /v1/run"}
+
+agent = create_deep_agent(
+    model=ChatAnthropic(model="claude-sonnet-4-5"),
+    tools=[fetch_ticket],
+    system_prompt="You are a support triage agent. Read the ticket and suggest next steps.",
+)
+```
+
+Bir alt ajanın içinden çağrılan özel araçlar, o alt ajanın `task` span'inin altında otomatik olarak iç içe yerleşir; böylece tam yetki grafiği uçtan uca görünür.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *bir alt ajan kapsamlı araç listesini ne sıklıkla aşıyor, ana ajan yetki vermeden önce `write_todos` çağırmayı ne zaman unutuyor, hangi çalıştırmalar beşten fazla `task` çağrısından geçiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. deepagents trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - Ajanı çalıştıran aynı süreçte `LMNR_PROJECT_API_KEY` değerinin ayarlandığını doğrulayın.
+    - `Laminar.initialize()` çalıştığında hem `deepagents` hem de `langchain` içe aktarılabilir olmalıdır. Yalnızca biri yüklüyse deepagents enstrümanı sessiz bir no-op'tur.
+    - Entegrasyon `lmnr >= 0.7.50` ve `deepagents >= 0.5.0` gerektirir.
+  </Accordion>
+  <Accordion title="Trace'ler kök olarak `deep_agent` yerine `anthropic.chat` (veya benzeri) gösteriyor">
+    `from deepagents import create_deep_agent` **öncesinde** `Laminar.initialize()` çağırın. Enstrüman, `deepagents.create_deep_agent` modül özniteliğini yamalar; önceki bir `from deepagents import ...` yerel adı sarmalanmamış fonksiyona bağlar, bu yüzden yama o betikte hiç etkili olmaz.
+
+    ```python
+    from lmnr import Laminar
+    Laminar.initialize()
+
+    # Import deepagents AFTER initialize() so the wrap is picked up.
+    from deepagents import create_deep_agent
+    from langchain_anthropic import ChatAnthropic
+    ```
+  </Accordion>
+  <Accordion title="Alt ajanlar task çağrısının altında iç içe değil">
+    - Alt ajanların `create_deep_agent`'a `subagents=[...]` argümanıyla bildirildiğinden emin olun. O liste olmadan `task` aracının yetki vereceği bir şey yoktur.
+    - Ajanı elle oluşturuyorsanız (`create_deep_agent` olmadan), `LaminarMiddleware`'i kendiniz ekleyin:
+
+    ```python
+    from deepagents import create_deep_agent
+    from lmnr.opentelemetry_lib.opentelemetry.instrumentation.deepagents import (
+        LaminarMiddleware,
+    )
+
+    agent = create_deep_agent(
+        # ...
+        middleware=[LaminarMiddleware(), *your_middleware],
+    )
+    ```
+
+    `LaminarMiddleware` idempotent'tir: `create_deep_agent` zaten bir tane enjekte eder, bu yüzden yinelenenler tekilleştirilir.
+  </Accordion>
+  <Accordion title="`deep_agent` trace'inin yanında LangChain / LangGraph span'leri istiyorum">
+    Üçünü de içeren açık bir `instruments` kümesi geçirin:
+
+    ```python
+    from lmnr import Laminar, Instruments
+
+    Laminar.initialize(instruments={
+        Instruments.DEEPAGENTS,
+        Instruments.LANGCHAIN,
+        Instruments.LANGGRAPH,
+        Instruments.ANTHROPIC,
+    })
+    ```
+
+    LangChain / LangGraph otomatik enstrümanlarının, graph adımı başına LangSmith tarzı düğüm düzeyinde bir span ürettiğini unutmayın; bu, Laminar'ın ajan sınırında zaten yakaladıklarıyla örtüşür.
+  </Accordion>
+  <Accordion title="deepagents entegrasyonunu devre dışı bırakmak istiyorum">
+    `Laminar.initialize()` çağrısına `disabled_instruments={Instruments.DEEPAGENTS}` geçirin. LangChain ve LangGraph enstrümanları bunun yerine otomatik etkinleşir.
+
+    ```python
+    from lmnr import Laminar, Instruments
+
+    Laminar.initialize(disabled_instruments={Instruments.DEEPAGENTS})
+    ```
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    Üzerinde deepagents olmadan ham LangChain zincirlerini veya LangGraph'ı izleme.
+  </Card>
+  <Card title="Pydantic AI" href="/tr/integrations/pydantic-ai">
+    Pydantic AI ajan çalıştırmalarını ve tipli araç çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI Agents SDK" href="/tr/integrations/openai-agents-sdk">
+    Ajan çalıştırmalarını, handoff'ları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Microsoft Agent Framework" href="/tr/integrations/microsoft-agent-framework">
+    Microsoft Agent Framework ajanlarını, araçlarını ve iş akışlarını izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

@@ -1,0 +1,104 @@
+---
+title: Kodunuzun parçalarını izleyin
+---
+Bir span bir iş birimini temsil eder. Bir adı, başlangıç zamanı, bitiş zamanı ve isteğe bağlı öznitelikleri vardır. Her trace bir span ağacıdır.
+
+Çoğu zaman `@observe` dekoratörü span oluşturmayı otomatik olarak üstlenir. Ancak bazen doğrudan denetime ihtiyacınız olur:
+
+- **Koşullu izleme.** Bir span'i yalnızca belirli koşullar sağlandığında başlatın.
+- **Dinamik adlandırma.** Span adını çalışma zamanı verisine göre belirleyin.
+- **Uzun süren işlemler.** Bir span'i birden fazla fonksiyon çağrısı boyunca açık tutun.
+- **Fonksiyon olmayan sınırlar.** Fonksiyon olmayan bir kod bloğunu izleyin.
+
+## Doğru yöntemi seçme
+
+Şunları ayırt etmek önemlidir:
+
+- **Span oluşturmak** (zamanlamayı başlatır) ile **span'i etkinleştirmek** (iç içe geçme için onu geçerli üst yapar)
+- **Etkin span'ler** (önerilir) ile **ayrık/elle span'ler** (ileri düzey)
+
+**Etkin span'ler**, bağlam yayılımı alt span'leri etkin span'in altına bağlayabildiği için içlerinde çalışan her şeyi (enstrümante edilmiş üçüncü taraf kütüphaneler dahil) otomatik olarak üstlenir.
+
+**Ayrık/elle span'ler**, bir span nesnesini açıkça dolaştırmanız gerektiğinde (veya çağrı yığını üstlenmesinin yetmediği eşzamansız sınırlar arasında) kullanışlıdır.
+
+Benzetme:
+- Etkin span: bir klasör oluşturup açarsınız; yeni dosyalar otomatik olarak içine girer.
+- Ayrık span: bir klasör oluşturursunuz ama açmazsınız; yeni dosyalar onları açıkça oraya koymadığınız sürece içine girmez.
+
+## Span yaşam döngüsü
+
+Elle oluşturulan bir span üç adımı izler:
+
+1. **Başlat.** Span'i bir adla oluşturun. "Geçerli" span olur ve tüm alt span'ler onun altında iç içe geçer.
+2. **Zenginleştir.** Öznitelikler ekleyin, girdi/çıktı ayarlayın, olayları veya hataları kaydedin.
+3. **Sonlandır.** Span'i kapatın. Bu, bitiş zamanını kaydeder ve span'i Laminar'a gönderir.
+
+Bir span'i sonlandırmazsanız trace'lerinizde görünmez. Hata oluşsa bile span'lerin her zaman kapanmasını sağlamak için bağlam yöneticileri (Python'da `with`) veya `try/finally` blokları kullanın.
+
+## Yaygın seçenekler (ve ne zaman kullanılacakları)
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+
+    | Yöntem | Span oluşturur | Span'i etkinleştirir | Span'i sonlandırır | Ne zaman kullanılır |
+    |--------|--------------|----------------|----------|----------|
+    | `observe()` | ✅ | ✅ | ✅ | Bir fonksiyonu veya istek işleyicisini izliyorsunuz |
+    | `Laminar.startActiveSpan()` | ✅ | ✅ | ❌ | `observe()` dışında bir üst span'e ihtiyacınız var |
+    | `Laminar.startSpan()` | ✅ | ❌ | ❌ | Dolaştıracağınız ayrık bir span istiyorsunuz |
+    | `Laminar.withSpan()` | ❌ | ✅ | ❌ (isteğe bağlı) | Bir span nesneniz var ve onun geçerli olmasını istiyorsunuz |
+
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    const span = Laminar.startActiveSpan({ name: 'custom_operation' });
+    try {
+      // Any spans created here become children of custom_operation
+      await doWork();
+    } catch (error) {
+      span.recordException(error as Error);
+      throw error;
+    } finally {
+      span.end();
+    }
+    ```
+
+    Ayrıca bakın: [`Laminar.startActiveSpan`](/tr/sdk/manual-spans#ts-laminar-start-span-block)
+  </Tab>
+  <Tab title="Python">
+
+    | Yöntem | Span oluşturur | Span'i etkinleştirir | Span'i sonlandırır | Ne zaman kullanılır |
+    |--------|--------------|----------------|----------|----------|
+    | `Laminar.start_as_current_span()` | ✅ | ✅ | ✅ | Bir bloğu izlemek için varsayılan seçim |
+    | `Laminar.start_active_span()` | ✅ | ✅ | ❌ | Bir span nesnesi istiyorsunuz ama yine de iç içe geçmeye ihtiyacınız var |
+    | `Laminar.start_span()` | ✅ | ❌ | ❌ | Dolaştıracağınız ayrık bir span istiyorsunuz |
+    | `use_span()` | ❌ | ✅ | ❌ (isteğe bağlı) | Bir span'iniz var ve onun geçerli olmasını istiyorsunuz |
+
+    ```python
+    from lmnr import Laminar
+
+    with Laminar.start_as_current_span(name="custom_operation") as span:
+        try:
+            do_work()
+        except Exception as e:
+            span.record_exception(e)
+            raise
+        # Span ends automatically on exit
+    ```
+
+    <Warning>
+      Python'da `start_as_current_span()` (bağlam yöneticisi) veya `start_span()` + `use_span()` tercih edin.
+      `start_active_span()` kullanıyorsanız span'i oluşturulduğu aynı iş parçacığında/eşzamansız bağlamda sonlandırdığınızdan emin olun; aksi halde span hiyerarşisi bozulabilir.
+    </Warning>
+
+    Ayrıca bakın: [`Laminar.start_as_current_span`](/tr/sdk/manual-spans#py-laminar-start-span-block)
+  </Tab>
+</Tabs>
+
+## Laminar arayüzünde
+
+- Elle oluşturulan span'ler otomatik enstrümante edilmiş span'lerle aynı görünür: zamanlama ve öznitelikleri olan trace ağacında bir düğüm.
+- Bir span *etkinse*, içinde yürütülen her iş otomatik olarak onun altına bağlanır.
+
+## Span türleri
+
+Span'lerin transkript görünümünde nasıl işlendiklerini ve nasıl toplandıklarını değiştiren bir türü (`DEFAULT`, `LLM`, `TOOL` ve birkaç başkası) olabilir. Span oluştururken `spanType` / `span_type` geçirin. Her birinin ne zaman kullanılacağı için [Span türleri](/tr/tracing/structure/span-types) sayfasına, `LLM` span'lerinin beklediği öznitelikler için [LLM maliyet izleme](/tr/tracing/cost-tracking) sayfasına bakın.

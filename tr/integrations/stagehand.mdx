@@ -1,0 +1,193 @@
+---
+title: Stagehand gözlemlenebilirliği
+sidebarTitle: Stagehand
+description: "Stagehand çalıştırmalarını izleyin ve tarayıcı oturum kaydını Laminar'daki her act, extract ve LLM çağrısıyla senkronize izleyin."
+---
+
+## Genel bakış
+
+[Stagehand](https://github.com/browserbase/stagehand), [Browserbase](https://browserbase.com/) tarafından geliştirilen bir yapay zeka tarayıcı otomasyonu framework'üdür.
+
+Laminar, Stagehand ile yerel entegrasyon sağlar; yalnızca birkaç satır kodla Stagehand kodunuzu izlemenize olanak tanır.
+
+Laminar gözlemlenebilirliği şunları kaydeder:
+- Kod çalışırken tarayıcı penceresinin tam kaydı.
+- `act`, `extract`, `observe` ve `agent` çağrıları gibi yürütme adımları.
+- Prompt'lar ve yanıtlar dahil tam LLM çağrıları.
+- Yürütme adımlarının LLM maliyeti.
+- Yürütme adımlarının ve LLM çağrılarının gecikmesi.
+
+## Hızlı başlangıç
+
+Aşağıda basit bir Stagehand betiği örneği vardır. Vurgulanan satırlar, Stagehand'i Laminar ile izlemek için gereken satırlardır.
+
+<Tabs>
+<Tab title="Stagehand v3">
+```javascript {2, 4-10, 32}
+import { Stagehand } from '@browserbase/stagehand';
+import { Laminar } from '@lmnr-ai/lmnr';
+import { z } from 'zod';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    stagehand: Stagehand,
+  },
+});
+
+const main = async () => {
+  const stagehand = new Stagehand();
+  await stagehand.init({
+    model: {
+      modelName: 'openai/gpt-4.1-mini',
+      apiKey: process.env.OPENAI_API_KEY,
+    },
+  });
+  const page = stagehand.context.pages()[0];
+  await page.goto('https://laminar.sh');
+  await stagehand.act('go to Laminar pricing page');
+  const pricing = await stagehand.extract(
+    "get the hobby tier pricing",
+    z.object({
+      pricing: z.object({
+        price: z.string(),
+        features: z.array(z.string()),
+      }),
+    }),
+  );
+  await stagehand.close();
+  await Laminar.flush();
+  return pricing;
+};
+
+main().then(console.log).catch(console.error);
+```
+</Tab>
+<Tab title="Stagehand v2">
+```javascript {2, 4-10, 32}
+import { Stagehand } from '@browserbase/stagehand';
+import { Laminar } from '@lmnr-ai/lmnr';
+import { z } from 'zod';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    stagehand: Stagehand,
+  },
+});
+
+const main = async () => {
+  const stagehand = new Stagehand();
+  await stagehand.init({
+    modelName: 'gpt-4.1-mini',
+    modelClientOptions: {
+      apiKey: process.env.OPENAI_API_KEY,
+    },
+  });
+  const page = stagehand.page;
+  await page.goto('https://laminar.sh');
+  await page.act('go to Laminar pricing page');
+  const pricing = await page.extract({
+    instruction: "get the hobby tier pricing",
+    schema: z.object({
+      pricing: z.object({
+        price: z.string(),
+        features: z.array(z.string()),
+      }),
+    }),
+  });
+  await stagehand.close();
+  await Laminar.flush();
+  return pricing;
+};
+
+main().then(console.log).catch(console.error);
+```
+</Tab>
+</Tabs>
+
+### Adım adım kılavuz
+
+<Steps>
+<Step title="Stagehand Browser hızlı başlangıcıyla başlayın">
+
+```sh
+npx create-browser-app@latest
+```
+
+Hızlı başlangıç uygulamasıyla başlamanız istendiğinde "Evet" seçeneğini seçin ve diğer yönergeleri izleyin.
+
+Son olarak yeni oluşturulan dizine gidin ve bağımlılıkları yükleyin.
+
+```sh
+cd YOUR_APP_NAME
+npm install && npm update
+```
+
+</Step>
+<Step title="Laminar'ı yükleyin">
+
+```sh
+npm install @lmnr-ai/lmnr@latest
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+Önce uygulamanızın başında Laminar'ı başlatmamız ve Stagehand modülünü `instrumentModules` öğesine geçirmemiz gerekir.
+
+```javascript
+import { Stagehand } from '@browserbase/stagehand';
+import { Laminar } from '@lmnr-ai/lmnr';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    stagehand: Stagehand,
+  },
+});
+```
+
+</Step>
+<Step title="Stagehand trace'lerini tamamlama">
+
+Stagehand'i bağımsız bir betikte çalıştırıyorsanız, kuyruktaki Stagehand trace'lerini göndermek için `stagehand.close()` ve `Laminar.flush()` çağırdığınızdan emin olun.
+
+```javascript
+await stagehand.close(); // closes the browser and the parent span
+await Laminar.flush(); // sends any remaining spans to Laminar
+```
+
+</Step>
+</Steps>
+
+## Stagehand trace'i örneği
+
+Kod çalışırken tarayıcı penceresinin tüm oturum kaydını, `act` ve `extract` gibi yürütme adımlarıyla birlikte görebilirsiniz. Ayrıca tüm yürütmenin ve her yürütme adımının LLM maliyetini de görebilirsiniz. LLM span'lerinde prompt'u, yanıtı ve model adını görebilirsiniz.
+
+<Frame caption="page.act('go to Laminar blogs page') için örnek bir trace">
+<img width="600" src="/images/traces/stagehand.png" alt="Stagehand örneği" />
+</Frame>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Browser Use" href="/tr/integrations/browser-use">
+    Browser Use ajanlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Playwright" href="/tr/integrations/playwright">
+    Playwright tarayıcı oturumlarını trace'lerinizin yanında kaydedin.
+  </Card>
+  <Card title="Skyvern" href="/tr/integrations/skyvern">
+    Skyvern iş akışlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Kernel" href="/tr/integrations/kernel">
+    Kernel tarayıcılarında çalışan bilgisayar kullanan ajanları izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'sını TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

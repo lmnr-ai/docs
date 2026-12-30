@@ -1,0 +1,157 @@
+---
+title: "Ajan sürümleme: prompt ve araç değişikliklerini izleyin"
+sidebarTitle: Ajan sürümleri
+description: "Laminar trace'lerinizdeki ajanları algılar, sistem prompt'larını ve araçlarını sürümlendirir ve her trace'i onu çalıştıran sürümle etiketler."
+---
+
+Ajan sürümleme, "bu trace'i ajanımın hangi sürümü üretti?" sorusunu yanıtlar. Laminar trace'lerinizdeki her ajanı bulur, sistem prompt'undaki ve araç tanımlarındaki her değişikliği yeni bir sürüm olarak kaydeder ve her trace'i onu çalıştıran sürümle etiketler. Her ajanın sürümlerini, aralarında neyin değiştiğini, her birinin hangi modellerde çalıştığını ve her sürümün ne kadar trafik sunduğunu görmek için proje kenar çubuğunda **Agent versions** öğesini açın.
+
+Trace'lerinizi okuyarak kurulum gerektirmeden çalışır. Kesin sürümler için trace'lerinize bir [release](#bir-release-ekleme) (genellikle git commit SHA'nız) ekleyin. Dağıttığınız her ajan için bunu şiddetle öneririz.
+
+<Note>
+Ajan sürümleme beta aşamasındadır.
+</Note>
+
+<Frame caption="Bu destek ajanının 2. sürümü iki release ile yayımlandı ve iki modelde çalıştı. Sistem prompt'u 1. sürümle karşılaştırılır ve grafik her sürümün kaç trace sunduğunu gösterir.">
+  <img src="/images/agent-versions/agent-versions.png" alt="Bir destek ajanı için Agent versions sayfası: sürüm başına trace grafiği ve modelleri, iki release'i ve 1. sürüme göre sistem prompt farkı ile genişletilmiş 2. sürüm" />
+</Frame>
+
+## Ajanlar ve sürümler
+
+Bir **ajan**, bir sistem prompt'unun açılışını paylaşan LLM çağrıları kümesidir. Laminar her ajanı prompt'undan adlandırır; yeniden adlandırmak için adın yanındaki kalem simgesine tıklayın. Sistem prompt'u olmayan LLM çağrıları bir ajana ait değildir ve [değerlendirmelerden](/tr/evaluations/introduction) ile [playground](/tr/playground) kaynaklı trace'ler sürümlendirilmez.
+
+Bir **sürüm**, ajanın her çalıştırmasında aynı olan sistem prompt'u ve araç tanımları parçasıdır. Kullanıcının adı, getirilen belgeler veya geçerli tarih gibi istekten isteğe değişen metin sürümün parçası değildir; bu yüzden yeni sürüm oluşturmaz. Prompt'u veya bir araç tanımını değiştirin, ajan yeni bir sürüm alır; önceki bir prompt'a dönün, ajan daha önce sahip olduğu sürüme geri döner.
+
+Her sürüm için sayfa şunları gösterir:
+
+- **Modeller**: sürümün çalıştığı her model.
+- **Release'ler**: trace'leriniz bunları taşıdığında bu sürümü yayımlayan release'ler.
+- **Sistem prompt'u** ve **Araçlar**: sürümün metni, önceki sürümle karşılaştırılmış olarak.
+- **Sürüm başına trace'ler**: her sürümün zaman içinde kaç trace sunduğunu gösteren bir grafik.
+
+## Laminar sürümleri nasıl atar
+
+Laminar bir ajanı, trace'lerinin bir release taşıyıp taşımamasına bağlı olarak iki yoldan biriyle sürümlendirir.
+
+### Otomatik, trace'lerden
+
+Release olmadan Laminar sürümleri trace'lerin kendisinden çıkarır: ardışık çalıştırmaların sistem prompt'larını ve araçlarını karşılaştırır ve bir değişiklik kalıcı olduğunda yeni bir sürüm başlatır.
+
+Bu kurulum gerektirmez, ancak bir çıkarımdır. Yeni bir sürüm ancak yeterince trace değişikliği doğruladıktan sonra görünür; bu yüzden düşük trafikli bir ajan sürümleri için bir süre bekleyebilir. İki prompt uzun süre yan yana çalıştığında, örneğin bir kanarya veya birkaç ortamın tek bir projeye gönderim yaptığı durumda, bazı trace'ler yanlış sürüme bağlanabilir. Ayrıca sürümler dağıttığınız koda bağlı değildir.
+
+### Kesin, release'lerden (önerilir)
+
+Span'leriniz bir release taşıdığında Laminar ajanı bunun yerine release'e göre sürümlendirir:
+
+- **Her trace, onu üreten release'in sürümünü alır**; ne zaman çalıştığı veya yanında başka nelerin çalıştığı fark etmez. Kanaryalar, kademeli yayınlar, geri almalar ve tek bir projedeki birkaç ortamın tümü doğru bağlanır.
+- **Yeni sürümler daha hızlı görünür**, bir release'in ilk birkaç trace'inden itibaren.
+- **Her sürüm yayımlandığı release'leri listeler**; böylece bir regresyondan onu getiren commit'e gidebilirsiniz.
+
+Laminar yine de release'ler arasında prompt'ları ve araçları karşılaştırır: sistem prompt'unu veya araç tanımlarını değiştirmeyen bir release aynı sürümde kalır ve önceki bir prompt'u geri getiren bir release o önceki sürümü alır.
+
+Bir ajan, yakın tarihli trace'lerinin neredeyse tamamı bir release taşıdığında release tabanlı sürümlemeye geçer ve orada kalır. O andan itibaren o ajanın release taşımayan trace'leri sürümlendirilmez; bu yüzden ajanın çalıştığı her yerde bir release ayarlayın: her servis, worker ve ortam. Geçişten önceki trace'ler zaten sahip oldukları sürümleri korur.
+
+## Bir release ekleme
+
+Bir release, bir trace'i üreten kodu tanımlar. Laminar SDK'ları bunu her span'e damgalar ve çoğu dağıtım platformu kod değişikliği gerektirmez: SDK commit SHA'sını ortamdan okur.
+
+### Otomatik algılama
+
+`Laminar.initialize()`, bulduğu ilk release'i şu sırayla kullanır:
+
+1. `Laminar.initialize()` çağrısına geçirilen `release` seçeneği.
+2. `LMNR_RELEASE` ortam değişkeni.
+3. Bir dağıtım platformu veya CI değişkeni:
+
+   | Platform | Değişken |
+   | --- | --- |
+   | GitHub Actions | `GITHUB_SHA` |
+   | Sentry | `SENTRY_RELEASE` |
+   | Vercel | `VERCEL_GIT_COMMIT_SHA` |
+   | Render | `RENDER_GIT_COMMIT` |
+   | Railway | `RAILWAY_GIT_COMMIT_SHA` |
+   | Heroku | `HEROKU_BUILD_COMMIT`, ardından `SOURCE_VERSION` |
+   | AWS CodeBuild | `CODEBUILD_RESOLVED_SOURCE_VERSION` |
+   | CircleCI | `CIRCLE_SHA1` |
+   | Google Cloud Run | `K_REVISION` |
+   | Google App Engine | `GAE_DEPLOYMENT_ID` |
+   | Fly.io | `FLY_IMAGE_REF` |
+
+4. Çalışma dizininde veya üst dizinlerinden birinde checkout edilmiş commit; `.git` içinden okunur.
+
+Release algılama `lmnr` 0.8.3 (Python) ve `@lmnr-ai/lmnr` 0.8.53 (TypeScript) ile gelir.
+
+### Release'i açıkça ayarlama
+
+Konteyner imajları genellikle `.git` dizini olmadan ve yukarıdaki değişkenlerden birini ayarlayan bir platformun dışında yayımlanır. Commit SHA'sını derleme zamanında geçirin ve `LMNR_RELEASE` olarak açığa çıkarın:
+
+```dockerfile Dockerfile
+ARG GIT_SHA
+ENV LMNR_RELEASE=$GIT_SHA
+```
+
+```bash
+docker build --build-arg GIT_SHA=$(git rev-parse HEAD) .
+```
+
+Derlemeniz commit'i kodunuza zaten gömüyorsa, örneğin üretilmiş bir sabit olarak, bunun yerine `Laminar.initialize()` çağrısına geçirin:
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import { COMMIT_SHA } from './build-info';
+
+    Laminar.initialize({ release: COMMIT_SHA });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    from build_info import COMMIT_SHA
+
+    Laminar.initialize(release=COMMIT_SHA)
+    ```
+  </Tab>
+</Tabs>
+
+Ne kullanırsanız kullanın, her dağıtımda değişmelidir. `production` gibi bir ortam adı her dağıtımı tek bir release altına koyar.
+
+### Laminar SDK olmadan
+
+Trace'leri kendi OpenTelemetry dışa aktarıcınızla gönderiyorsanız span'lerinize `lmnr.span.release` özniteliğini ayarlayın. Laminar release'i her LLM span'inden okur; bu yüzden yalnızca köke değil her span'e ayarlayın. Bkz. [span öznitelik başvurusu](/tr/tracing/structure/span-attribute-reference#span-biçimi-öznitelikleri).
+
+## Ajan sürümlerini SQL ile sorgulama
+
+Her trace, içinde çalışan ajan sürümlerini [`traces` tablosunun](/tr/platform/sql-editor#traces) `agent_versions` sütununda taşır; ajan, sürüm ve model başına bir öğe. Trace'leri sürüme veya modele göre ayırmak için `ARRAY JOIN` kullanın:
+
+```sql
+SELECT v.version_hash AS version, v.model AS model, count() AS traces
+FROM traces
+ARRAY JOIN agent_versions AS v
+WHERE start_time > now() - INTERVAL 7 DAY
+GROUP BY version, model
+ORDER BY traces DESC
+```
+
+<Note>
+[Kendi sunucunuzda barındırılan](/tr/self-hosting/overview) bir kurulumda ajan sürümleme varsayılan olarak kapalıdır. Açmak için app-server ve app-server consumer ortamında `AGENT_VERSIONING_ENABLED=true` ayarlayın. Ajan adları sunucunun `LLM_PROVIDER` ve `LLM_API_KEY` değerleriyle üretilir; bunlar yoksa ajanlar siz yeniden adlandırana kadar **Unnamed agent** olarak görünür.
+</Note>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Bir sürümün çalıştırmalarını transkript olarak okuyun.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Trace'leriniz genelinde sonuçları ve hataları izleyin.
+  </Card>
+  <Card title="Görev çıkarma" href="/tr/tracing/task-extraction">
+    Her çalıştırmadan ne yapmasının istendiğini görün.
+  </Card>
+  <Card title="SQL düzenleyici" href="/tr/platform/sql-editor">
+    Trace'leri, sürümleri ve sinyal olaylarını sorgulayın.
+  </Card>
+</CardGroup>

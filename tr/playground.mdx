@@ -1,0 +1,98 @@
+---
+title: Playground
+---
+
+Playground, prompt'lar, modeller ve araçlarla deneme yapmak için etkileşimli bir sanal alandır. Sıfırdan başlayabilir veya doğrudan izlenen span'lerden açabilirsiniz.
+
+## Neler yapabilirsiniz
+
+- **Prompt denemeleri**: Prompt varyasyonlarını ve girdileri anında sonuçlarla test edin.
+- **Span'lerden açma**: Herhangi bir LLM span'inden **Experiment in playground** ile tam yapılandırmayı yeniden üretin.
+- **Araç entegrasyonu**: Modellerin çağırabileceği özel araçları yapılandırın ve test edin.
+- **Oturum geçmişi**: Geçmiş çalıştırmaları tam bağlamla inceleyin ve yeniden oynatın.
+
+<div style={{ borderRadius: '8px', overflow: 'hidden' }}>
+    <img src="/images/playground/playground.png" alt="Laminar Playground arayüzü" style={{ margin: '0px' }}/>
+</div>
+
+Playground'a erişmek için:
+1. Laminar dashboard'unda **playgrounds** bölümünü açın ve **Playground**'a tıklayın.
+2. Bir profil ve model seçip denemeye başlayın veya doğrudan bir span'den açın.
+
+## Modeller LLM profillerinden gelir
+
+Model seçici, çalışma alanınızın [LLM profillerinden](/tr/platform/llm-profiles) oluşturulur: her profil için bir alt menü, o profilin sunduğu modelleri listeler. Yerleşik bir katalog yoktur; bir model, bir profil onu listeliyor ve kimlik bilgilerini tutuyorsa burada kullanılabilir. Hiç profili olmayan bir çalışma alanı, seçicinin yerinde **No LLM profiles configured** gösterir ve çalışma alanı ayarlarına bir bağlantı sunar.
+
+## Sıfırdan başlama
+
+- Hızlı yinelemek için yeni bir playground oluşturun.
+- İstek gönderin, yanıtları görün ve çıktıları yan yana karşılaştırın.
+- Daha sonra dönmek için sürümleri kaydedin.
+
+## Bir span'den başlama
+
+Herhangi bir LLM span'inde span adının yanındaki eylemler menüsünü açın ve **Experiment in playground**'a tıklayın. Playground şunları devralır:
+
+- **Model ayarları** (model, temperature, token limitleri, thinking token'ları)
+- **Görseller** ve girdi biçimlendirmesi
+- **Araçlar** ve araç yapılandırması
+- **Sistem prompt'ları** ve mesaj geçmişi
+
+Bu, karmaşık istekleri yeniden oluşturma ihtiyacını ortadan kaldırır; hemen düzenleyip yeniden çalıştırabilirsiniz.
+
+<div style={{ borderRadius: '8px', overflow: 'hidden' }}>
+    <img src="/images/playground/playground-from-span.png" alt="İzlenen bir span'den açılmış playground" style={{ margin: '0px' }}/>
+</div>
+
+## Araçlar
+
+Modellerin bir oturum sırasında işlev çağırabilmesi için araç ekleyin. Araçlar, işlev adları, açıklamalar ve parametre şemalarıyla JSON olarak tanımlanır; araçlara ne zaman izin verileceğini seçin (`none`, `auto`, `required` veya belirli bir işlev).
+
+<div style={{ borderRadius: '8px', overflow: 'hidden' }}>
+    <img src="/images/playground/tools.png" alt="Laminar Playground araçları" style={{ margin: '0px' }}/>
+</div>
+
+**Örnek araç yapılandırması**
+
+```json
+{
+  "searchDatabase": {
+    "description": "Search for information in the company database",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "description": "Search query or keywords" },
+        "category": {
+          "type": "string",
+          "enum": ["users", "orders", "products"],
+          "description": "Database category to search"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum number of results to return",
+          "default": 10
+        }
+      },
+      "required": ["query", "category"]
+    }
+  }
+}
+```
+
+Araç seçimi seçenekleri hakkında daha fazla bilgi için [AI SDK belgelerine](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling#tool-choice) bakın.
+
+## Geçmiş
+
+Her playground çalıştırması kaydedilir. **History** sekmesi şunları gösterir:
+
+- Tam konuşmalar (prompt'lar ve yanıtlar)
+- Model yapılandırmaları (model, temperature, token'lar vb.)
+- Girdi ve çıktılarıyla araç çağrıları
+- Performans metrikleri (gecikme, token, maliyet)
+- Her çalıştırmanın zaman damgası
+
+<div style={{ borderRadius: '8px', overflow: 'hidden' }}>
+    <img src="/images/playground/history.png" alt="Laminar Playground geçmişi" style={{ margin: '0px' }}/>
+</div>
+
+İncelemek, karşılaştırmak veya yeni denemeler için çoğaltmak üzere geçmiş bir çalıştırmayı açın.

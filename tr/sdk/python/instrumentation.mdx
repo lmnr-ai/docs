@@ -1,0 +1,88 @@
+---
+title: Python enstrümantasyonu
+---
+
+## Laminar.initialize(...)
+
+Laminar izlemesini ve otomatik enstrümantasyonu başlatır.
+
+**Parametreler:**
+
+| Ad | Tür | Varsayılan | Açıklama |
+|------|------|---------|-------------|
+| `project_api_key` | `str` | `None` | Proje API anahtarı (varsayılan olarak `LMNR_PROJECT_API_KEY`) |
+| `base_url` | `str` | `https://api.lmnr.ai` | Temel URL |
+| `base_http_url` | `str` | `None` | OTLP HTTP temel URL'si |
+| `http_port` | `int` | `443` | OTLP HTTP portu |
+| `grpc_port` | `int` | `8443` | OTLP gRPC portu |
+| `instruments` | `set[Instruments]` | `None` | Yalnızca bu enstrümanları etkinleştirir |
+| `disabled_instruments` | `set[Instruments]` | `None` | Bu enstrümanları devre dışı bırakır |
+| `disable_batch` | `bool` | `False` | Toplu span işlemcisini devre dışı bırakır |
+| `max_export_batch_size` | `int` &#124; `None` | `None` | Toplu boyut (`None` olduğunda varsayılan `64`) |
+| `flush_by_size` | `bool` | `False` | Yükü `max_export_batch_size_bytes` değerini aşacaksa bir toplu işi de flush eder. Bkz. [Toplu gönderme](/tr/sdk/batching) |
+| `max_export_batch_size_bytes` | `int` &#124; `None` | `None` | Toplu iş başına yaklaşık en fazla bayt (varsayılan 32 MiB). Yalnızca `flush_by_size` True olduğunda kullanılır |
+| `export_timeout_seconds` | `int` &#124; `None` | `None` | Dışa aktarma zaman aşımı (`None` olduğunda varsayılan `30`) |
+| `set_global_tracer_provider` | `bool` | `True` | Genel OTEL tracer sağlayıcısını ayarlar |
+| `otel_logger_level` | `int` | `logging.ERROR` | OTEL günlük düzeyi |
+| `session_recording_options` | `SessionRecordingOptions` | `None` | Tarayıcı oturum kaydı seçenekleri |
+| `instrument_options` | `InstrumentOptions` | `None` | Entegrasyon adına göre anahtarlanmış, enstrümantasyon başına seçenekler. [LangChain and LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın |
+| `force_http` | `bool` | `False` | OTLP HTTP dışa aktarıcısını zorlar |
+| `metadata` | `dict[str, AttributeValue]` | `None` | Genel trace meta verisi |
+| `release` | `str` &#124; `None` | `None` | Her span'e damgalanan release, genellikle git commit SHA'sı. `None` olduğunda `LMNR_RELEASE`'ten, ardından dağıtım platformu değişkenlerinden, ardından `.git`'ten okunur. Bkz. [Ajan sürümleri](/tr/tracing/agent-versions#bir-release-ekleme) |
+
+**Dönüş:** `None`
+
+## Instruments
+
+Kullanılabilir otomatik enstrümantasyonların enum'u.
+
+```python
+from lmnr import Laminar, Instruments
+
+# Enable only specific instruments
+Laminar.initialize(
+    instruments={Instruments.OPENAI, Instruments.ANTHROPIC}
+)
+
+# Disable specific instruments
+Laminar.initialize(
+    disabled_instruments={Instruments.LANGCHAIN}
+)
+```
+
+**Kullanılabilir enstrümanlar:**
+`ALEPHALPHA`, `ANTHROPIC`, `BEDROCK`, `BROWSER_USE`, `BROWSER_USE_SESSION`, `BUBUS`, `CHROMA`, `CLAUDE_AGENT`, `COHERE`, `CREWAI`, `CUA_AGENT`, `CUA_COMPUTER`, `GOOGLE_GENAI`, `GROQ`, `HAYSTACK`, `KERNEL`, `LANCEDB`, `LANGCHAIN`, `LANGGRAPH`, `LITELLM`, `LLAMA_INDEX`, `MARQO`, `MCP`, `MILVUS`, `MISTRAL`, `OLLAMA`, `OPENAI`, `OPENHANDS`, `OPENTELEMETRY`, `PATCHRIGHT`, `PINECONE`, `PLAYWRIGHT`, `QDRANT`, `REPLICATE`, `SAGEMAKER`, `SKYVERN`, `TOGETHER`, `TRANSFORMERS`, `VERTEXAI`, `WATSONX`, `WEAVIATE`.
+
+---
+
+## InstrumentOptions
+
+Tek tek entegrasyonların ne kaydettiğini değiştirir. Her seçeneğin ayrıca bir `LMNR_<INTEGRATION>_<OPTION>` ortam değişkeni vardır. Kullanılabilir seçenekler için [LangChain and LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın.
+
+```python
+from lmnr import Laminar
+
+Laminar.initialize(
+    instrument_options={
+        "langchain": {"record_metadata": True},
+        "langgraph": {"record_graph": False},
+        "temporal": {"record_activity_args": False},
+    },
+)
+```
+
+---
+
+## SessionRecordingOptions
+
+Tarayıcı oturum kaydı yapılandırması.
+
+```python
+from lmnr import SessionRecordingOptions, MaskInputOptions
+
+options = SessionRecordingOptions(
+    mask_input_options=MaskInputOptions(...)
+)
+
+Laminar.initialize(session_recording_options=options)
+```

@@ -1,0 +1,628 @@
+---
+title: İstemci
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-laminar-client">LaminarClient</Heading>
+
+    Laminar API işlemleri için HTTP istemcisi.
+
+    ```typescript
+    import { LaminarClient } from '@lmnr-ai/lmnr';
+
+    const client = new LaminarClient({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    });
+
+    // Tag a completed trace
+    await client.tags.tag(traceId, ['user-feedback-positive']);
+    ```
+
+    **Oluşturucu parametreleri:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `projectApiKey` | `string` | `LMNR_PROJECT_API_KEY` env | API anahtarı |
+    | `baseUrl` | `string` | `https://api.lmnr.ai` | API temel URL'si |
+    | `port` | `number` | `443` | API portu |
+
+    **Kaynaklar:**
+
+    <Heading level={3} id="ts-client-tags-tag">client.tags.tag(traceId, tags)</Heading>
+
+    Tamamlanmış bir trace'e etiket ekler.
+
+    ```typescript
+    await client.tags.tag('trace-uuid', ['positive-feedback', 'resolved']);
+    ```
+
+    **Örnek: Bir trace kimliğini yakalayın ve sonra etiketleyin**
+
+    ```typescript
+    import { Laminar, LaminarClient, observe } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize();
+    const client = new LaminarClient();
+
+    const traceId = await observe({ name: 'chat_completion' }, async () => {
+      // ... your work ...
+      return Laminar.getTraceId();
+    });
+
+    await Laminar.flush();
+
+    if (traceId) {
+      await client.tags.tag(traceId, 'good');
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `traceId` | `string` | - | Trace UUID |
+    | `tags` | `string[]` &#124; `string` | - | Eklenecek etiket(ler) |
+
+    **Dönüş:** `Promise<any>`
+
+    **Not:** Trace'in var olduğundan emin olmak için `Laminar.flush()` sonrasında çağırın.
+
+    ---
+
+    <Heading level={3} id="ts-client-traces-push-metadata">client.traces.pushMetadata(traceId, metadata)</Heading>
+
+    Bitmiş bir trace'e bir meta veri yaması gönderir. Yama, sunucu tarafında trace'in mevcut meta verisine sığ birleştirilir. Trace bittikten sonra hesapladığınız sonradan gelen sinyaller (kalite puanları, gözden geçiren notları, düzenleme sayıları) için kullanın.
+
+    ```typescript
+    import { Laminar, LaminarClient, observe } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize();
+    const client = new LaminarClient();
+
+    const traceId = await observe({ name: 'chat_completion' }, async () => {
+      // ... your work ...
+      return Laminar.getTraceId();
+    });
+
+    await Laminar.flush();
+
+    if (traceId) {
+      await client.traces.pushMetadata(traceId, {
+        score: 0.85,
+        reviewer: 'alice',
+        editsMade: 2,
+      });
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `traceId` | `string` | - | Trace UUID veya 32 karakterlik OTel hex trace kimliği |
+    | `metadata` | `Record<string, unknown>` | - | Mevcut trace meta verisine birleştirilen yama. Boş olmamalıdır |
+
+    **Dönüş:** `Promise<void>`
+
+    **Not:** Trace'in var olduğundan emin olmak için `Laminar.flush()` sonrasında çağırın. İşleme anında trace bulunamazsa çağrı bir uyarı kaydeder ve hata fırlatmadan döner. Yama, trace'in `numSpans` değerini 1 artırır (yamayı taşıyan sanal span), ancak `endTime`, token'lar, maliyet, üst span, etiketler veya span adlarını değiştirmez.
+
+    ---
+
+    <Heading level={3} id="ts-client-rollout-sessions">client.rolloutSessions</Heading>
+
+    Debugger oturumu yönetimi. SDK ve `lmnr-cli` bunları bir [debugger](/tr/debugger/introduction) çalıştırması sırasında sizin için çağırır; yalnızca bir hata ayıklama oturumuna kendiniz betik yazdığınızda doğrudan kullanın. Kaynak, geriye dönük uyumluluk için `rollout` adını korur ve debugger arayüzünde gördüğünüz oturumun aynısıdır.
+
+    ```typescript
+    const projectId = await client.rolloutSessions.register({
+      sessionId: 'session-uuid',
+      name: 'checkout-agent',
+    });
+
+    await client.rolloutSessions.addBlock({
+      sessionId: 'session-uuid',
+      type: 'text',
+      content: { text: 'Planner skipped the inventory check.' },
+    });
+    ```
+
+    <Heading level={3} id="ts-client-rollout-sessions-register">client.rolloutSessions.register(options)</Heading>
+
+    Arayüzde görünmesi için bir hata ayıklama oturumunu idempotent olarak oluşturur (upsert). `name` atlanırsa başka yerde ayarlanmış bir adın üzerine asla yazılmaz.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.sessionId` | `string` | - | Hata ayıklama oturumu kimliği (UUID) |
+    | `options.name` | `string` | - | İsteğe bağlı oturum adı |
+
+    **Dönüş:** `Promise<string | null>`: API anahtarından çözülen proje kimliği veya yanıt ayrıştırılamazsa `null`.
+
+    ---
+
+    <Heading level={3} id="ts-client-rollout-sessions-add-block">client.rolloutSessions.addBlock(options)</Heading>
+
+    Bir hata ayıklama oturumuna bir blok ekler. `trace` ve `evaluation` blokları alma sırasında arka uç tarafından yazılır, bu yüzden olağan kullanım bir `text` bloğudur: oturuma bağlı bağımsız bir not, `lmnr-cli debug session add-note` komutunun gönderdiği şeyin aynısı.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.sessionId` | `string` | - | Hata ayıklama oturumu kimliği (UUID) |
+    | `options.type` | `SessionBlockType` | - | Blok türü, bkz. [SessionBlock](/tr/sdk/typescript/types#sessionblock) |
+    | `options.content` | `SessionBlockContent` | - | Türe özgü yük, örneğin bir `text` bloğu için `{ text }` |
+    | `options.failOnNotFound` | `boolean` | `false` | Uyarı kaydetmek yerine bilinmeyen oturumda hata fırlatır |
+    | `options.signal` | `AbortSignal` | - | İstek için iptal sinyali |
+
+    **Dönüş:** `Promise<string | null>`: oluşturulan blok kimliği veya oturum bulunamadıysa ya da yanıt ayrıştırılamazsa `null`.
+
+    ---
+
+    <Heading level={3} id="ts-client-rollout-sessions-list-blocks">client.rolloutSessions.listBlocks(options)</Heading>
+
+    Bir hata ayıklama oturumunun bloklarını oluşturma sırasıyla listeler; debugger arayüzünün işlediği verinin aynısıdır.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.sessionId` | `string` | - | Hata ayıklama oturumu kimliği (UUID) |
+
+    **Dönüş:** `Promise<SessionBlock[]>`
+
+    ---
+
+    <Heading level={3} id="ts-client-rollout-sessions-delete">client.rolloutSessions.delete(options)</Heading>
+
+    Bir hata ayıklama oturumunu siler.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.sessionId` | `string` | - | Hata ayıklama oturumu kimliği (UUID) |
+
+    **Dönüş:** `Promise<void>`
+
+    **Not:** `client.rolloutSessions.cache(...)` de vardır. Enstrümantasyonların bir [önbellekli yeniden oynatma](/tr/debugger/caching) sırasında çağırdığı yeniden oynatma önbelleği aramasıdır ve doğrudan çağrılması amaçlanmaz.
+
+    `client.rolloutSessions.setName(...)` yalnızca `lmnr-cli` kullanıcı kimlik doğrulamasıyla çalışır ve proje API anahtarıyla oluşturulmuş bir istemci için 404 döndürür. Bir oturumu proje API anahtarıyla adlandırmak veya yeniden adlandırmak için `register` çağrısını bir `name` ile yapın.
+
+    ---
+
+    <Heading level={3} id="ts-client-datasets">client.datasets</Heading>
+
+    Veri kümesi işlemleri.
+
+    ```typescript
+    // List datasets
+    const datasets = await client.datasets.listDatasets();
+
+    // Get by name
+    const dataset = await client.datasets.getDatasetByName('my-dataset');
+
+    // Push datapoints
+    await client.datasets.push({
+      name: 'my-dataset',
+      points: [{ data: { query: 'test' }, target: { answer: '42' } }],
+      createDataset: true,
+    });
+
+    // Pull datapoints
+    const points = await client.datasets.pull({
+      name: 'my-dataset',
+      limit: 100,
+    });
+    ```
+
+    <Heading level={3} id="ts-client-datasets-list-datasets">client.datasets.listDatasets()</Heading>
+
+    **Dönüş:** `Promise<Dataset[]>`
+
+    ---
+
+    <Heading level={3} id="ts-client-datasets-get-dataset-by-name">client.datasets.getDatasetByName(name)</Heading>
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | - | Veri kümesi adı |
+
+    **Dönüş:** `Promise<Dataset[]>`
+
+    ---
+
+    <Heading level={3} id="ts-client-datasets-pull">client.datasets.pull(options)</Heading>
+
+    Bir veri kümesinden veri noktalarını çeker.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.name` | `string` | - | Veri kümesi adı |
+    | `options.id` | `string` | - | Veri kümesi kimliği |
+    | `options.limit` | `number` | `100` | En fazla veri noktası |
+    | `options.offset` | `number` | `0` | Sayfalama ofseti |
+
+    **Dönüş:** `Promise<GetDatapointsResponse<D, T>>`
+
+    ---
+
+    <Heading level={3} id="ts-client-datasets-push">client.datasets.push(options)</Heading>
+
+    Bir veri kümesine veri noktaları gönderir.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.points` | `Datapoint<D, T>[]` | - | Gönderilecek veri noktaları |
+    | `options.name` | `string` | - | Veri kümesi adı |
+    | `options.id` | `string` | - | Veri kümesi kimliği |
+    | `options.batchSize` | `number` | `100` | Toplu gönderim boyutu |
+    | `options.createDataset` | `boolean` | `false` | Yoksa veri kümesini oluşturur |
+
+    Her nokta `taskId` ayarlayabilir. Yoksa veri noktasının görev kimliği kendi kimliğine varsayılan olur; veri kümesinde başka bir veri noktası tarafından zaten kullanılan bir görev kimliği `<taskId>#2`, `#3` vb. olarak yeniden adlandırılır.
+
+    **Dönüş:** `Promise<PushDatapointsResponse | undefined>`
+
+    ---
+
+    <Heading level={3} id="ts-client-evals">client.evals</Heading>
+
+    Değerlendirme işlemleri.
+
+    ```typescript
+    // Initialize evaluation
+    const eval = await client.evals.init('my-eval', 'default-group');
+
+    // Create datapoint
+    await client.evals.createDatapoint({
+      evalId: eval.id,
+      data: { query: 'test' },
+      target: { answer: '42' },
+    });
+    ```
+
+    <Heading level={3} id="ts-client-evals-init">client.evals.init(name?, groupName?, metadata?)</Heading>
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | - | Değerlendirme adı |
+    | `groupName` | `string` | - | Grup adı |
+    | `metadata` | `Record<string, any>` | - | Değerlendirme meta verisi |
+
+    **Dönüş:** `Promise<InitEvaluationResponse>`
+
+    ---
+
+    <Heading level={3} id="ts-client-evals-create-datapoint">client.evals.createDatapoint(options)</Heading>
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.evalId` | `string` | - | Değerlendirme UUID |
+    | `options.data` | `any` | - | Girdi verisi |
+    | `options.target` | `any` | - | Hedef/beklenen çıktı |
+    | `options.metadata` | `Record<string, any>` | - | Veri noktası meta verisi |
+    | `options.index` | `number` | - | Veri kümesi dizini |
+    | `options.traceId` | `string` | - | Trace UUID |
+    | `options.taskId` | `string` | - | Görevin her Trial'ı tarafından paylaşılan görev kimliği (sunucu `index` değerine varsayılan olur) |
+
+    **Dönüş:** `Promise<string>`
+
+    ---
+
+    <Heading level={3} id="ts-client-evaluators-score">client.evaluators.score(options)</Heading>
+
+    Bir trace veya span'e değerlendirici puanı ekler.
+
+    ```typescript
+    await client.evaluators.score({
+      name: 'quality',
+      score: 0.95,
+      traceId: 'trace-uuid',
+    });
+    ```
+
+    **Parametreler:**
+
+    `traceId` veya `spanId` değerlerinden tam olarak birini geçirin.
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.name` | `string` | - | Değerlendirici adı |
+    | `options.score` | `number` | - | Puan değeri |
+    | `options.metadata` | `Record<string, any>` | - | Puan meta verisi |
+    | `options.traceId` | `string` | - | Trace UUID |
+    | `options.spanId` | `string` | - | Span UUID |
+
+    **Dönüş:** `Promise<void>`
+
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-laminar-client">LaminarClient</Heading>
+
+    Laminar API işlemleri için eşzamanlı HTTP istemcisi.
+
+    ```python
+    from lmnr import LaminarClient
+
+    client = LaminarClient()
+
+    # Tag a completed trace
+    client.tags.tag(trace_id, ["user-feedback-positive"])
+    ```
+
+    **Oluşturucu parametreleri:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `project_api_key` | `str` | `LMNR_PROJECT_API_KEY` env | API anahtarı |
+    | `base_url` | `str` | `https://api.lmnr.ai` | API temel URL'si |
+    | `port` | `int` | URL'den | API portu |
+    | `timeout` | `int` | `3600` | İstek zaman aşımı (saniye) |
+
+    **Kaynaklar:**
+
+    <Heading level={3} id="py-client-tags-tag">client.tags.tag(trace_id, tags)</Heading>
+
+    Tamamlanmış bir trace'e etiket ekler.
+
+    ```python
+    from lmnr import Laminar, LaminarClient, observe
+
+    Laminar.initialize()
+    client = LaminarClient()
+
+    @observe()
+    def my_trace():
+        return Laminar.get_trace_id()
+
+    trace_id = my_trace()
+    Laminar.flush()
+
+    if trace_id:
+        client.tags.tag(trace_id, ["user-feedback-positive"])
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `trace_id` | `str` &#124; `int` &#124; `uuid.UUID` | - | Trace tanımlayıcısı |
+    | `tags` | `list[str]` &#124; `str` | - | Eklenecek etiket(ler) |
+
+    **Dönüş:** `list[dict]` (404 durumunda `[]` döndürür)
+
+    **Not:** Trace bittikten sonra çağırın (kısa ömürlü betikler için `Laminar.flush()` kullanın).
+
+    ---
+
+    <Heading level={3} id="py-client-traces-push-metadata">client.traces.push_metadata(trace_id, metadata)</Heading>
+
+    Bitmiş bir trace'e bir meta veri yaması gönderir. Yama, sunucu tarafında trace'in mevcut meta verisine sığ birleştirilir. Trace bittikten sonra hesapladığınız sonradan gelen sinyaller (kalite puanları, gözden geçiren notları, düzenleme sayıları) için kullanın.
+
+    ```python
+    from lmnr import Laminar, LaminarClient, observe
+
+    Laminar.initialize()
+    client = LaminarClient()
+
+    @observe(name="chat_completion")
+    def chat_completion():
+        # ... your work ...
+        return Laminar.get_trace_id()
+
+    trace_id = chat_completion()
+    Laminar.flush()
+
+    if trace_id:
+        client.traces.push_metadata(
+            trace_id,
+            {"score": 0.85, "reviewer": "alice", "edits_made": 2},
+        )
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `trace_id` | `str` &#124; `int` &#124; `uuid.UUID` | - | Trace tanımlayıcısı |
+    | `metadata` | `dict[str, Any]` | - | Mevcut trace meta verisine birleştirilen yama. Boş olmamalıdır |
+
+    **Dönüş:** `None`
+
+    **Not:** Trace bittikten sonra çağırın (kısa ömürlü betikler için `Laminar.flush()` kullanın). İşleme anında trace bulunamazsa çağrı bir uyarı kaydeder ve hata fırlatmadan döner. Yama, trace'in `num_spans` değerini 1 artırır (yamayı taşıyan sanal span), ancak `end_time`, token'lar, maliyet, üst span, etiketler veya span adlarını değiştirmez. Eşzamansız istemci aynı yöntemi `await client.traces.push_metadata(...)` olarak sunar.
+
+    ---
+
+    <Heading level={3} id="py-client-rollout-sessions">client.rollout_sessions</Heading>
+
+    Debugger oturumu yönetimi. SDK ve `lmnr-cli` bunları bir [debugger](/tr/debugger/introduction) çalıştırması sırasında sizin için çağırır; yalnızca bir hata ayıklama oturumuna kendiniz betik yazdığınızda doğrudan kullanın. Kaynak, geriye dönük uyumluluk için `rollout` adını korur ve debugger arayüzünde gördüğünüz oturumun aynısıdır.
+
+    ```python
+    project_id = client.rollout_sessions.register("session-uuid", name="checkout-agent")
+
+    client.rollout_sessions.add_block(
+        "session-uuid",
+        type="text",
+        content={"text": "Planner skipped the inventory check."},
+    )
+    ```
+
+    <Heading level={3} id="py-client-rollout-sessions-register">client.rollout_sessions.register(session_id, name=None)</Heading>
+
+    Arayüzde görünmesi için bir hata ayıklama oturumunu idempotent olarak oluşturur (upsert). `name` atlanırsa başka yerde ayarlanmış bir adın üzerine asla yazılmaz.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `session_id` | `uuid.UUID` &#124; `str` | - | Hata ayıklama oturumu kimliği (UUID) |
+    | `name` | `str` &#124; `None` | `None` | İsteğe bağlı oturum adı |
+
+    **Dönüş:** `str | None`: API anahtarından çözülen proje kimliği veya yanıt ayrıştırılamazsa `None`.
+
+    ---
+
+    <Heading level={3} id="py-client-rollout-sessions-add-block">client.rollout_sessions.add_block(session_id, type, content, fail_on_not_found=False)</Heading>
+
+    Bir hata ayıklama oturumuna bir blok ekler. `trace` ve `evaluation` blokları alma sırasında arka uç tarafından yazılır, bu yüzden olağan kullanım bir `text` bloğudur: oturuma bağlı bağımsız bir not, `lmnr-cli debug session add-note` komutunun gönderdiği şeyin aynısı.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `session_id` | `uuid.UUID` &#124; `str` | - | Hata ayıklama oturumu kimliği (UUID) |
+    | `type` | `SessionBlockType` | - | Blok türü, bkz. [SessionBlock](/tr/sdk/python/types#sessionblock) |
+    | `content` | `SessionBlockContent` | - | Türe özgü yük, örneğin bir `text` bloğu için `{"text": ...}` |
+    | `fail_on_not_found` | `bool` | `False` | Uyarı kaydetmek yerine bilinmeyen oturumda hata fırlatır |
+
+    **Dönüş:** `str | None`: oluşturulan blok kimliği veya oturum bulunamadıysa ya da yanıt ayrıştırılamazsa `None`.
+
+    ---
+
+    <Heading level={3} id="py-client-rollout-sessions-list-blocks">client.rollout_sessions.list_blocks(session_id)</Heading>
+
+    Bir hata ayıklama oturumunun bloklarını oluşturma sırasıyla listeler; debugger arayüzünün işlediği verinin aynısıdır.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `session_id` | `uuid.UUID` &#124; `str` | - | Hata ayıklama oturumu kimliği (UUID) |
+
+    **Dönüş:** `list[SessionBlock]`
+
+    ---
+
+    <Heading level={3} id="py-client-rollout-sessions-delete">client.rollout_sessions.delete(session_id)</Heading>
+
+    Bir hata ayıklama oturumunu siler.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `session_id` | `uuid.UUID` &#124; `str` | - | Hata ayıklama oturumu kimliği (UUID) |
+
+    **Dönüş:** `None`
+
+    **Not:** `AsyncLaminarClient.rollout_sessions` aynı yöntemleri await edilebilir olarak sunar. `rollout_sessions.cache(...)` de vardır. Enstrümantasyonların bir [önbellekli yeniden oynatma](/tr/debugger/caching) sırasında çağırdığı yeniden oynatma önbelleği aramasıdır ve doğrudan çağrılması amaçlanmaz.
+
+    ---
+
+    <Heading level={3} id="py-client-close">client.close()</Heading>
+
+    Alttaki HTTP istemcisini kapatır.
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={3} id="py-client-datasets-pull">client.datasets.pull(name=None, id=None, limit=100, offset=0)</Heading>
+
+    Bir veri kümesinden veri noktalarını çeker.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | `None` | Veri kümesi adı |
+    | `id` | `uuid.UUID` | `None` | Veri kümesi kimliği |
+    | `limit` | `int` | `100` | En fazla veri noktası |
+    | `offset` | `int` | `0` | Sayfalama ofseti |
+
+    **Dönüş:** `GetDatapointsResponse`
+
+    ---
+
+    <Heading level={3} id="py-client-datasets-push">client.datasets.push(points, name=None, id=None, batch_size=100, create_dataset=False)</Heading>
+
+    Bir veri kümesine veri noktaları gönderir.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `points` | `list[Datapoint]` | - | Gönderilecek veri noktaları |
+    | `name` | `str` | `None` | Veri kümesi adı |
+    | `id` | `uuid.UUID` | `None` | Veri kümesi kimliği |
+    | `batch_size` | `int` | `100` | Toplu gönderim boyutu |
+    | `create_dataset` | `bool` | `False` | Yoksa veri kümesini oluşturur |
+
+    Her nokta `task_id` (veya `taskId`) ayarlayabilir. Yoksa veri noktasının görev kimliği kendi kimliğine varsayılan olur; veri kümesinde başka bir veri noktası tarafından zaten kullanılan bir görev kimliği `<task_id>#2`, `#3` vb. olarak yeniden adlandırılır.
+
+    **Dönüş:** `PushDatapointsResponse | None`
+
+    ---
+
+    <Heading level={3} id="py-client-evals-init">client.evals.init(name=None, group_name=None, metadata=None)</Heading>
+
+    Bir değerlendirmeyi başlatır.
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | `None` | Değerlendirme adı |
+    | `group_name` | `str` | `None` | Grup adı |
+    | `metadata` | `dict` | `None` | Değerlendirme meta verisi |
+
+    **Dönüş:** `InitEvaluationResponse`
+
+    ---
+
+    <Heading level={3} id="py-client-evaluators-score">client.evaluators.score(...)</Heading>
+
+    Bir trace veya span için bir puan oluşturur.
+
+    **Parametreler:**
+
+    `trace_id` veya `span_id` değerlerinden tam olarak birini geçirin.
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | - | Değerlendirici adı |
+    | `score` | `float` | - | Puan değeri |
+    | `trace_id` | `str` &#124; `int` &#124; `uuid.UUID` | `None` | Trace tanımlayıcısı |
+    | `span_id` | `str` &#124; `int` &#124; `uuid.UUID` | `None` | Span tanımlayıcısı |
+    | `metadata` | `dict` | `None` | Puan meta verisi |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-async-laminar-client">AsyncLaminarClient</Heading>
+
+    `LaminarClient`'ın eşzamansız çeşidi.
+
+    ```python
+    from lmnr import AsyncLaminarClient
+
+    client = AsyncLaminarClient()
+    await client.tags.tag(trace_id, ["feedback"])
+    await client.close()
+    ```
+
+    **Oluşturucu parametreleri:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `project_api_key` | `str` | `None` | API anahtarı (`LMNR_PROJECT_API_KEY` değerine varsayılan olur) |
+    | `base_url` | `str` | `None` | API temel URL'si (`LMNR_BASE_URL` veya `https://api.lmnr.ai` değerine varsayılan olur) |
+    | `port` | `int` | `None` | API portu (`443` değerine varsayılan olur) |
+    | `timeout` | `int` | `3600` | İstek zaman aşımı (saniye) |
+
+    <Heading level={3} id="py-async-client-close">await client.close()</Heading>
+
+    **Dönüş:** `None`
+  </Tab>
+</Tabs>

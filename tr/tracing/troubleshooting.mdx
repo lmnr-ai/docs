@@ -1,0 +1,397 @@
+---
+title: Sorun giderme
+---
+
+## JS otomatik enstrümantasyonum çalışmıyor.
+
+### Sorun
+
+JavaScript kodumu Laminar ile enstrümante ettim ve Laminar arayüzünde elle oluşturulan span'leri görebiliyorum, ancak otomatik enstrümante edilen span'leri görmüyorum.
+
+### Neden
+
+Laminar otomatik enstrümantasyonları OpenTelemetry'nin otomatik enstrümantasyonlarına dayanır
+ve `commonjs` modülleri için optimize edilmiştir.
+
+### Çözüm
+
+<Steps>
+<Step title="`instrumentModules` geçirdiğinizden emin olun">
+
+İhtiyacınız olan modülleri enstrümante etmek için `instrumentModules` seçeneği gereklidir.
+
+```javascript {7-11}
+import { Laminar } from '@lmnr-ai/lmnr';
+import { OpenAI } from 'openai';
+import Anthropic from '@anthropic-ai/sdk';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    OpenAI: OpenAI,
+    anthropic: Anthropic,
+    // ... other modules you want to instrument
+  }
+});
+```
+
+Bu sorununuzu çözmediyse sonraki adımlarla devam edin.
+</Step>
+
+<Step title="ESM modülleri kullanıp kullanmadığınızı kontrol edin">
+
+Node sürümleri, paketleyiciler ve TypeScript derleyicileri arasındaki farklar nedeniyle ESM modülleri kullanıp kullanmadığınızı kesin olarak belirlemek kolay değildir.
+
+Bazı güçlü göstergeler:
+- `"type": "module"` içeren bir `package.json` dosyanız var; bu %100 bir göstergedir.
+- Dosyalarınızın `.mjs` uzantısı var; bu güçlü bir göstergedir.
+- `import` ifadeleri kullanıyorsunuz **ve** bu TypeScript değil; bu güçlü bir göstergedir.
+
+Daha fazlası için [Node.js belgelerine](https://nodejs.org/api/modules.html#enabling) ve [modül sistemini belirleme hakkındaki Node.js belgelerine](https://nodejs.org/api/packages.html#determining-module-system) bakın.
+
+Emin değilseniz `node --input-type=module yourfile.js` çalıştırmayı deneyip çalışıp çalışmadığına bakabilirsiniz.
+
+</Step>
+
+<Step title="CommonJS'e geçmeyi deneyin">
+
+Modern Node sürümleri için CommonJS'e geçiş basittir ve çoğu kod aslında
+ESM sözdiziminde yazılmıştır.
+
+Dosya uzantısını `.mjs` yerine `.js` yapmak ve `package.json` dosyanıza `"type": "commonjs"` eklemek kadar basit olabilir.
+
+</Step>
+<Step title="[İsteğe bağlı] Daha fazla okuma">
+
+Daha fazla bilgi için OpenTelemetry belgelerindeki [CJS ve ESM](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/esm-support.md) kılavuzuna bakın.
+
+</Step>
+</Steps>
+
+## JS trace'lerim Laminar arayüzünde görünmüyor.
+
+### Sorun
+
+JavaScript kodumu Laminar ile enstrümante ettim, ancak Laminar arayüzünde hiç trace görmüyorum.
+
+### Neden
+
+Bu genellikle Edge çalışma zamanlarında, Lambda işlevlerinde veya uzun ömürlü bir süreçte çalışmayan tek seferlik betiklerde olur.
+
+JavaScript'in OpenTelemetry toplu span işlemcisi arka planda eşzamansız bir işlevde çalışır ve süreç, işlevin
+trace'leri gönderme şansı bulmadan çıkarsa bunlar kaybolur. Teoride bekleyen span'leri `onShutdown` sırasında zorla boşaltmanın bir yolu vardır, ancak bu
+OpenTelemetry JS SDK'sında uygulanmamıştır. Görünüşe göre bunu yapmak, sonraki gelen span'lerin süreci engellemesine neden olabilir.
+
+`onShutdown` değerinin yalnızca tarayıcı bağlamları için uygulandığı,
+ancak Node.js için uygulanmadığı [kaynak commit'e](https://github.com/open-telemetry/opentelemetry-js/commit/23db7f0ba383a3043964eb03be11c09df3f7453a) bakın.
+
+### Çözüm
+
+Süreç çıkmadan önce trace'lerin gönderildiğinden emin olmak için Laminar'ın `flush()` işlevini kullanın.
+
+```javascript {13}
+import { Laminar } from '@lmnr-ai/lmnr';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    // your instrumented modules
+  }
+});
+
+// your code here
+
+// at the end of your script, when you are done tracing
+await Laminar.flush(); // NOTE: don't forget to await
+```
+
+Süreç çıkışından önce span'lerin gönderildiğinden emin olmak için `Laminar.flush()` (ve gerektiğinde `shutdown()`) kullanın; ayrıntılar için SDK başvurusuna bakın.
+
+## AI SDK v7 çağrılarım izlenmiyor.
+
+### Sorun
+
+Vercel AI SDK v7 kullanıyorum ve Laminar'ı kurdum, ancak Laminar arayüzünde hiç AI SDK span'i görünmüyor.
+
+### Neden
+
+AI SDK v7 telemetri API'sini değiştirdi. v5 ve v6 kurulumu, yani `Laminar.initialize()` artı her çağrıda `experimental_telemetry: { isEnabled: true, tracer: getTracer() }`, v7 kurulumu değildir. v7'de Laminar, AI SDK'nın `registerTelemetry` işleviyle bir kez kaydedilir ve çağrılar çağrı başına herhangi bir seçenek olmadan izlenir.
+
+Sürümünüzü `npm ls ai` ile kontrol edin. Kodunuz `ai` içinden `registerTelemetry` içe aktarıyorsa veya çağrılara bir `telemetry` bloğu geçiriyorsa v7 kullanıyorsunuzdur.
+
+### Çözüm
+
+Laminar'ı uygulamanızın giriş noktasında, ilk AI SDK çağrısından önce bir kez kaydedin. Next.js'te bunu `instrumentation.ts` içine koyun.
+
+```typescript
+import { registerTelemetry } from 'ai';
+import { LaminarAiSdkTelemetry } from '@lmnr-ai/lmnr';
+
+registerTelemetry(new LaminarAiSdkTelemetry());
+```
+
+`registerTelemetry`, `@lmnr-ai/lmnr` içinden değil `ai` içinden gelir. Tek bir paketten içe aktarmayı tercih ederseniz `@lmnr-ai/lmnr` içindeki `registerAiSdkTelemetry()` aynı işi yapar.
+
+Ardından şunları kontrol edin:
+
+- Çağrı noktalarınızdan `experimental_telemetry` ve `getTracer()` öğelerini kaldırın. Bunlar v5/v6 kalıbıdır.
+- Hiçbir çağrının o çağrı için izlemeyi kapatan `telemetry: { isEnabled: false }` geçirmediğinden emin olun.
+- `Laminar.initialize()` çağrısını ayrıca yapmayın. `LaminarAiSdkTelemetry` Laminar'ı kendisi başlatır. Başlatma seçeneklerini `laminarOptions` üzerinden geçirin.
+- Kısa ömürlü betiklerde ve serverless işlevlerde süreç çıkmadan önce `await Laminar.shutdown()` çağırın.
+- SDK'nın ne yaptığını görmek için `laminarOptions: { logLevel: 'debug' }` ayarlayın. `debug: true` seçeneği yoktur.
+
+Tam anlatım için [v5 veya v6'dan v7'ye geçiş](/tr/integrations/vercel-ai-sdk#v5-veya-v6’dan-v7’ye-geçiş) bölümüne bakın.
+
+## Python otomatik enstrümantasyonum çalışmıyor.
+
+### Sorun
+
+Python kodumu Laminar ile enstrümante ettim ve Laminar arayüzünde elle oluşturulan span'leri görebiliyorum, ancak otomatik enstrümante edilen span'leri görmüyorum.
+
+### Neden
+
+`lmnr` paketi her Python otomatik enstrümantasyonunu gönderir; kurulacak ek paket yoktur. `Laminar.initialize()` yalnızca çalışan Python ortamında bulduğu kütüphaneleri enstrümante eder; bu yüzden span'ler şu durumlarda kaybolur:
+
+- Kütüphane `lmnr` ile aynı ortamda kurulu değildir (örneğin `lmnr` bir sanal ortamda, uygulamanız başka birinde çalışır).
+- `Laminar.initialize()`, kütüphaneyi dışarıda bırakan bir `instruments` kümesiyle veya onu içeren bir `disabled_instruments` kümesiyle çağrılır. Bkz. [Python enstrümantasyonu](/tr/sdk/python/instrumentation).
+- `lmnr` sürümünüz entegrasyondan öncedir.
+
+### Çözüm
+
+`lmnr` paketini uygulamanızın çalıştığı ortama kurun ve en son sürüme yükseltin:
+
+<CodeGroup>
+```sh uv
+uv add --upgrade-package lmnr lmnr
+```
+```sh pip
+pip install -U lmnr
+```
+</CodeGroup>
+
+`pip install 'lmnr[all]'` veya `lmnr[vertexai]` gibi eski kurulum komutları artık var olmayan ek paketlere başvurur; bu yüzden köşeli parantezleri bırakın. Ardından kullandığınız kütüphane için [entegrasyon sayfasını](/tr/integrations) kontrol edin.
+
+## Laminar arayüzünde LLM span'lerini ve token sayılarını görebiliyorum, ancak fiyatlar 0.
+
+### Sorun
+
+LLM span'leri enstrümante edilmiş ve token sayıları gösteriliyor, ancak fiyatların tümü 0.
+
+### Neden
+
+LLM sağlayıcıları API yanıtlarında fiyatlandırma bilgisi döndürmez, ancak
+token sayılarını döndürür.
+
+Laminar fiyatları, Laminar veritabanında saklanan model adına ve sağlayıcı adına göre hesaplar.
+
+### Çözüm
+
+Kullandığınız modelin Laminar tarafından desteklendiğinden emin olun.
+Model/sağlayıcı çifti Laminar'ın fiyat tablosunda yoksa [Özel model maliyetleri](/tr/platform/custom-model-costs) bölümünde onun için kendi token başına fiyatlarınızı ekleyin. Özel fiyatlar span'in model ve sağlayıcı adları üzerinde eşleşir; bu yüzden bunları span üzerinde göründükleri gibi kopyalayın.
+
+## Arayüzde trace'leri ve span'leri görebiliyorum, ancak girdileri ve/veya çıktıları göstermiyorlar.
+
+### Sorun
+
+Laminar arayüzünde trace'leri ve span'leri görüyorum, ancak girdileri ve/veya çıktıları göstermiyorlar. Öznitelikleri ve süreleri var, ancak girdi veya çıktı yok.
+
+### Neden
+
+Olası bir neden, span girdilerini ve çıktılarını span öznitelikleri olarak göndermemiz ve OpenTelemetry'nin sınırlı bir olası öznitelik türü kümesine sahip olmasıdır: yani
+`string`, `number`, `boolean` ve her birinin `array` değeri. Girdi veya çıktı bu türlerden biri değilse öznitelik olarak gönderilmez.
+
+Bunu aşmak için girdiyi ve çıktıyı JSON'a serileştirip dize olarak göndeririz. Girdileri ve çıktıları serileştirmek için elimizden geleni yaparız, ancak
+serileştirme başarısız olabilir.
+
+### Çözüm
+
+Fonksiyonlarınıza veya span'lerinize giden girdilerin ve çıktıların JSON'a serileştirilebilir olduğundan emin olun. Özel nesneler kullanıyorsanız alanlarının serileştirilebilir olduğundan emin olun.
+Python'da bu, bazılarının veya üst nesnenin üzerinde `default()` yöntemini uygulamanız gerekebileceği anlamına gelebilir.
+
+## İstemediğim halde birçok JS rota isteğim Laminar arayüzünde enstrümante ediliyor.
+
+### Sorun
+
+Arayüzde birçok trace ve span görüyorum, ancak çoğu yalnızca gürültü; yalnızca rota istekleri.
+
+Gürültü span örnekleri:
+- `GET /my/route`
+- `POST /my/other/route`
+- `dns.lookup`
+- `middleware - query`
+- `tcp - connect`
+- `fs statSync`
+
+### Neden
+
+Laminar yalnızca OpenLLMetry'ye özel enstrümantasyonları, yani yalnızca model çağrılarını etkinleştirse de kodunuzdaki başka bir bağımlılık
+Node kütüphaneleri için diğer enstrümantasyonları etkinleştirmiş olabilir. Özellikle bu sorunu, böyle bir başlatmanın
+Laminar başlatmasından _önce_ yapıldığı durumlarda gördük. Örneğin:
+
+```javascript
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { getNodeAutoInstrumentations } = require(
+  '@opentelemetry/auto-instrumentations-node'
+);
+const { BatchSpanProcessor, SamplingDecision } = require(
+  '@opentelemetry/sdk-trace-base'
+);
+
+// this can also be not raw OpenTelemetry, but some other observability library
+const sdk = new NodeSDK({
+  instrumentations: [getNodeAutoInstrumentations()],
+  spanProcessors: new BatchSpanProcessor(exporter),
+});
+
+const { Laminar } = require('@lmnr-ai/lmnr');
+Laminar.initialize({ projectApiKey: "...", });
+```
+
+OpenTelemetry'deki OpenTelemetry Node.js otomatik enstrümantasyonları hakkında [daha fazla bilgi](https://github.com/open-telemetry/opentelemetry-js-contrib/tree/main/metapackages/auto-instrumentations-node#usage-auto-instrumentation).
+
+### Çözüm
+
+En etkili çözüm lmnr-ai/lmnr paketini en son sürüme güncellemektir. 0.6.0 sürümünden beri Laminar'ın kendi Tracer sağlayıcısı vardır
+ve diğer otomatik enstrümantasyonlardan etkilenmez.
+
+## Laminar için SSL sertifikası ve GRPC bağlantı sorunları
+
+### Sorun
+
+Laminar'da SSL sertifika doğrulaması ve GRPC bağlantılarıyla ilgili hatalar yaşanıyor. Trace'leri bir GRPC sunucusuna dışa aktarmaya çalışırken hata iletileri `CERTIFICATE_VERIFY_FAILED` ve `StatusCode.UNAVAILABLE` içeriyor.
+
+### Neden
+
+1. **SSL sertifika doğrulama hatası**:
+   - Sertifika zinciri eksik veya yanlış olabilir.
+   - İstemci, sunucunun sertifikasını kabul edecek şekilde yapılandırılmamıştır.
+
+2. **GRPC bağlantı hatası**:
+   - SSL yapılandırma sorunları güvenli bir bağlantı kurulmasını engeller.
+   - Sunucu gerçekten kullanılamıyor olabilir.
+
+### Çözüm
+
+Bu hataları çözmek için şu adımları izleyin:
+
+1. **Certifi kütüphanesini içe aktarın**:
+   - Güncellenmiş bir güvenilir CA sertifikası kümesi almak için `certifi` kütüphanesini kullanın.
+   - pip ile kurun: `pip install -U certifi`
+
+2. **Certifi yolunu doğrulayın**:
+   - Kurulumdan sonra `certifi` CA paketinin yolunu şu komutu çalıştırarak doğrulayabilirsiniz:
+     ```
+     python -m certifi
+     ```
+   - Bu komut, daha sonraki yapılandırmalar için kullanabileceğiniz `cacert.pem` dosyasının yolunu yazdırır.
+
+3. **Ortam değişkenlerini yapılandırın**:
+   - **`SSL_CERT_FILE`**: Güvenilir CA sertifika dosyasının yolunu ayarlayın.
+     ```
+     export SSL_CERT_FILE=$(python -m certifi)
+     ```
+   - **`GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`**: GRPC'nin aynı CA sertifika dosyasını kullanması için bu değişkeni yapılandırın.
+     ```
+     export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=$(python -m certifi)
+     ```
+
+## Observe dekoratörü Python'da eşzamansız üreteçlerle, yani model akış yanıtlarıyla çalışmıyor
+
+### Sorun
+
+Python'daki `@observe` dekoratörü, eşzamansız üreteçler kullandığımda, örneğin bir modelden yanıtları akıttığımda span'leri doğru yakalamıyor.
+
+### Neden
+
+Eşzamansız üreteçler yalnızca tükendiklerinde, yani `async for` döngüsü bittiğinde sonlanır.
+Python'un eşzamansız yapısı, akış içindeki kesintilerin olasılığı ve
+OpenTelemetry bağlamlarının çalışma biçimi göz önüne alındığında `@observe` işlevinin durumların %100'ünde çalışmasını sağlamanın bir yolu yoktur.
+
+### Çözüm
+
+Olası bir geçici çözüm, yalnızca eşzamansız üreteci çağıran dış fonksiyonları gözlemlemek
+ve üretecin kendisini değil nihai sonucu işlemektir.
+
+Ancak kısmi akış sonuçlarını da izlemek istiyorsanız span'leri elle oluşturabilirsiniz.
+Daha fazla bilgi için [span'leri elle oluşturma](/tr/tracing/structure/manual-span-creation) bölümüne bakın.
+
+## Node.js'te ERR_BUFFER_OUT_OF_BOUNDS
+
+### Sorun
+
+Node.js uygulamamda şu hatayı görüyorum:
+
+```sh
+node:internal/buffer:1066
+      throw new ERR_BUFFER_OUT_OF_BOUNDS('length');
+      ^
+```
+<Expandable title="tam hata izi">
+```sh
+RangeError [ERR_BUFFER_OUT_OF_BOUNDS]: "length" is outside of buffer bounds
+    at proto.utf8Write (node:internal/buffer:1066:13)
+    at Op.writeStringBuffer [as fn] (/Users/sebastianscheibe/Code/XXX/node_modules/protobufjs/src/writer_buffer.js:61:13)
+    at BufferWriter.finish (/Users/sebastianscheibe/Code/XXX/node_modules/protobufjs/src/writer.js:453:14)
+    at /Users/sebastianscheibe/Code/XXX/node_modules/@grpc/proto-loader/build/src/index.js:177:109
+    at Array.map (<anonymous>)
+    at createPackageDefinition (/Users/sebastianscheibe/Code/XXX/node_modules/@grpc/proto-loader/build/src/index.js:177:39)
+    at Object.fromJSON (/Users/sebastianscheibe/Code/XXX/node_modules/@grpc/proto-loader/build/src/index.js:230:12)
+    at GrpcClient.loadProtoJSON (/Users/sebastianscheibe/Code/XXX/node_modules/google-gax/build/src/grpc.js:228:51)
+    at new ImageAnnotatorClient (/Users/sebastianscheibe/Code/XXX/node_modules/@google-cloud/vision/build/src/v1/image_annotator_client.js:148:38)
+    at Object.<anonymous> (/Users/sebastianscheibe/Code/XXX/test.js:5:16) {
+  code: 'ERR_BUFFER_OUT_OF_BOUNDS'
+}
+
+Node.js v22.7.0
+```
+</Expandable>
+
+### Neden
+
+Bu büyük olasılıkla NodeJS 22.6 ve 22.7 sürümlerindeki
+utf-8 arabelleklerini işleme hatasından kaynaklanır. Daha fazlası için [Node.js sorununa](https://github.com/nodejs/node/issues/54518#issuecomment-2307035124) bakın.
+
+### Çözüm
+
+Node.js 22.8.0 veya daha yüksek bir sürüme yükseltin. 22.5 sürümüne de düşürebilirsiniz.
+
+## Span dışa aktarımlarım çok büyük olduğu için reddediliyor (gRPC `OUT_OF_RANGE`, HTTP `413 Payload Too Large`).
+
+### Sorun
+
+Span'ler gelmeyi bırakır ve dışa aktarıcı bir reddi günlüğe yazar. Gördüğünüz hata taşıma katmanına bağlıdır:
+
+- **gRPC** (varsayılan): `OUT_OF_RANGE` durumu ve `Error, decoded message length too large: found <N> bytes, the limit is: <M> bytes` iletisi.
+- **HTTP** (`forceHttp` / `force_http=True` ayarladığınızda): `413 Payload Too Large` ve `Payload too large: the request body exceeds the server's HTTP payload limit. Send smaller batches, or raise HTTP_PAYLOAD_LIMIT if you are self-hosting.` gövdesi.
+
+İlgili bir belirti, yalnızca birkaç düzine span taşıyan bir istekte `DEADLINE_EXCEEDED` olmasıdır: toplu gönderim doğrudan reddedilmez, ancak dışa aktarma zaman aşımını aşacak kadar büyüktür.
+
+### Neden
+
+Toplu span işlemcisi, bir span sayısına ulaştığında veya zamanlanmış bir gecikme dolduğunda bir toplu gönderim yapar. Hiçbir tetikleyici toplu gönderimin kaç bayt tuttuğuna bakmaz ve ajan span'leri tüm prompt'ları, tamamlamaları ve araç yüklerini dize öznitelikleri olarak taşır. Bir avuç büyük span, alım sınırının üzerinde bir istek oluşturmak için yeterlidir.
+
+### Çözüm
+
+Sonraki span tamponu bir sınırın ötesine itecek olduğunda tamponu dışa aktaran bayt boyutu boşaltma tetikleyicisini etkinleştirin:
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      flushBySize: true,
+      maxExportBatchSizeBytes: 8 * 1024 * 1024,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    Laminar.initialize(
+        flush_by_size=True,
+        max_export_batch_size_bytes=8 * 1024 * 1024,
+    )
+    ```
+  </Tab>
+</Tabs>
+
+`maxExportBatchSize` / `max_export_batch_size` değerini düşürmek de yardımcı olur ve önce denemeye değer, ancak yükü değil span sayısını sınırlar. İkisinin nasıl etkileştiği ve bayt sınırının neyi ölçtüğü için [Toplu gönderim](/tr/sdk/batching) bölümüne bakın.

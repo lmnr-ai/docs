@@ -1,0 +1,240 @@
+---
+title: MCP Server
+description: "Trace'leri SQL ile sorgulamak, sinyalleri ve LLM profillerini yönetmek ve trace'leri etiketlemek için MCP istemcilerini Laminar'a bağlayın."
+---
+
+## İstemcinizi bağlayın
+
+<Tabs items={['Claude Code', 'Codex', 'Claude', 'ChatGPT', 'Cursor', 'Other']}>
+  <Tab title="Claude Code">
+    **OAuth ile oturum açın**
+
+    ```bash
+    claude mcp add --transport http laminar https://api.lmnr.ai/v1/mcp
+    claude mcp login laminar
+    ```
+
+    `claude mcp login` tarayıcıyı açar. Oturum açmak için bir Claude Code oturumu içinde `/mcp` de çalıştırabilirsiniz. Claude Code jetonu kendisi yeniler, bu yüzden yalnızca bir kez oturum açarsınız. Sunucuyu her projede kullanmak için `claude mcp add` komutuna `--scope user` ekleyin.
+
+    **Proje API anahtarı**
+
+    ```bash
+    claude mcp add --transport http laminar https://api.lmnr.ai/v1/mcp \
+      --header "Authorization: Bearer <YOUR_PROJECT_API_KEY>"
+    ```
+
+  </Tab>
+  <Tab title="Codex">
+    Codex CLI ve IDE uzantısı `~/.codex/config.toml` dosyasını paylaşır, bu yüzden sunucuyu bir kez kurarsınız.
+
+    **OAuth ile oturum açın**
+
+    Sunucuyu jeton olmadan ekleyin:
+
+    ```toml
+    [mcp_servers.laminar]
+    url = "https://api.lmnr.ai/v1/mcp"
+    ```
+
+    Ardından oturum açın:
+
+    ```bash
+    codex mcp login laminar
+    ```
+
+    Komut tarayıcıyı açar. Tarayıcısı olmayan bir makinede `--no-browser` ekleyin, yazdırılan URL'yi kendiniz açın ve yönlendirme URL'sini terminale geri yapıştırın.
+
+    **Proje API anahtarı**
+
+    Anahtarı, Codex'in çalıştığı her yerde ayarlı bir ortam değişkenine koyun ve Codex'i o değişkene yönlendirin:
+
+    ```toml
+    [mcp_servers.laminar]
+    url = "https://api.lmnr.ai/v1/mcp"
+    bearer_token_env_var = "LMNR_PROJECT_API_KEY"
+    ```
+
+    Codex yalnızca değişken adını saklar. Bunun yerine anahtarın kendisini saklamak için başlığı doğrudan ayarlayın:
+
+    ```toml
+    [mcp_servers.laminar]
+    url = "https://api.lmnr.ai/v1/mcp"
+    http_headers = { "Authorization" = "Bearer <YOUR_PROJECT_API_KEY>" }
+    ```
+
+  </Tab>
+  <Tab title="Claude">
+    Laminar'ı claude.ai üzerinde özel bir bağlayıcı olarak ekleyin. Ardından Claude Desktop ve mobil uygulamalarda da çalışır.
+
+    **OAuth ile oturum açın**
+
+    Free, Pro, Max veya Ultra planında:
+
+    1. **Customize > Connectors**'ı açın, **Add**'i, ardından **Add custom connector**'ı seçin.
+    2. Adını `Laminar` koyun, `https://api.lmnr.ai/v1/mcp` girin ve **Continue**'ya tıklayın.
+    3. **Authentication** altında **Sign in now** veya **Sign in when needed** seçin.
+    4. **OAuth client** altında **Register automatically** seçin. Laminar, **Use Claude's published identity** seçeneğini desteklemez.
+    5. **Add**'e, ardından **Connect**'e tıklayın ve tarayıcıda Laminar'a oturum açın.
+
+    Team veya Enterprise planında bir Owner, bağlayıcıyı aynı ayarlarla **Organization settings > Connectors** altında bir kez ekler (**Add**, ardından **Custom**, ardından **Web**). Her üye sonra **Customize > Connectors**'ı açar, Laminar'ı bulur ve kendi hesabıyla oturum açmak için **Connect**'e tıklar.
+
+    Bir sohbette kullanmak için ileti kutusunda **+**'ya tıklayın, **Connectors**'ı seçin ve Laminar'ı açın.
+
+    **Proje API anahtarı**
+
+    **Authentication** altında **No sign-in** seçin. Ardından **Request headers** altında değeri `Bearer <YOUR_PROJECT_API_KEY>` olan bir `authorization` başlığı ekleyin. `Bearer ` önekini dahil edin: Claude değeri tam yazdığınız gibi gönderir.
+
+    <Note>
+      Request headers beta aşamasındadır ve yalnızca bazı organizasyonlarda vardır. İletişim kutusunda **Request
+      headers** görmüyorsanız OAuth kullanın.
+    </Note>
+
+  </Tab>
+  <Tab title="ChatGPT">
+    Özel MCP sunucuları web üzerindeki ChatGPT'de eklenir. Planınız ve çalışma alanı ayarlarınız bunlara izin vermelidir; bir çalışma alanı planında bir yöneticinin önce bunları açması gerekebilir.
+
+    **OAuth ile oturum açın**
+
+    1. [ChatGPT Plugins](https://chatgpt.com/plugins) sayfasını açın, **+**'ya, ardından **Add custom MCP server**'a tıklayın.
+    2. Adını `Laminar` koyun ve kısa bir açıklama ekleyin.
+    3. **Connection** altında `https://api.lmnr.ai/v1/mcp` girin.
+    4. Kimlik doğrulama için **OAuth** seçin, uyarıyı okuyun ve **I understand and want to continue** seçeneğini işaretleyin.
+    5. **Create as a plugin** seçin, ardından tarayıcıda Laminar'a oturum açın.
+
+    Bir sohbette kullanmak için ileti kutusuna `@` yazın ve Laminar'ı seçin. Laminar araç eklediğinde ChatGPT Plugins içinde sunucuyu açın ve **Refresh** seçin.
+
+    **Proje API anahtarı**
+
+    ChatGPT, bir MCP sunucusu için özel bir `Authorization` başlığı ayarlamanıza izin vermez; OAuth kullanın.
+
+  </Tab>
+  <Tab title="Cursor">
+    Sunucuyu her projede kullanmak için `~/.cursor/mcp.json` dosyasına, tek bir proje için `.cursor/mcp.json` dosyasına ekleyin.
+
+    **OAuth ile oturum açın**
+
+    ```json
+    {
+      "mcpServers": {
+        "laminar": {
+          "url": "https://api.lmnr.ai/v1/mcp"
+        }
+      }
+    }
+    ```
+
+    Başlık yoksa Cursor, Laminar'ın oturum açma sayfasını bulur, kendini kaydeder ve tarayıcıda Laminar'a oturum açmanızı ister. Jetonu kendisi yeniler.
+
+    **Proje API anahtarı**
+
+    ```json
+    {
+      "mcpServers": {
+        "laminar": {
+          "url": "https://api.lmnr.ai/v1/mcp",
+          "headers": {
+            "Authorization": "Bearer <YOUR_PROJECT_API_KEY>"
+          }
+        }
+      }
+    }
+    ```
+
+  </Tab>
+  <Tab title="Other">
+    MCP ayarlarının nerede olduğunu istemcinizin belgelerinden kontrol edin, ardından şunları kullanın:
+
+    - **Transport:** Streamable HTTP
+    - **URL:** `https://api.lmnr.ai/v1/mcp`
+    - **Auth:** OAuth 2.1 veya bir proje API anahtarı
+
+    **OAuth ile oturum açın**
+
+    `Authorization` başlığını koymayın. MCP OAuth destekleyen istemciler (PKCE ile dinamik istemci kaydı), sunucunun `401` yanıtından Laminar'ın yetkilendirme sunucusunu keşfeder ve oturum açmanızı ister. Laminar sabit istemci kimlikleri vermez; buna ihtiyaç duyan bir istemci oturum açamaz. Bunun yerine bir proje API anahtarı kullanın.
+
+    **Proje API anahtarı**
+
+    Her istekte `Authorization: Bearer <YOUR_PROJECT_API_KEY>` gönderin.
+
+  </Tab>
+</Tabs>
+
+Kendi sunucunda barındırılan dağıtımlar için temel URL'yi kendi örneğinizle değiştirin (örneğin `https://laminar.example.com/v1/mcp`). Yerel bir app-server'a karşı çalıştırmak için `http://localhost:8000/v1/mcp` kullanın. Claude ve ChatGPT kendi bulutlarından bağlanır, bu yüzden herkese açık bir HTTPS URL'sine ihtiyaç duyarlar. Kendi sunucunda barındırılan bir örnekte OAuth ile oturum açmayı etkinleştirmek için `MCP_RESOURCE_URL` değerini **hem** frontend hem de app-server üzerinde aynı URL'ye ayarlayın. Bu olmadan MCP sunucusu yalnızca proje API anahtarlarını kabul eder.
+
+## Kullanılabilir araçlar
+
+### Sorgu
+
+- `query_laminar_sql`  
+  Laminar verisi üzerinde salt okunur ClickHouse SQL çalıştırın ve JSON alın. Trace kimliklerini bulmak, zamana/oturuma/duruma göre filtrelemek veya ham span alanlarını (`input`, `output`, `attributes`) çekmek için kullanın.
+- `list_projects`  
+  Erişebildiğiniz Laminar projelerini çalışma alanlarıyla birlikte listeler. OAuth ile oturum açtığınızda ajan önce bunu çağırır ve bir projenin `id` değerini diğer her araca `projectId` olarak geçirir.
+
+### Sinyaller
+
+- `list_signals`  
+  Projenin [sinyallerini](/tr/signals/introduction) prompt, yük şeması, tetikleyici, filtreler ve kip ile listeler. Sinyal olayları `query_laminar_sql` ile sorgulanabilir (`signal_events`).
+- `get_signal`  
+  Bir sinyali tetikleyicisi, filtreleri ve kipiyle getirir.
+- `list_signal_versions`  
+  Bir sinyalin tanım (prompt ve yük şeması) sürümlerini en eskiden başlayarak listeler.
+- `create_signal`  
+  Bir sinyal oluşturur: eşleşen trace'lerde bir prompt çalıştıran ve yapılandırılmış bir yük çıkaran bir LLM yargıcı. Arayüz gibi, kritik önem derecesinde bir uyarı da oluşturur. OAuth ile oturum açtığınızda uyarı e-postanıza abone edilir.
+- `update_signal`  
+  Bir sinyali günceller. Yalnızca geçirdiğiniz alanlar değişir. Prompt veya yük şemasını değiştirmek bir tanım sürümü ekler.
+- `delete_signal`  
+  Bir sinyali tetikleyicileri, uyarıları ve olaylarıyla siler. Bu işlem geri alınamaz.
+
+### LLM profilleri
+
+- `list_llm_profiles`  
+  Çalışma alanının LLM profillerini listeler: sinyallerin ve playground'un üzerinde çalıştığı sağlayıcı kimlik bilgileri ve modeller. Sırlar maskelenmiş döner.
+- `get_llm_profile`  
+  Bir LLM profilini getirir. Sırlar maskelenmiş döner.
+- `create_llm_profile`  
+  Bir çalışma alanı LLM profili oluşturur. Geçirdiğiniz sırlar şifreli saklanır ve asla döndürülmez.
+- `update_llm_profile`  
+  Bir LLM profilini günceller. Yalnızca geçirdiğiniz alanlar değişir; `models` listenin tamamının yerine geçer.
+- `delete_llm_profile`  
+  Bir LLM profilini siler. Bir sinyal veya özellik rotası onu kullanırken reddedilir.
+
+### Trace'ler
+
+- `add_trace_tags`  
+  Bir trace'e etiket ekler, örneğin incelediğiniz trace'leri işaretlemek için. Trace'in zaten sahip olduğu etiketler korunur. Etiketler `query_laminar_sql` ile sorgulanabilir (`traces.tags`).
+- `get_trace_context`  
+  Tek bir trace'in LLM için optimize edilmiş özetini getirir: span ağacı, zamanlamalar, LLM girdi/çıktıları ve hatalar. Bir trace kimliğiniz olduğunda belirli bir çalıştırmada ne olduğunu hızlıca anlamak için kullanın.
+
+### Ajan
+
+- `ask_agent`  
+  [Laminar Agent](/tr/platform/laminar-agent)'a düz dille bir soru sorun ve dayanaklı bir yanıt alın. Ajan sizin için salt okunur SQL çalıştırır ve trace bağlamını okur; sorguları kendiniz yazmanız gerekmez. Bir `prompt` geçirin; yanıt, konuşmayı sürdürmek için bir sonraki çağrıda geri geçirebileceğiniz bir `conversationId` döndürür.
+
+<Note>
+  `get_trace_context` ve `ask_agent` Laminar Cloud'da kullanılabilir. Kendi sunucunda barındırılan bir dağıtımda
+  bunlar kurumsal özelliklerdir: Enterprise Edition imajları onları 30 günlük bir deneme için çalıştırır, ardından
+  bir lisans anahtarı gerekir. Açık kaynak imajlar onları listelemez. Bkz.
+  [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar).
+</Note>
+
+<Note>
+  Her araç tek bir proje üzerinde işlem yapar. Bir proje API anahtarıyla bu, anahtarın projesidir. OAuth ile
+  ajanın geçirdiği `projectId`'dir ve Laminar her çağrıda o projenin üyesi olduğunuzu kontrol eder. SQL aracı salt okunurdur (yalnızca `SELECT`). Trace bağlamı uzun girdi veya
+  çıktıları kısaltırsa tam alanları SQL ile getirin.
+</Note>
+
+<Tip>
+  SQL yazmadan hızlı bir yanıt istediğinizde `ask_agent` kullanın; asistanınızın üzerinde akıl yürütmek için ham satırları veya trace yapısını çekmesi gerektiğinde
+  `query_laminar_sql` ve `get_trace_context` kullanın.
+</Tip>
+
+## LLM'inize sorabileceğiniz örnek sorular
+
+- "`dev-claude` oturumum için en son çalıştırmada ne başarısız oldu?"
+- "En son hata trace'ini bul ve kök nedeni özetle."
+- "Son 20 dakikada hangi araç çağrısı önce başarısız oldu?"
+- "Bugün modelin boş yanıt döndürdüğü span'leri göster."
+- "Son saatteki en yavaş 5 trace'i listele ve en yavaş olanı özetle."
+- "`status = 'error'` olan ve üst span adı `checkout` içeren trace'leri bul."
+- "Son iki başarılı çalıştırma arasındaki token kullanımını karşılaştır."
+- "Bu hafta hangi hata kümeleri en pahalıya mal oldu ve en büyüğündeki en pahalı trace'i aç."

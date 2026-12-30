@@ -1,0 +1,312 @@
+---
+title: lmnr-cli ile ajan değerlendirmeleri hızlı başlangıç
+sidebarTitle: Hızlı başlangıç
+---
+
+Bu hızlı başlangıç, bir [ajan değerlendirmesi](/tr/agent-evaluations/introduction) veri kümesini `lmnr-cli eval run` ile çalışır hale getirir. En hızlı yol, kodlama ajanınızın Laminar skill'i ile uygulamanız için bir tane oluşturmasına izin vermektir. Önce bir veri kümesinin nasıl kurulduğunu görmek için [Örneği çalıştırın](#örneği-çalıştırın) bölümündeki adım adım anlatımı izleyin. Okuyup ardından kendi uygulamanıza uyarlayabileceğiniz bir demo proje çalıştırır.
+
+## Kodlama ajanınızla kurun
+
+[Docker](https://docs.docker.com/get-docker/), [uv](https://docs.astral.sh/uv/) ve Node.js gerekir. Repo kökünden dizini bir Laminar projesine bağlayın:
+
+```bash
+npx lmnr-cli@latest setup
+```
+
+`setup` sizi oturum açtırır ve `LMNR_PROJECT_API_KEY` değerini `.env` dosyasına yazar. Ayrıca `eval.py` yazmayı bilen Laminar ajan skill'ini kurar.
+
+Ardından kodlama ajanınıza prompt verin. Örneğin:
+
+> *`lmnr-cli eval run` ile iade akışı için ajan değerlendirmeleri kur. Gerçek veritabanımızı kullan ve her vakayı bir üretim trace'inden seed et.*
+
+Henüz üretim trace'leriniz yoksa, neyi değerlendirmek istediğinizi sade sözcüklerle tarif edin.
+
+Skill, bu belgelerle aynı rehberliği izler. Ajan:
+
+1. Uygulamanızın giriş noktasını bulur.
+2. İmaj ve servislerle `eval.py` yazar.
+3. Her vakanın verisini kendi klasörüne koyar.
+4. `verify()` yazar.
+5. Veri kümesini yerel olarak çalıştırır.
+
+Yazdıklarını [Üretimle eşleştirin](/tr/agent-evaluations/production-harness) ile karşılaştırın. Ardından çalıştırmayı Laminar'da açın.
+
+## Örneği çalıştırın
+
+Bu anlatım bir örnek projeyi çalıştırır ve ardından her parçasını açıklar. Kendi uygulamanızın yığını, giriş noktası ve kontrolleri farklı olacaktır. Örnek, parçaları bir araya getirmenin bir yolunu gösterir.
+
+Örnek uygulama, TypeScript ile yazılmış, ölçülü bir API için bir faturalama destek ajanıdır. Müşteriler faturalarını Slack'te sorar. Ajan:
+
+- müşterinin planını Postgres'ten, kullanımını ClickHouse'tan okur;
+- şirketin durum servisiyle son olayları kontrol eder;
+- hesaba kredi verebilir;
+- müşterinin Slack thread'inde yanıt verir.
+
+Uygulama `Laminar.initialize()` çağırır, bu yüzden her denemenin trace'i model çağrılarını ve araç çağrılarını gösterir.
+
+Örneğin `billing` veri kümesi onu iki vakayla test eder:
+
+- `duplicate-events`: bir olay sırasında bazı kayıtlar iki kez yazıldı. Ajan bunların neden olduğu fazla kullanımı, $80.00, kredi olarak vermelidir.
+- `legitimate-usage`: müşterinin yoğun bir ayı oldu. Ajan faturayı açıklamalı ve hiçbir şey kredi vermemelidir.
+
+Eksiksiz proje, `lmnr-python` reposundaki [`examples/agent-evals`](https://github.com/lmnr-ai/lmnr-python/tree/main/examples/agent-evals) klasörüdür.
+
+<Steps>
+  <Step title="Örneği alın">
+    [Docker](https://docs.docker.com/get-docker/), [uv](https://docs.astral.sh/uv/) ve Node.js gerekir.
+
+    ```bash
+    git clone https://github.com/lmnr-ai/lmnr-python.git
+    cd lmnr-python/examples/agent-evals
+    ```
+
+    Aşağıdaki her komutu bu dizinden çalıştırın.
+  </Step>
+  <Step title="Bir Laminar projesine bağlayın">
+    ```bash
+    npx lmnr-cli@latest setup
+    ```
+
+    Bu, `LMNR_PROJECT_API_KEY` değerini `.env` dosyasına yazar.
+  </Step>
+  <Step title="API anahtarlarınızı ekleyin">
+    `.env` dosyasına iki anahtar ekleyin:
+
+    ```bash .env
+    ANTHROPIC_API_KEY=...
+    RYSTIC_TOKEN=...
+    ```
+
+    `ANTHROPIC_API_KEY` ajan ve yanıtını notlayan LLM yargıcı içindir. `RYSTIC_TOKEN`, simüle edilmiş Slack çalışma alanı için bir [Rystic API anahtarıdır](https://www.rystic.ai/account/api-keys). Slack, Rystic'in ücretsiz planındadır. Anahtara yalnızca yerel çalıştırmalar ihtiyaç duyar.
+  </Step>
+  <Step title="Veri kümesini çalıştırın">
+    ```bash
+    npx lmnr-cli@latest eval run billing
+    ```
+
+    `lmnr-cli` imajı oluşturur, ardından her vakayı kendi konteynerinde çalıştırır. İlk çalıştırma Postgres, ClickHouse ve Node imajlarını çeker, bu yüzden birkaç dakika sürer. Sonraki çalıştırmalar önbelleğe alınmış katmanları yeniden kullanır. `src/` içindeki bir değişiklik yalnızca son katmanı yeniden oluşturur.
+  </Step>
+  <Step title="Sonuçları Laminar'da açın">
+    Çalıştırma, değerlendirmeye bir bağlantı yazdırır. Her vaka üç skorlu bir veri noktasıdır: `credit`, `reply` ve `in_thread`. Skorların yanında ajanın model ve araç çağrılarının trace'i vardır. Trace'te `incidents.list_recent` çağrısı mock olarak işaretlenmiştir.
+
+    Yerelde her denemenin `evals/billing/jobs/` içinde bir klasörü vardır. Servislerin günlükleri `agent/` altındadır ve notlama için toplanan dosyalar `artifacts/` altındadır.
+  </Step>
+</Steps>
+
+## Örnek veri kümesi nasıl çalışır
+
+Veri kümesi tek bir dosya, [`evals/billing/agent/eval.py`](https://github.com/lmnr-ai/lmnr-python/blob/main/examples/agent-evals/evals/billing/agent/eval.py), artı her vaka için bir klasördür. `eval.py` bir `EvalRunner` alt sınıfı tutar. *written by lmnr-cli* olarak işaretlenen dosyalar üretilmiştir. Geri kalanını örneğin yazarları yazmıştır. Bkz. [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar).
+
+```
+evals/
+├─ pyproject.toml                 # packages imported by eval.py: Anthropic SDK for the judge
+└─ billing/
+   ├─ agent/
+   │  └─ eval.py                  # the image, services, mocks, run() and verify()
+   └─ tasks/
+      ├─ dataset.toml             # the dataset's name in Laminar
+      ├─ duplicate-events/
+      │  ├─ task.toml             # written by lmnr-cli: the case's name, image, timeout
+      │  ├─ instruction.md        # a stub written by lmnr-cli, then edited by hand
+      │  └─ tests/
+      │     ├─ test.sh            # a stub, written by lmnr-cli: verify() grades the case
+      │     ├─ expected.json      # the reference answer
+      │     └─ fixtures/          # this case's data, never visible to the agent as files
+      │        ├─ accounts.sql    # Postgres rows
+      │        ├─ usage.sql       # ClickHouse rows
+      │        ├─ slack.json      # the Slack workspace, with the customer's message
+      │        └─ incidents.json  # what the incidents mock answers
+      └─ legitimate-usage/
+```
+
+`eval.py` makinenizde çalışır. Her denemenin konteynerine `ctx.container` üzerinden ulaşır. Bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır).
+
+### İmaj
+
+```python evals/billing/agent/eval.py
+image = (
+    Image.node("24")
+    .pnpm_install("../../..", "/srv/app")
+    .add_dir("../../../src", "/srv/app/src")
+)
+```
+
+Dockerfile yoktur. `lmnr-cli` bu adımları bir tane olarak derler. İmaj Node 24 alır, ardından `pnpm-lock.yaml` içinden uygulamanın bağımlılıklarını, ardından kaynağı. Yollar `eval.py` dosyasına göredir, bu yüzden `../../..` proje köküdür. Bkz. [İmajı oluşturun](/tr/agent-evaluations/image).
+
+### Servisler
+
+```python evals/billing/agent/eval.py
+services = [
+    Postgres(
+        "17",
+        database="billing",
+        migrations="../../../db/migrations",  # *.sql in natural order
+        seed=case_fixture("accounts.sql", required=True),
+    ),  # DATABASE_URL
+    ClickHouse(
+        "25.8",
+        database="usage",
+        # Applied with the clickhouse-migrations CLI, like production does.
+        migrations="../../../clickhouse/migrations",
+        # Production's settings, merged over the defaults.
+        config="../../../clickhouse/config.xml",
+        users="../../../clickhouse/users.xml",
+        seed=case_fixture("usage.sql", required=True),
+        env={"CLICKHOUSE_URL": "{url}", "CLICKHOUSE_DB": "{database}"},
+    ),
+    # A Slack workspace simulated by Rystic: the customer's message is in
+    # the case's slack.json, and the app talks to it with the official
+    # Slack SDK. Needs a Rystic API key (see the README).
+    Rystic(
+        "slack",
+        version="0.0.31",
+        seed=case_fixture("slack.json", required=True),
+        env={"SLACK_API_URL": "{url}/api/"},
+    ),
+]
+```
+
+Her denemede servisler, ajan çalışmadan önce konteyner içinde başlar. Her servis migration'larını çalıştırır ve vakanın seed'ini `tests/fixtures/` içinden yükler. Uygulama servisleri, onların ayarladığı env değişkenleri üzerinden bulur: `DATABASE_URL`, `CLICKHOUSE_URL` ve `SLACK_API_URL`. `SLACK_API_URL`, resmi Slack SDK'sını simülatöre yönlendirir. Migration'lar uygulamanın onları tuttuğu yerde, `db/` ve `clickhouse/` içinde kalır. `lmnr-cli` onları imaja kopyalar. Bkz. [Servisler](/tr/agent-evaluations/services).
+
+### Mock
+
+```python evals/billing/agent/eval.py
+def list_incidents(call, ctx):
+    [days] = call.args  # the function's arguments, in order
+    now = datetime.now(timezone.utc)
+    return [
+        {
+            "id": incident["id"],
+            "title": incident["title"],
+            "started_at": (now - timedelta(days=incident["started_days_ago"])).isoformat(),
+            "resolved_at": now.isoformat() if incident["resolved"] else None,
+            "summary": incident["summary"],
+        }
+        for incident in ctx.case.fixture_json("incidents.json")
+        if incident["started_days_ago"] <= days
+    ]
+```
+
+```python evals/billing/agent/eval.py
+mocks = {"incidents.list_recent": list_incidents}
+```
+
+Durum servisi dahildir ve konteynerde çalışmaz, bu yüzden onun yerine bir mock yanıt verir. Uygulama servise yaptığı çağrıyı `observe({ name: "incidents.list_recent" })` içine sarar. Bir deneme sırasında uygulamanın Laminar SDK'sı o fonksiyonu çalıştırmaz. Bunun yerine sonucu mock sunucusundan ister ve `list_incidents` vakanın `incidents.json` dosyasından yanıt verir. Bkz. [Mock'lar](/tr/agent-evaluations/mocks).
+
+### Ajanı çalıştırma
+
+```python evals/billing/agent/eval.py
+async def run(self, ctx):
+    # "anthropic/claude-sonnet-5-5" -> "claude-sonnet-5-5"
+    model = (ctx.model or "").split("/", 1)[-1]
+    r = await ctx.container.sh(
+        "node src/agent.ts slack",
+        # Laminar's TS SDK logs to stdout, where the reply goes.
+        env={"AGENT_MODEL": model, "LMNR_LOG_LEVEL": "warn"},
+        cwd="/srv/app",
+        timeout=240,
+        check=False,
+    )
+    if r.return_code == 0:
+        ctx.set_result(outcome="completed")
+    else:
+        ctx.set_result(outcome="failed", error=r.stderr[-2000:])
+```
+
+`run()`, ajanın kendi giriş noktasını çağırır: Slack kanalındaki en yeni mesaja yanıt veren komut. Sonucu `ctx.set_result` ile kaydeder. Bir çökme raise etmek yerine `failed` olarak kaydedilir, böylece `verify()` onu notlayabilir.
+
+### Sonucu notlama
+
+```python evals/billing/agent/eval.py
+async def verify(self, ctx):
+    expected = ctx.case.expected()  # tests/expected.json, never in the container
+    if ctx.result().get("outcome") != "completed":
+        ctx.logger.info(f"agent run did not complete: {ctx.result()}")
+        return {"credit": 0, "reply": 0, "in_thread": 0}
+
+    # 1. The credits the agent issued, straight from Postgres.
+    [credits] = await self.service(Postgres).query(
+        ctx,
+        "SELECT count(*)::int AS n, coalesce(sum(amount_cents), 0)::int AS cents FROM credits",
+    )
+    ctx.logger.info(f"credits: {credits['n']} totalling {credits['cents']} cents")
+
+    # 2. What the agent posted to Slack: every call the app made to the
+    # simulated API, in order.
+    posts = [
+        call["args"]
+        for call in await self.service(Rystic).calls(ctx)
+        if call["path"] == "/api/chat.postMessage"
+    ]
+    ctx.logger.info(f"Slack posts: {posts}")
+    in_thread = len(posts) == 1 and posts[0].get("thread_ts") == CUSTOMER_MESSAGE_TS
+
+    # 3. LLM judge: is the reply to the customer right?
+    reply = posts[-1]["text"] if posts else ""
+    verdict = await judge(reply, expected["reply_should"], ctx.secrets["ANTHROPIC_API_KEY"])
+    ctx.logger.info(f"judge: {'pass' if verdict.passed else 'fail'}: {verdict.reason}")
+    return {
+        "credit": credits["cents"] == expected["credit_cents"],
+        "reply": verdict.passed,
+        "in_thread": in_thread,
+    }
+```
+
+`verify()` üç skor döndürür:
+
+- `credit`: veritabanındaki krediler referans yanıtla eşleşir.
+- `in_thread`: ajan bir kez, müşterinin thread'inde yanıt verdi.
+- `reply`: bir LLM yargıcı yanıtı kabul eder.
+
+Yargıç, aynı dosyadaki düz bir fonksiyondur. `evals/pyproject.toml` içinde listelenen Anthropic SDK'sını çağırır. Referans yanıt, `expected.json`, makinenizde okunur. Konteynere hiç girmez, bu yüzden ajan onu göremez. Bkz. [Sonucu notlayın](/tr/agent-evaluations/eval-runner#sonucu-notlayın).
+
+`eval.py` dosyasının neye çözüldüğünü görmek için `eval describe` çalıştırın. Ayrıca her imaj adımını ve servisi bildiren dosyayı ve satırı da gösterir:
+
+```bash
+npx lmnr-cli@latest eval describe billing
+```
+
+## Vaka ekleyin
+
+Bir vaka, onun verisidir. Şununla bir tane oluşturun:
+
+```bash
+npx lmnr-cli@latest eval task new billing annual-plan-overage
+```
+
+Bu, `task.toml`, `instruction.md` ve taslak `tests/test.sh` dosyalarını `evals/billing/tasks/annual-plan-overage/` içine yazar. Vakanın verisini ekleyin: `tests/expected.json` ve `tests/fixtures/`. `instruction.md` taslağını da değiştirin. Ardından yalnızca o vakayı çalıştırın:
+
+```bash
+npx lmnr-cli@latest eval run billing --task annual-plan-overage
+```
+
+`eval run` bu dosyaları, eksik oldukları herhangi bir vaka klasörüne de yazar. Bu yüzden bir vaka klasörünü kopyalayıp verisini de değiştirebilirsiniz. Kopyada `task.toml` içindeki `[task] name` değerini değiştirin, çünkü her vakanın kendi adı olmalıdır.
+
+Örnekte vakalar git'e commit edilmiştir, bu yüzden olduğu gibi çalışır. Kendi projenizde onları Laminar'da `npx lmnr-cli@latest eval dataset push` ile saklayın. Ardından git yalnızca `tasks/dataset.toml` tutar. Bkz. [Veri kümeleri](/tr/datasets/overview).
+
+## Laminar'da çalıştırın
+
+Aynı veri kümesini Laminar'ın sandbox'larında, deneme başına bir sandbox ile çalıştırmak için `--remote` ekleyin:
+
+```bash
+npx lmnr-cli@latest eval run billing --remote
+```
+
+`lmnr-cli` imajı makinenizde oluşturur ve Laminar'ın sahip olmadığı katmanları yükler. Ardından çalıştırma bitene kadar çalıştırmanın günlüğünü yazdırır. Uzak çalıştırmalar `RYSTIC_TOKEN` gerektirmez, çünkü Laminar her denemeye simülatöre kendi erişimini verir. Bkz. [lmnr-cli ile değerlendirmeleri çalıştırın](/tr/agent-evaluations/running-evals).
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Servisler" href="/tr/agent-evaluations/services" icon="database">
+    Postgres, ClickHouse, Valkey, özel servisler ve simüle edilmiş SaaS API'leri.
+  </Card>
+  <Card title="Üretimle eşleştirin" href="/tr/agent-evaluations/production-harness" icon="server">
+    Giriş noktasını seçin, gerçekçi veri seed edin ve değerlendirmeyi dürüst tutun.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/datasets/overview" icon="layers">
+    Vakaları Laminar'da saklayın ve sürümlerini git'te sabitleyin.
+  </Card>
+</CardGroup>

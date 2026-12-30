@@ -1,0 +1,52 @@
+---
+title: Debugger önbelleklemesi nasıl çalışır
+sidebarTitle: Önbellekleme nasıl çalışır
+---
+
+Bir çalıştırmayı yeniden oynattığınızda debugger, modeli yeniden çağırmak yerine LLM yanıtlarını daha önce kaydedilmiş bir trace'ten sunar. Yinelemeyi ucuz kılan budur: bir çalıştırmanın pahalı öneki önbellekten gelir ve yalnızca gerçekten test etmek istediğiniz çağrılar canlı çalışır.
+
+## Önbellek araması
+
+Önbellek Laminar arka ucundan sunulur. Önbelleğe alınmış her yanıt, yeniden oynatılan çalıştırmanın **trace id** değeri ve **span girdisinin bir hash'i** ile anahtarlanır.
+
+Yeniden oynatma çalıştırmasında desteklenen bir entegrasyon her LLM çağrısı için şunları yapar:
+
+1. Çağrı için girdi hash'ini hesaplar.
+2. Laminar arka ucuna o `(trace_id, input_hash)` çifti için önbelleğe alınmış bir yanıt olup olmadığını sorar.
+3. **İsabet** durumunda kaydedilmiş yanıtı sunar ve modeli hiç çağırmaz.
+4. **Iska** durumunda modeli canlı çağırır ve o noktadan sonra çalıştırma **canlı modda** kalır: sonraki her çağrı da canlıya gider.
+
+Yani bir yeniden oynatma çalıştırması ilk ıskaya kadar önbellekten, sonrasında canlıdır. Bu sınırın nereye düşeceğini `LMNR_DEBUG_CACHE_UNTIL` ile denetlersiniz (bkz. [kurulum](/tr/debugger/setup)).
+
+Aynı girdi-hash algoritması desteklenen her SDK'da ve Laminar arka ucunda uygulanır; böylece birinin kaydettiği yanıt, diğerinin yaptığı aramayla eşleşir.
+
+## Girdi hash'i sistem mesajlarını dışarıda bırakır
+
+Hash, **herhangi bir sistem mesajı hariç** tüm girdi mesajları üzerinden hesaplanır.
+
+Bu bilinçlidir. Sistem prompt'u, bir ajanı ayıklarken en çok yinelediğiniz şeydir; hash'in parçası olsaydı sistem prompt'undaki her düzenleme her çağrının hash'ini değiştirir ve önbelleğin tamamını bozardı. Dışarıda bırakmak, sistem prompt'unu yeniden yazıp çalıştırmanın geri kalanını yine önbellekten oynatabileceğiniz anlamına gelir; debugger tam da bu iş akışı için yapılmıştır.
+
+## Desteklenen önbellekleme entegrasyonları
+
+Önbellekleme şu entegrasyonlarda desteklenir:
+
+- [OpenAI](/tr/integrations/openai) (Python)
+- [Anthropic](/tr/integrations/anthropic) (Python)
+- [Google GenAI](/tr/integrations/gemini) (Python)
+- [LiteLLM](/tr/integrations/litellm) (Python)
+- [AI SDK](/tr/integrations/vercel-ai-sdk) (TypeScript, tüm sağlayıcılar): `wrapLanguageModel` gerektirir, bkz. [kurulum](/tr/debugger/setup#ai-sdk-önbellekleme)
+
+TypeScript'te AI SDK bugün önbelleklemeyi destekleyen tek entegrasyondur; AI SDK'nın desteklediği tüm sağlayıcıları kapsar. Diğer entegrasyonlar yalnızca Python içindir.
+
+Debugger'ın kendisi **bundan çok daha fazla entegrasyonla** çalışır. Kaydetme, transkripti inceleme ve yeniden oynatma, Laminar'ın [entegre olduğu](/tr/integrations) her şeyle ve [elle LLM enstrümantasyonuyla](/tr/tracing/structure/manual-span-creation) çalışır. Yalnızca önbellekleme yukarıdaki listeyle sınırlıdır: desteklenmeyen bir entegrasyonda, yeniden oynatma çalıştırmasındaki her LLM çağrısı kaydedilmiş trace'ten sunulmak yerine canlıya gider.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Debugger süreci" href="/tr/debugger/process" icon="repeat">
+    Kodlama ajanınızın çalıştırdığı tam döngü: kaydetme, inceleme, yeniden oynatma ve değerlendirme.
+  </Card>
+  <Card title="Kurulum" href="/tr/debugger/setup" icon="wrench">
+    Ortam değişkenleri ve AI SDK özel durumu.
+  </Card>
+</CardGroup>

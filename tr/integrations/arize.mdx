@@ -1,0 +1,487 @@
+---
+title: Arize Phoenix ve Arize AX gözlemlenebilirliği
+sidebarTitle: Arize / OpenInference
+description: "OpenInference trace'lerini Arize Phoenix veya Arize AX'e göndermeye devam edin ve aynı span'leri Laminar'a da kaydedin, ardından geçiş yapmadan önce ikisini yan yana karşılaştırın."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry tabanlı bir gözlemlenebilirlik platformudur. Ajanınızı zaten Arize Phoenix, Arize AX veya OpenInference enstrümantasyonlarıyla izliyorsanız, Laminar OpenInference köprüsü aynı span'leri `Laminar.initialize()` üzerindeki tek bir seçenekle Laminar'a da kaydeder. Böylece herhangi bir karar vermeden önce iki aracı kendi trace'lerinizde karşılaştırabilirsiniz:
+
+- **Kod değişikliği yok.** `register()` çağrınız, OpenInference enstrümantasyonları ve manuel OpenInference span'leriniz olduğu gibi kalır.
+- **Phoenix ve Arize etkilenmez.** Daha önce aldıkları span'lerin aynısını, aynı dışa aktarıcı üzerinden alırlar. Laminar her span'in kendi kopyasını sürecinizin içinde okur ve ayrı olarak Laminar'a gönderir.
+- **Geri alınabilir.** Seçeneği kaldırdığınızda Laminar span'leri kaydetmeyi bırakır.
+
+[Arize Phoenix](https://phoenix.arize.com) ve [Arize AX](https://arize.com), AI uygulamalarını OpenTelemetry ve Arize'ın LLM span'leri için anlamsal kuralları olan [OpenInference](https://github.com/Arize-ai/openinference) ile izler. İkisi de span'leri sıradan bir OpenTelemetry tracer provider üzerinden gönderir, bu yüzden tek bir köprü ikisini de kapsar. Kendi provider'ında OpenInference enstrümantasyonları çalıştıran diğer uygulamalar da kapsanır. Köprü, o provider'ın bitirdiği her span'i alır ve Laminar span'lerine çevirir:
+
+- OpenInference enstrümantasyonlarından gelen LLM çağrıları (OpenAI, Anthropic, LangChain, LlamaIndex ve diğerleri). Prompt'lar, yanıtlar, araç tanımları, araç çağrıları, model, sağlayıcı, istek parametreleri, token sayıları ve maliyet Laminar'ın mesaj biçiminde kaydedilir, böylece transcript görünümünde görünür.
+- Bir OpenInference tracer'ından gelen manuel span'ler (`@tracer.agent`, `@tracer.tool`, `traceAgent`, `traceTool` vb.). Araç span'leri Laminar araç span'leri olur ve retriever span'leri belgelerini çıktı olarak korur.
+- `using_session` / `using_user` / `using_metadata` / `using_tags` (TypeScript'te `setSession` / `setUser` / `setMetadata` / `setTags`) ile ayarladığınız oturum kimliği, kullanıcı kimliği, metadata ve etiketler Laminar trace'ine eşlenir.
+- Başarısız span'ler hata olarak.
+- Bir Laminar `observe` span'i içinde başlayan OpenInference span'leri onun altında iç içe geçer.
+
+<Note>
+Desteklenen sürümler: `lmnr` 0.9.6 veya üzeri ile Python `openinference-instrumentation` 0.1.12 veya üzeri; `@lmnr-ai/lmnr` 0.9.13 veya üzeri ile bir OpenTelemetry JS SDK provider üzerinde TypeScript `@arizeai/openinference-*` paketleri.
+</Note>
+
+## Başlarken
+
+Aşağıdaki örnek Phoenix'in `register()` çağrısını ve OpenInference OpenAI enstrümantasyonunu kullanır. Arize AX ile `register()` yerine Arize belgelerindeki kurulumu koruyun: köprü aynı şekilde çalışır. `"arize"`, köprünün başka bir adıdır, bu yüzden `bridges: ["arize"]` aynı şeyi açar.
+
+Uygulamaya Laminar SDK'yı ekleyemiyorsanız [Laminar SDK olmadan span gönderme](#laminar-sdk-olmadan-span-gönderme) bölümüne bakın.
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `@arizeai/phoenix-otel` ve OpenInference enstrümantasyonlarınız zaten var. Laminar'ı ekleyin:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.13"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Phoenix veya Arize ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Phoenix settings stay untouched.
+export PHOENIX_COLLECTOR_ENDPOINT=https://app.phoenix.arize.com/s/your-space
+export PHOENIX_API_KEY=your-phoenix-api-key
+```
+
+</Step>
+<Step title="Laminar'ı OpenInference köprüsüyle başlatın">
+
+`register()` sonrasında `Laminar.initialize()` çağrısını `bridges: ["openinference"]` ile yapın:
+
+```typescript {4,12}
+import { setSession, setUser, traceAgent, traceTool } from "@arizeai/openinference-core";
+import { OpenAIInstrumentation } from "@arizeai/openinference-instrumentation-openai";
+import { register } from "@arizeai/phoenix-otel";
+import { Laminar } from "@lmnr-ai/lmnr";
+import { context } from "@opentelemetry/api";
+import OpenAI from "openai";
+
+const instrumentation = new OpenAIInstrumentation();
+const provider = register({ projectName: "travel-agent", instrumentations: [instrumentation] });
+instrumentation.manuallyInstrument(OpenAI);
+
+Laminar.initialize({ bridges: ["openinference"] });
+```
+
+Köprü, global OpenTelemetry provider olarak kayıtlı tracer provider'a bağlanır. Phoenix'in `register()` çağrısı ve Arize AX kurulumundaki `provider.register()` bunu varsayılan olarak yapar.
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Ajanınız span'leri Phoenix'e göndermeye devam eder ve aynı span'ler artık Laminar'a da düşer. OpenTelemetry context'inde ayarladığınız oturum ve kullanıcı, Laminar oturumu ve kullanıcısı olur:
+
+```typescript
+const client = new OpenAI();
+
+const tools: OpenAI.Responses.Tool[] = [
+  {
+    type: "function",
+    name: "get_weather",
+    description: "Get the current weather for a city.",
+    parameters: {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+      additionalProperties: false,
+    },
+    strict: true,
+  },
+];
+
+const getWeather = traceTool(
+  ({ city }: { city: string }) =>
+    ({ Tokyo: "75F, clear", Paris: "59F, rain" })[city] ?? "unknown",
+  { name: "get_weather" },
+);
+
+const travelAgent = traceAgent(
+  async (question: string) => {
+    const items: OpenAI.Responses.ResponseInput = [{ role: "user", content: question }];
+
+    for (let turn = 0; turn < 4; turn++) {
+      const response = await client.responses.create({
+        model: "gpt-5.6-terra",
+        instructions: "You are a concise travel assistant. Use tools when needed.",
+        input: items,
+        tools,
+      });
+      items.push(...(response.output as OpenAI.Responses.ResponseInputItem[]));
+
+      const calls = response.output.filter((item) => item.type === "function_call");
+      if (calls.length === 0) return response.output_text;
+
+      for (const call of calls) {
+        const result = getWeather(JSON.parse(call.arguments));
+        items.push({ type: "function_call_output", call_id: call.call_id, output: result });
+      }
+    }
+    return "stopped";
+  },
+  { name: "travel_agent" },
+);
+
+const ctx = setUser(setSession(context.active(), { sessionId: "trip-42" }), { userId: "user-7" });
+console.log(await context.with(ctx, () => travelAgent("What's the weather in Tokyo?")));
+```
+
+</Step>
+<Step title="Betiğiniz çıkmadan önce flush edin">
+
+Uzun süre çalışan bir sunucunun ek bir şey yapması gerekmez. Ajan bittikten hemen sonra çıkan bir betik, CLI veya serverless fonksiyon provider'ı ve Laminar'ı flush etmelidir. `provider.forceFlush()` Laminar'ın kopyalarını da flush eder:
+
+```typescript
+await provider.forceFlush();
+await Laminar.shutdown();
+```
+
+Süreç bu noktadan sonra çalışmaya devam ediyorsa, örneğin serverless çağrıları arasında, `Laminar.shutdown()` yerine `await Laminar.flush()` çağırın: bekleyen span'leri gönderir ve Laminar'ı çalışır durumda tutar.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `arize-phoenix-otel` (veya `arize-otel`) ve OpenInference enstrümantasyonlarınız zaten var. Yanlarına `lmnr` ekleyin:
+
+```bash
+pip install -U "lmnr>=0.9.6"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Phoenix veya Arize ayarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Phoenix settings stay untouched.
+export PHOENIX_COLLECTOR_ENDPOINT=https://app.phoenix.arize.com/s/your-space
+export PHOENIX_API_KEY=your-phoenix-api-key
+```
+
+</Step>
+<Step title="Laminar'ı OpenInference köprüsüyle başlatın">
+
+`Laminar.initialize()` çağrısını `bridges=["openinference"]` ile yapın. `register()` bu çağrıdan önce veya sonra çalışsa da işe yarar:
+
+```python {1,10}
+from lmnr import Laminar
+from openinference.instrumentation import using_session, using_user
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from phoenix.otel import register
+
+tracer_provider = register(project_name="travel-agent")
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+tracer = tracer_provider.get_tracer(__name__)
+
+Laminar.initialize(bridges=["openinference"])
+```
+
+Arize AX ile `from arize.otel import register` ve onun `register(space_id=..., api_key=..., project_name=...)` çağrısı, Phoenix'in `register()` çağrısının yerini alır.
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Ajanınız span'leri Phoenix'e göndermeye devam eder ve aynı span'ler artık Laminar'a da düşer. `using_session` ve `using_user`, Laminar oturumunu ve kullanıcısını ayarlar:
+
+```python
+import json
+
+from openai import OpenAI
+
+client = OpenAI()
+
+TOOLS = [
+    {
+        "type": "function",
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+]
+
+
+@tracer.tool
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@tracer.agent
+def travel_agent(question: str) -> str:
+    items = [{"role": "user", "content": question}]
+
+    for _ in range(4):
+        response = client.responses.create(
+            model="gpt-5.6-terra",
+            instructions="You are a concise travel assistant. Use tools when needed.",
+            input=items,
+            tools=TOOLS,
+        )
+        items += response.output
+
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            return response.output_text
+
+        for call in calls:
+            result = get_weather(**json.loads(call.arguments))
+            items.append(
+                {"type": "function_call_output", "call_id": call.call_id, "output": result}
+            )
+
+    return "stopped"
+
+
+with using_session("trip-42"), using_user("user-7"):
+    print(travel_agent("What's the weather in Tokyo?"))
+```
+
+Laminar, betik çıktığında span'lerini flush eder. Bir serverless fonksiyonda veya sürecin çalışmaya devam ettiği herhangi bir yerde, her çağrının sonunda `tracer_provider.force_flush()` çağırın: Laminar'ın kopyalarını da flush eder.
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### `bridges` seçeneğinin Laminar'da değiştirdikleri
+
+- **Laminar'ın kendi LLM ve LangChain enstrümantasyonları kapatılır**, böylece bir OpenInference enstrümantasyonunun zaten kaydettiği bir çağrı ikinci kez kaydedilmez. OpenInference'ın kapsamadığı enstrümantasyonlar açık kalır, örneğin tarayıcı oturumu kaydı. Açık bir `instruments` (Python) veya `instrumentModules` (TypeScript) geçirirseniz Laminar tam olarak listelediğiniz şeyi kullanır ve köprüyle örtüşen her şey için bir uyarı günlüğe yazar.
+- **OpenInference span'leri ve Laminar span'leri tek bir trace'i paylaşır.** Laminar'ın kendi `observe` çağrısı içinde başlatılan bir OpenInference span'i onun altında iç içe geçer ve bir OpenInference span'i içinde başlatılan Laminar span'leri o span'in altında iç içe geçer.
+- **Python'da Laminar, tracer provider'ını global OpenTelemetry provider'ından ayrı tutar**, böylece `register()` hâlâ Phoenix veya Arize provider'ını global yapabilir ve Laminar'ın kendi span'leri Phoenix veya Arize'a hiç ulaşmaz.
+
+### Laminar'ın Phoenix ve Arize'dan kaydettikleri
+
+- **Provider üzerindeki her span.** Laminar, Phoenix veya Arize'ın o provider'dan aldığını kaydeder. Başka OpenTelemetry enstrümantasyonları onu paylaşıyorsa, örneğin bir HTTP sunucu enstrümantasyonu, onların span'leri de Laminar'da görünür, böylece trace bütün kalır.
+- **Maskeleme taşınır.** OpenInference'ın `TraceConfig` ayarları (`OPENINFERENCE_HIDE_INPUTS` ve diğerleri) Laminar span'i okumadan önce uygulanır, bu yüzden Phoenix veya Arize'dan gizlenen değerler Laminar'da da gizlenir.
+- **Bir span bittiğinde Laminar'da görünür**, Laminar'ın kendi span'leriyle aynı toplu gönderimde.
+- **Python, OpenInference üzerinden yapılan span'leri kapsar.** Buna her OpenInference enstrümantasyonu ve tracer'ı dahildir, global olsun olmasın herhangi bir provider üzerinde. OpenInference üzerinden gitmeyen Arize callback'leri, örneğin LiteLLM'in `arize` ve `arize_phoenix` callback'leri, kaydedilmez.
+- **TypeScript global provider'ı kapsar.** Hiç global kaydedilmeyen bir provider, örneğin `register({ global: false })`, alınmaz.
+
+## Laminar SDK olmadan span gönderme
+
+OpenInference, kendi özniteliklerinin yanına [OpenTelemetry GenAI anlamsal kurallarını](https://github.com/open-telemetry/semantic-conventions-genai) da yazabilir ve Laminar bunları yerel olarak okur. Böylece Laminar SDK'yı atlayıp span'leri Laminar'a gönderen ikinci bir OpenTelemetry dışa aktarıcısı ekleyebilirsiniz. `bridges` seçeneği yine önerilen yoldur: her trace'in daha fazlasını kaydeder, [aşağıdaki karşılaştırma](#her-seçeneğin-kaydettiği) bunu gösterir.
+
+<Steps>
+<Step title="OpenInference'ın GenAI kurallarını açın">
+
+Ajanınızı çalıştıran süreçte ortam değişkenini ayarlayın:
+
+```bash
+export OPENINFERENCE_ENABLE_GENAI_SEMCONV=true
+```
+
+`TraceConfig` seçeneği `enable_genai_semconv=True` (Python) veya `enableGenAISemconv: true` (TypeScript) aynı işi yapar. Seçeneğin deneysel olarak işaretlendiği Python `openinference-instrumentation` 0.1.51 veya üzeri, ya da TypeScript `@arizeai/openinference-core` 2.9.0 veya üzeri gerekir.
+
+</Step>
+<Step title="Laminar'ı gösteren bir dışa aktarıcı ekleyin">
+
+Dışa aktarıcıyı ek bir span processor olarak ekleyin, böylece Phoenix veya Arize span'leri kendi dışa aktarıcıları üzerinden almaya devam eder.
+
+<Tabs>
+<Tab title="TypeScript">
+
+```typescript instrumentation.ts {3-5,10-13,19-23}
+import { OpenAIInstrumentation } from "@arizeai/openinference-instrumentation-openai";
+import {
+  BatchSpanProcessor,
+  getDefaultSpanProcessor,
+  OTLPTraceExporter,
+  register,
+} from "@arizeai/phoenix-otel";
+import OpenAI from "openai";
+
+const laminarExporter = new OTLPTraceExporter({
+  url: "https://api.lmnr.ai/v1/traces",
+  headers: { authorization: `Bearer ${process.env.LMNR_PROJECT_API_KEY}` },
+});
+
+const instrumentation = new OpenAIInstrumentation();
+export const provider = register({
+  projectName: "travel-agent",
+  instrumentations: [instrumentation],
+  // `spanProcessors` replaces Phoenix's default processor, so list it too.
+  spanProcessors: [
+    getDefaultSpanProcessor({}),
+    new BatchSpanProcessor({ exporter: laminarExporter }),
+  ],
+});
+instrumentation.manuallyInstrument(OpenAI);
+```
+
+Bir betik çıkmadan önce `await provider.forceFlush()` çağırın.
+
+</Tab>
+<Tab title="Python">
+
+```python {1,4-5,9-18}
+import os
+
+from openinference.instrumentation.openai import OpenAIInstrumentor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from phoenix.otel import register
+
+tracer_provider = register(project_name="travel-agent")
+tracer_provider.add_span_processor(
+    BatchSpanProcessor(
+        OTLPSpanExporter(
+            endpoint="https://api.lmnr.ai:8443",
+            headers={"authorization": f"Bearer {os.environ['LMNR_PROJECT_API_KEY']}"},
+        )
+    ),
+    # Keep Phoenix's own exporter next to Laminar's.
+    replace_default_processor=False,
+)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+```
+
+gRPC dışa aktarıcısını `pip install opentelemetry-exporter-otlp-proto-grpc` ile yükleyin ve bir betik çıkmadan önce `tracer_provider.force_flush()` çağırın.
+
+</Tab>
+</Tabs>
+
+Arize AX ile aynı dışa aktarıcıyı Arize kurulumundaki tracer provider'a ekleyin. Kendi sunucunuzda barındırılan Laminar için ve uç nokta ile başlık kuralları için [OpenTelemetry](/tr/tracing/otel) sayfasına bakın.
+
+</Step>
+</Steps>
+
+### Her seçeneğin kaydettiği
+
+| | `bridges` seçeneği | GenAI kuralları ve bir OTLP dışa aktarıcısı |
+| --- | --- | --- |
+| Uygulamanızda Laminar SDK | Gerekli | Gerekmez |
+| LLM span'leri: mesajlar, araç çağrıları, model, token'lar, maliyet | Evet | Evet |
+| Araç span'leri: argümanlar ve sonuç | Evet | Evet |
+| Ajan ve zincir span'leri: girdi ve çıktı | Evet | Hayır. `input.value` / `output.value` öznitelikleri olarak kalırlar |
+| Aynı trace'te Laminar `observe` span'leri | Evet | Hayır |
+| Phoenix veya Arize'ın aldığı | Değişmez | Her span, mesajlarının `gen_ai.*` kopyasını da taşır |
+
+## Trace'te ne olduğunu görün
+
+Köprülenmiş bir trace'i Laminar'da açtığınızda transcript görünümüne düşersiniz: üstte kullanıcı prompt'u, her model turu bir konuşma satırı olarak ve her araç çağrısı argümanları ve sonucuyla satır içinde. Köprü, OpenInference'ın düzleştirilmiş `llm.input_messages.*` özniteliklerini Laminar'ın mesaj biçimine yeniden yazar, böylece araç çağrıları olan bir LLM turu bir öznitelik listesi yerine bir konuşma gibi okunur.
+
+<Frame caption="Phoenix'in register() çağrısından gelen bir OpenInference trace'i, Laminar'ın transcript görünümünde: OpenInference ile ayarlanan oturum ve kullanıcı, iki gpt-5.6-terra turu, get_weather araç çağrısı ve ilk turun OpenInference özniteliklerinden çevrilen system, user ve assistant mesajları.">
+  <img src="/images/traces/arize-transcript.png" alt="İki gpt-5.6-terra turu, bir get_weather araç span'i ve span panelinde ilk turun mesajlarıyla Phoenix tarafından izlenen bir seyahat ajanının Laminar transcript görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Yalnızca Laminar kullanmaya hazır olduğunuzda
+
+Köprü, baştan bağlanmadan Laminar'ı değerlendirmenizi sağlar. Yalnızca Laminar kullanmaya karar verdiğinizde Phoenix veya Arize'a özgü kodu kendi hızınızda kaldırın:
+
+1. `bridges` seçeneğini kaldırın. Laminar'ın kendi enstrümantasyonları yeniden açılır, böylece varsayılanlarla `Laminar.initialize()` OpenAI SDK'yı, Anthropic'i, LangChain'i ve diğer [entegrasyonları](/tr/integrations) izler. TypeScript'te sağlayıcı modüllerini geçirmeniz gerekebilir, [OpenAI](/tr/integrations/openai) sayfasına bakın.
+2. OpenInference enstrümantasyonlarını kaldırın ve OpenInference'ın manuel span'lerini [Laminar'ın kendi `observe` çağrısıyla](/tr/tracing/structure/observe-decorator) değiştirin.
+3. `register()` çağrısını ve Phoenix veya Arize ayarlarınızı kaldırın.
+
+O zamana kadar Phoenix veya Arize kurulumunuz değişmeden çalışmaya devam eder.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan çağırması gereken bir aracı ne sıklıkla atlıyor, ne zaman döngüye giriyor, hangi çalıştırmalar kullanıcıya yanıt vermeden bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geriye dönük uygular (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Köprülenen trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran süreçte ayarlı olduğunu doğrulayın.
+    - Köprü isteğe bağlıdır. OpenInference yüklemek onu açmaz: `Laminar.initialize()` çağrısına `bridges=["openinference"]` (Python) veya `bridges: ["openinference"]` (TypeScript) geçirin.
+    - TypeScript'te `Laminar.initialize()` çağrısını `register()` sonrasında yapın ve provider'ı global kayıtlı tutun.
+    - Span'lerin Phoenix veya Arize'a ulaştığını doğrulayın. OpenInference enstrümantasyonu kayıt yapmıyorsa Laminar'ın kopyalayacağı bir şey yoktur. ES modülleriyle TypeScript'te bu genellikle eksik bir `manuallyInstrument` çağrısı anlamına gelir.
+    - Ajan bittikten hemen sonra çıkan bir betik, [yukarıdaki kurulumda](#başlarken) gösterildiği gibi flush etmelidir.
+  </Accordion>
+  <Accordion title="Aynı çağrı Laminar'da iki kez görünüyor">
+    Köprü, Laminar'ın örtüşen enstrümantasyonlarını yalnızca `instruments` (Python) veya `instrumentModules` (TypeScript) geçirmediğinizde kapatır. Bunları geçiriyorsanız, OpenInference'ın zaten enstrümante ettiği sağlayıcıları kaldırın.
+  </Accordion>
+  <Accordion title="Diğer kütüphanelerden span'ler Laminar'da görünüyor">
+    Laminar, Phoenix veya Arize provider'ının bitirdiği her span'i kaydeder; Phoenix veya Arize'ın aldığı span'lerin aynısı. Bir kütüphaneyi ikisinden de uzak tutmak için enstrümantasyonunu o provider'dan kaldırın.
+  </Accordion>
+  <Accordion title="Laminar SDK olmadan mesajlar yalnızca llm.input_messages öznitelikleri olarak görünüyor">
+    OpenInference, GenAI kurallarını yazmadı. Ajanı çalıştıran süreçte `OPENINFERENCE_ENABLE_GENAI_SEMCONV=true` ayarlayın ve Python `openinference-instrumentation` 0.1.51 veya TypeScript `@arizeai/openinference-core` 2.9.0 ya da üzerine yükseltin.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["openinference"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/observe-decorator">
+    Phoenix veya Arize'dan geçiş yaptıktan sonra Laminar'ın kendi `observe` çağrısını, oturumları, metadata'yı ve etiketleri kullanın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenTelemetry" href="/tr/tracing/otel">
+    Herhangi bir OpenTelemetry enstrümantasyonundan Laminar'a span gönderin.
+  </Card>
+  <Card title="Langfuse" href="/tr/integrations/langfuse">
+    Langfuse'u koruyun ve aynı span'leri Laminar'a da gönderin.
+  </Card>
+  <Card title="LangSmith" href="/tr/integrations/langsmith">
+    LangSmith'i koruyun ve aynı çalıştırmaları Laminar'a da kaydedin.
+  </Card>
+  <Card title="Braintrust" href="/tr/integrations/braintrust">
+    Braintrust'ı koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

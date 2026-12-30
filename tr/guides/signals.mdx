@@ -1,0 +1,197 @@
+---
+title: Laminar Sinyalleri ile ajanınızı anlayın
+---
+
+## Genel bakış
+
+Bu kılavuz, Laminar Sinyallerini kullanmanın en iyi uygulamalarını anlatır ve sinyalinizi kurmaktan ondan belirli içgörüler çıkarmaya kadar tüm ajan gözlemlenebilirliği yaşam döngüsünde sizi adım adım ilerletir.
+
+Önce bir trace'te aranacak geniş bir hata örüntüsü tanımlayacağız. Ardından, o Sinyali kullanan ajanın davranış örüntülerine dair içgörü almak için kümelere bakacağız. Son olarak Sinyali, iş kullanım durumunuz için en önemli belirli vakalara daraltacağız.
+
+Bu kılavuz şu soruları yanıtlar:
+- Ajanınızın üretimdeki performansını nasıl değerlendirirsiniz?
+- Laminar Sinyallerini nasıl kurar ve kullanırsınız?
+- Laminar Sinyalleri analizinin kalitesini neler etkiler?
+- AI ajanınızın ölçekte nasıl başarısız olduğunu nasıl görürsünüz?
+- Geniş, her şeyi yakalayan bir hata örüntüsünden, belirli sorunları bulmada çok iyi olan daha dar Sinyallere nasıl geçersiniz?
+
+## Problem
+
+Geleneksel LLM gözlemlenebilirliği, yani tüm ajan girdilerini ve çıktılarını bir veri deposuna yazan bir katman, üretimde ölçekte ajan davranışınız hakkındaki zor soruları yanıtlayamaz. Dahası, *"ajanım nasıl başarısız oluyor?"*, *"en yaygın başarısızlık örüntüleri neler?"* veya *"geliştirme çabamı nereye yatırmalıyım ki sonraki sürüm daha iyi olsun?"* gibi doğru soruları *sormanıza* bile yardımcı olamaz.
+
+Laminar Sinyalleri burada devreye girer.
+
+## Başlarken
+
+Laminar Sinyalleri, trace'lerinizi analiz etmek için projenizin içinde etkinleştirilebilen, düz dilde yazılmış talimatlardır. Bir Sinyal, üretildiği anda her trace'i okuyabilir ve tanımladığınız bir şeyi bulduğunda yapılandırılmış bir kayıt çıktısı verebilir.
+
+Çoğu geleneksel çevrimiçi değerlendirmenin aksine Sinyaller trace içeriğinin tamamına bakar, çok daha üst düzey tanımlanabilir ve çıktılarının kümelenmesini sunar. Bu, hem ne aradığınızı çok iyi bildiğiniz durumlara hem de ne arayacağınızı bulmanıza Sinyallerin yardımcı olmasını istediğiniz durumlara çok iyi uyabilir.
+
+Başlamak için proje kenar çubuğunda **Signals** bölümünü genişletin, **Create signal** düğmesine tıklayın ve **Issues** şablonunu seçin. Bu, her yeni projenin başladığı Issues Signal ile aynı tanımdır. Talimatı ve şema tanımını düzenleyebilirsiniz, ancak örneğimiz için varsayılan ayarlarda bırakacağız.
+
+<Frame caption="Issues şablonunun varsayılan talimatı ve yapılandırılmış çıktı şeması">
+    ![Issues şablonunun talimatı ve bir çıktı alanı `description`](/images/guides/signals/issues-definition.png)
+</Frame>
+
+Yapılandırılmış çıktımızda, Laminar Sinyalleri ajanının tespit ettiği her başarısızlık için açıklamayı yazabileceği, string türünde tek bir alan olan `description` seçiyoruz.
+
+<Tip>
+    Bir sinyal, trace başına en fazla bir olay üretebilir. Birden fazla belirli ölçütü değerlendiriyorsanız, ajanın bunları ayrı alanlarda bildirebileceği bir çıktı şeması tanımlamayı deneyin, örneğin `{ too_wordy: boolean, success: boolean }`. Bu mümkün değilse birden fazla Sinyal tanımlayın, yani farklı talimatlarla birden fazla çalıştırma.
+</Tip>
+
+### Talimat ve şema yapılandırması
+
+Laminar'ın varsayılan şablon talimatları, çoğu kullanım senaryosunda en iyi şekilde çalışacak biçimde ayarlanmıştır. Ancak sinyal için talimatı veya yapılandırılmış çıktı şemasını ayarlamak isterseniz şunları yapabilirsiniz:
+
+- Talimatı biraz değiştirin veya tamamen değiştirin;
+- Yapılandırılmış çıktı şemasına başka alanlar ekleyin;
+- Alanların türlerini değiştirin. Her alan string, number, boolean veya önceden tanımlanmış bir enum olabilir.
+
+Kendinizinkini yazarken, talimatın tam bir LLM prompt'u olmadığını unutmayın. Sinyaller ajanı rolünü, trace'i nasıl okuyacağını ve şemanızda bir olayı nasıl döndüreceğini zaten bilir; bu yüzden talimatın yalnızca ne aranacağını söylemesi yeterlidir. "Ajanın, kullanıcının isteğini tamamlamadan vazgeçtiği çalıştırmaları bul" gibi genel bir açıklama iyi bir başlangıçtır. [Talimatı yazın](/tr/signals/introduction#talimatı-yazın) bölümüne bakın.
+
+## Sinyal yapılandırması
+
+### Tetikleyicileri anlamak
+
+Tetikleyici, Laminar'ın trace'i okuduğu anı tanımlar. Şu soruyu yanıtlar: trace, Laminar'ın onu Sinyaller için işlemeye başlamasına ne zaman hazırdır. Varsayılan, kök span bittiği andır; bu da çoğu zaman çalıştırmanın bittiği andır. Bu, kullanım durumlarının büyük çoğunluğu için uygundur.
+
+Ancak farklı bir koşulda tetiklemek istediğiniz belirli durumlar vardır. Yaygın örnekler şunlardır:
+- istek işleyicisinin içinde bir span oluşturduğunuz, bağlamı aşağı akışa geçirdiğiniz ve span'i hemen kapattığınız, ateşle-ve-unut tarzı çağrılı dağıtık izleme ve
+- trace'inizin mekanik hatalar (örneğin ağ zaman aşımı) nedeniyle aniden sonlanabileceği ve bu tür trace'leri Sinyallerle analiz etmek istemediğiniz kurulumlar.
+
+Bu nedenle tanımlayabileceğiniz başka bir tetikleyici, "Belirli bir ada sahip bir span geldiğinde"dir.
+
+Bir müşteri destek ajanının şu örnek trace'ini düşünün:
+
+<Frame caption="Kök span'in trace'in geri kalanından önce bittiği trace">
+    ![Kök span'in erken bittiği ve en son araç span'inin "submitResponse" olduğu trace ağacı](/images/guides/signals/trace-premature-root.png)
+</Frame>
+
+Bu durumda ajan araştırmasını yaparken önemli miktarda zaman harcayabilir, ancak ilk webhook'a hızlı yanıt vermek kritiktir (örneğin Slack'in varsayılan 5 saniyelik eylem webhook'u). Trace görünümünün üstündeki zaman çizelgesi, webhook işleyicisinin içinde oluşturulan kök span'in yalnızca 1,4 saniyede nasıl bittiğini gösterir. Ağaç yapısı `agent` span'inin altındaki span'lerin `webhookHandler` span'inin çocukları olduğunu gösterse de, bunlar zaman çizelgesinde kökleri bittikten çok sonra başlar ve biter.
+
+Kök span biter bitmez sinyali değerlendiren varsayılan tetikleyiciyi kullanmak burada işe yaramaz: Laminar, ajan başlamadan ve Laminar'a anlamlı herhangi bir bilgi gelmeden önce trace'i işlemeye başlardı. Böyle bir trace üzerindeki bir sinyal için çok daha uygun bir tetikleyici, "`submitResponse` adlı bir span bittiğinde" olurdu.
+
+<Tip>
+    Ajanınız yukarıdaki örnekteki gibi eşzamansız biçimde başlatılıyorsa, bitiş eyleminize bir span eklemenizi ve Sinyal tetikleyicilerini o span'in adına kurmanızı öneririz.
+</Tip>
+
+### Filtreleri anlamak
+
+Filtreler, tetikleyici ateşlendikten sonra trace'e karşı kontrol edilir. Bu, analizi yalnızca ilgilendiğiniz trace'lere daha da daraltmak için gerekir. Laminar'ın bakış açısından filtreler şöyle görünür:
+
+> Tetikleyicinin ateşlendiğini biliyorum, yani bu trace işlenmeye hazır, ama bunu yapmalı mıyım, yoksa atlamalı mıyım?
+
+Varsayılan filtre `total tokens > 1000`'dir; bu, gerçek herhangi bir LLM işlemesi olan her trace'i içeren izin verici bir filtredir.
+
+Filtreler, analizi yalnızca belirli özelliklere sahip trace'lerle sınırlamanıza yardımcı olur. Bu özellikler örtük (token'lar, durum), yani bir trace'in içkin özellikleri, ve açık (span adları, etiketler), yani enstrümantasyona bağlı olarak koddan kontrol edilebilenler olabilir.
+
+Filtrelerin desteklediği örnek kullanım durumları:
+- Sinyalleri yalnızca çalıştırmam anormal derecede çok token tükettiyse çalıştırmak istiyorum;
+- Ajanımın uygulama hatalarından nasıl toparlandığını görmek istiyorum, bu yüzden yalnızca trace'te hatalı bir span varsa çalıştırmak istiyorum;
+- Tersine, sinyal çalıştırmalarının uygulama hatalarında gürültü üretmesini istemiyorum, bu yüzden yalnızca hata span'i olmayan trace'leri filtreliyorum;
+- Yalnızca "my_custom_tag" ile etiketlenmiş trace'leri analiz etmek istiyorum;
+- Yalnızca "flaky_context_operation" adlı bir span'i olan trace'leri analiz etmek istiyorum.
+
+Tetikleyiciler ve filtreler bir arada bulunabilir; farklı amaçlara hizmet ederler. Yukarıdaki örnek için, ajanın nihai yanıtı göndermeden önce çağırması gereken aracı neden çağırmadığını araştırabilmek üzere bunu yalnızca `getOrderDetails` span adına sahip olmayan trace'lere filtrelemek isteyebiliriz.
+
+### Enstrümantasyon sinyalinizin kalitesini etkiler
+
+Laminar Sinyalleri, Laminar'ın izleme en iyi uygulamalarını izleyen trace'lerde en iyi çalışır. Bir trace'in Sinyaller tarafından iyi analiz edilmesi için asgari gereksinim listesi şöyledir:
+- En önemlisi: doğru span türleri.
+  - LLM span'lerinizin LLM span türü ve doğru simgeyle işaretlendiğinden emin olun. Laminar'ın [SDK](/tr/sdk/observe) ve [entegrasyonlarını](/tr/integrations) kullanıyorsanız bu neredeyse varsayılan olarak gerçekleşmelidir; ancak elle enstrümantasyon kullanıyorsanız `lmnr.span.type=LLM` özniteliğini ayarlayın.
+  - LLM olmayan span'ler de doğru işaretlenmelidir. Araç çağrıları `TOOL` span türündedir. Geri kalan her şey `DEFAULT` span türündedir.
+- Girdi ve çıktının doğru biçimi. Girdi ve çıktı biçimleri için birçok kural vardır. İyi bir pratik kural: girdi ve çıktı bir LLM span'inde Laminar UI'da doğru görülüyor ve güzelleştiriliyorsa, Sinyallerde de iyi işlenecektir.
+- Yükler kesilmemiştir. Ajanınız tam yükü görmüş olabilir, ancak bir nedenle span'in kaydedilen verisi kesilmiş olabilir. Laminar Sinyalleri bu tür sorunlara fazla dikkat etmeyecek şekilde ayarlanmıştır, ancak kısmi veri kaliteyi olumsuz etkiler.
+- Düzgün iç içe yerleştirme. İdeal olarak ajan veya alt ajan başına bir üst düzey span.
+- Paralel yapılan araç çağrıları dahil her araç çağrısı için ayrı bir `TOOL` span'i. LLM API'nizin "tool calling" özelliğini kullanmıyor ve bir tür yapılandırılmış çıktı ayrıştırması kullanıyor olsanız bile, ajanınızın gerçekleştirdiği her eylemin bir araç span'i ile enstrümante edilmesini yine de öneririz.
+  - Bir araç çağrısı için nadiren tek bir span'den fazlasına ihtiyaç duyarsınız. Mutlaka gerekiyorsa, araç span'lerinin çocuklarını herhangi bir tür olarak işaretleyebilirsiniz. Yine de mekanik iseler (yani LLM ile çalışan başka bir alt ajan değillerse), `DEFAULT` türünü kullanmanızı öneririz.
+
+## Üretimde çalışan sinyallerden içgörü elde etmek
+
+### Kümeleme
+
+Benzer sinyal olayları birikip belirli boyutta gruplar oluşturduğunda, bunları birlikte kümelemeye başlarız. Bu, projenizdeki trace'lerde neler olduğuna dair en üst düzey genel bakıştır. Kenar çubuğundan bir Sinyali açmak, kümelerinin listesini açar.
+
+Kümeler sinyal tanımına çok bağlıdır. Örneğin Issues sinyali farklı türde başarısızlıkları kümelerken, bir Intent sinyali ajanınızın kullanım örüntülerinin dağılımını gösterir.
+
+Her kümeyi bir izleyicideki bir sorun gibi ele alın. Yeni bir küme oluştuğunda Laminar Agent bunun üzerine bir rapor yazar: sorunun genel bakışı, sonuçları, örnek trace'ler ve önerilen bir düzeltme. Düzeltmeyi yayınladıktan sonra kümeyi çözün. Bundan sonra olaylar gelmeye devam ederse küme yeniden okunmamış olarak görünür. İzlemek istemediğiniz kümeleri arşivleyin. Tam iş akışı için [Kümeler](/tr/signals/clusters) sayfasına bakın.
+
+Kümeleme tamamen otomatiktir, bu yüzden ek yapılandırma gerekmez. [Yeni kümelerde uyarı da alabilirsiniz](#uyarılar).
+
+### Uyarılar
+
+Yeni bir sinyal oluşturduğunuzda, varsayılan olarak kritik olduğuna inandığımız her yeni olayda uyarı alırsınız. Bilgi almaya başlayacağınız ilk yer burasıdır. Bu, ajanınızı olası girdilerin sınırlı bir kümesine karşı çalıştırdığınız geliştirmede ve ajanınızdaki verimsizlikler nedeniyle müşterinizin karşılaşabileceği her kritik hatada uyarı almak istediğiniz üretimde yararlıdır.
+
+Ajanınız günde on binlerce kullanıcı girdisi üzerinde çalışıyorsa, her kritik olayda uyarı almak uygulanabilir değildir, çünkü yine de yüzlercesi olacaktır. Bu durumlar için yeni [kümelerde](#kümeleme) uyarı almanızı öneririz; bu da varsayılan olarak etkindir. Yeni olay uyarılarında olduğu gibi, ekibinizde yeni kümeler hakkında kimin bilgilendirileceğini ayarlayabilirsiniz.
+
+Uyarılar, sinyal oluşturulduğu anda çalışma alanında bulunan tüm üyelere gönderilir. Yeni kullanıcılar, sinyalin **Overview** sekmesinin **Alerts** bölümünden uyarılara kaydolabilir. Her uyarıya bir veya daha fazla hedef (e-posta adresleri veya Slack kanalları) abone olabilir; böylece ekibinizde kimin ne hakkında bilgilendirileceği üzerinde ayrıntılı kontrolünüz olur. [Uyarılar hakkında daha fazla bilgi](/tr/signals/alerts).
+
+## Sinyalinizi daraltmak
+
+Ajanınızın nasıl başarısız olacağını zaten bilmiyorsanız (ve böyle bir ajanı düzeltmeden neden üretime çıkarasınız?), en iyi uygulama, önceden tanımlı Issues şablonumuz gibi genel bir sinyalle başlamak, onu üretimde birkaç gün veya hafta çalıştırmak ve ardından genel sinyalde gördüğünüz kümelere ve örüntülere dayanarak daha özelleşmiş sinyaller oluşturmaktır. Ajanınız ne kadar karmaşıksa bulgular o kadar çeşitli ve öngörülemez olur ve bu yaklaşımdan o kadar çok değer alırsınız. Bu, daha basit ajanlar için doğru yaklaşım olmadığı anlamına gelmez: tüm ajanlar LLM'lerle çalışır ve LLM'ler doğası gereği belirlenimci değildir; bu yüzden ajanınızın başarısız olabileceği tüm tuhaf yolları önceden görmenin bir yolu yoktur.
+
+Örneğin Issues sinyalinin kümeleri iki geniş gruba düşebilir:
+- API 400 ve istek biçimi hataları
+- Halüsinasyonlu nihai rapor ayrıntıları
+
+Her grup birçok belirli küme barındırır; her biri tek bir bulguyu tanımlar.
+
+İlk gruptaki hatalar büyük olasılıkla ajanınızdaki asıl LLM ile ilgisi olmayan çok mekanik kodlama hatalarıdır, ancak yine de daha uzun işlemeye, LLM yeniden denemelerine ve nihayetinde başarısız çalıştırmalara yol açabilir. Düzeltmeler, kaynak yatırımı açısından kolay kazanımlardır; bu yüzden bunları önce düzeltmek mantıklıdır. Düzeltme yayınlandıktan sonra kümeleri çözün ve bunlara yeni olayların katılmadığından emin olmak için ajanınızı çalıştırmaya devam edin.
+
+İkinci gruptaki hataları düzeltmek çok daha az önemsizdir. Her hatanın neden oluştuğuna ve olası düzeltmelerin neler olduğuna daha ayrıntılı bakmak için ek bir sinyal oluşturmanızı öneririz. Blank şablonundan başlayabilir ve orijinal kümelerde ve raporlarında gördüklerinize göre ayrıntılar ekleyebilirsiniz.
+Ardından ya orijinal Issues sinyalinin zaten işaretlediği geçmiş trace'leri seçerek bir
+[geriye dönük çalıştırma](/tr/signals/quickstart#geriye-dönük-çalıştırma-geçmiş)
+yapabilir ya da yeni sinyalin üretimde çalışmasına izin verebilirsiniz.
+
+## Uçtan uca örnek. Travel Planner ajanı
+
+Bu kılavuzun amaçları için, bir seyahat planlayıcı ajan uygulamasının trace'leri üzerinde sinyaller çalıştırdık. Belirli kısıtlara göre seyahat güzergahları planlama ve bütçelemenin binden fazla farklı görevi üzerinde çalıştırdık.
+
+Ajana örnek bir görev:
+
+> İki kişi için, Las Vegas'tan başlayıp 4 Mart ile 10 Mart 2022 arasında Idaho'daki 3 şehri gezen 7 günlük bir seyahat planı hazırlayabilir misiniz? Bütçemiz 5.100 $ olarak belirlendi. Sigara içmeye izin veren ve ideal olarak dairenin tamamı olan konaklamalara ihtiyacımız var. Ulaşımımız için uçuşlardan kaçınmayı tercih ederiz.
+
+Ajanın kullanması gereken tüm bilgiler bağlamına yüklenir ve nihai plan belirli bir biçime uymak zorundadır.
+
+### Geniş bir sinyali yapılandırma ve çalıştırma
+
+Başta belirli bir hata türü beklemiyorduk, bu yüzden genel "Issues" sinyalini kullandık.
+Tanım kasıtlı olarak geniştir ve her tür hatayı yakalamak üzere ayarlanmıştır.
+
+Trace'ler zaten elimizde olduğundan ve bu gerçek üretim trafiğimiz olmadığından, projedeki 1.304 trace'in tümünü seçerek geriye dönük çalıştırmayı yaptık.
+
+### Sonuç kümelerine ve tek tek olaylara bakmak
+
+Sonuçlar hazır olduğunda, kümelerini görmek için sinyali kenar çubuğundan açın.
+
+Küme listesi, yalnızca 23 olaylı "Smoking Accommodation Requirement Violations" gibi en ayrıntılı kümeleri barındırır. Laminar ayrıca ilgili kümeleri, sigara içme gereksinimi ihlalini de içeren 202 olaylı "Accommodation Rule and Constraint Violations" gibi daha geniş üst kümelerde gruplar. Üst kümeler listede görünmez, ancak bunları [SQL editor](/tr/platform/sql-editor#trace’lerdeki-kümeler) içinde sorgulayabilirsiniz.
+Bu kümedeki örnek bir Sinyal olayı şöyle görünür:
+
+ > Ajan Finish ile eksiksiz bir 7 günlük plan üretti, ancak nihai
+ > teslimatta bir hata var. [...] Kullanıcının isteği şöyle diyor: "Sigara içme ev kuralları olan konaklamaları tercih ederiz." Ajan tercihi kabul etti [...], ancak nihai plan [oteller] ayırtıyor;
+ > bunların hiçbirinin ev kurallarında sigara içmeye dair bir ifade yok. Nihai planda, ajanın ekleyeceğini söylediği sapmaya dair bir not da yok; bu yüzden kullanıcıya tercihinin karşılanmadığı söylenmiyor.
+
+Diğer ilginç örnek kümeler arasında "Missing Return Transportation in Itinerary", "Accommodation
+Minimum Night Stay Violations", "Travel Itinerary Meal Diversity Violations" yer alır.
+
+Ancak tüm kümeler nihai teslimatın düşük kalitesine dayanmaz. Birkaç küme, çok daha mekanik hataları yakalar. Örneğin "Truncated Travel Itinerary Deliverables", "Repeated Finish
+Action Loops" ve "JSON Array Output Instead of Finish Action".
+
+Bunların bir kısmı bir kod değişikliğiyle düzeltilebilir. Örneğin ajan bir nihai araç çağrısı yerine bir dizi döndürürse veya aynı eylemi iki kez çağırırsa, bu kodda belirlenimci kontrollerle yakalanıp yerinde düzeltilebilir. Çağrı yeniden denenebilir, muhtemelen ek prompt talimatları kullanılarak, örneğin
+
+> Gereksiniminiz `finish` aracını çağırmaktır, ancak nihai eylemi JSON olarak döndürdünüz. Bunu aracı çağırarak düzeltin
+
+### Kümeleri analiz ettikten sonra daha dar bir Sinyal oluşturmak
+
+Daha üst düzey sorunlar (talimatlara uymama, nihai güzergahta tüm gereksinimleri içermeme veya bozuk nihai güzergah gibi) yerinde yakalaması çok daha zordur.
+
+Küme dağılımına baktığımıza göre, belirli bir sorun sınıfına bakan daha spesifik bir Sinyal oluşturmak mantıklı olabilir.
+
+"Constraint Violation" adlı bir sinyal oluşturalım. Talimat şöyledir:
+
+> Ajanın seyahat planında verilen talimatlara ve kısıtlara uymadığı vakaları bildirin. Bu, yanlış gece sayısı ayırtmak gibi açık başarısızlıkları veya çakışan ulaşım gibi nihai güzergahtaki daha örtük sorunları içerebilir. Bozuk araç çağrıları gibi diğer sorunları BİLDİRMEYİN.
+
+Yapılandırılmış çıktı şeması iki alan içerecek:
+
+description: String: neyin yanlış gittiği, span başvurularıyla kanıt.
+error_type: Enum: MINIMUM_NIGHTS, SMOKING_RULES, HOUSE_RULES, TOTAL_BUDGET, ROOM_OCCUPANCY, MEAL_DIVERSITY, TRANSPORTATION, HALLUCINATION, OTHER

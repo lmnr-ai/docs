@@ -1,0 +1,367 @@
+---
+title: OpenRouter gözlemlenebilirliği
+sidebarTitle: OpenRouter
+description: "Her OpenRouter isteğini, onu karşılayan model, token kullanımı, maliyet ve gecikmeyle birlikte izleyin; hepsi Laminar'ın transcript görünümünde okunabilir."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry yerel bir gözlemlenebilirlik platformudur. Uygulamanızın yaptığı her OpenRouter çağrısını, her span'de prompt'lar, yanıtlar, token sayıları, maliyet ve gecikmeyle birlikte hem TypeScript hem de Python'da izleyin, ayıklayın ve izlemeye alın.
+
+OpenRouter, tek bir API üzerinden yüzlerce modele erişim sağlar; ekipler kod değiştirmeden model ve sağlayıcı değiştirmek için bunu kullanır. Laminar, OpenRouter SDK'yı otomatik olarak enstrümante eder: Laminar'ı bir kez başlatın, her chat, responses ve embeddings çağrısı izlensin.
+
+<Note>
+OpenRouter'a özgü başlıklar isteğe bağlıdır. Bunları ayarlamak, uygulamanızın OpenRouter liderlik tablolarında görünmesini sağlar.
+</Note>
+
+## Başlarken
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ### 1. Laminar ve OpenRouter SDK'yı yükleyin
+
+    ```bash
+    npm install @lmnr-ai/lmnr@latest @openrouter/sdk
+    ```
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    OPENROUTER_API_KEY=your-openrouter-api-key
+    ```
+
+    Ardından bunları [dotenv](https://www.npmjs.com/package/dotenv) gibi bir paketle uygulamanızda yükleyin.
+
+    ### 3. Laminar'ı başlatın
+
+    `@openrouter/sdk` bir ES modülüdür, bu yüzden Laminar'ın yamalaması için onu `instrumentModules`'a geçirin:
+
+    ```typescript {5-7}
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import { OpenRouter } from '@openrouter/sdk';
+    import 'dotenv/config';
+
+    Laminar.initialize({
+      instrumentModules: { openrouter: OpenRouter },
+    });
+
+    const client = new OpenRouter({
+      apiKey: process.env.OPENROUTER_API_KEY,
+      defaultHeaders: {
+        'HTTP-Referer': '<YOUR_SITE_URL>', // Optional
+        'X-Title': '<YOUR_SITE_NAME>', // Optional
+      },
+    });
+    ```
+
+    ### 4. OpenRouter SDK'yı her zamanki gibi kullanın
+
+    ```typescript
+    const result = await client.chat.send({
+      chatRequest: {
+        model: 'openai/gpt-5-mini',
+        messages: [
+          { role: 'user', content: 'What is the meaning of life?' },
+        ],
+      },
+    });
+
+    // `send` returns a stream when `stream: true` is set, so narrow the result.
+    if ('choices' in result) {
+      console.log(result.choices[0].message.content);
+    }
+    ```
+
+    Artık tüm OpenRouter SDK çağrıları Laminar'da izlenir.
+
+    <Note>
+    OpenRouter'ı Next.js içinde mi kullanıyorsunuz? [Vercel AI SDK sayfası](/tr/integrations/vercel-ai-sdk#next-js-kurulumu) Next.js'e özgü kurulumu (`serverExternalPackages` ve `instrumentation.ts`) kapsar.
+    </Note>
+  </Tab>
+  <Tab title="Python">
+    ### 1. Laminar ve OpenRouter SDK'yı yükleyin
+
+    <CodeGroup>
+    ```bash uv
+    uv add lmnr openrouter python-dotenv
+    ```
+    ```bash pip
+    pip install -U lmnr openrouter python-dotenv
+    ```
+    </CodeGroup>
+
+    ### 2. Ortam değişkenlerinizi ayarlayın
+
+    API anahtarlarınızı bir `.env` dosyasında saklayın:
+
+    ```bash
+    # .env file
+    LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+    OPENROUTER_API_KEY=your-openrouter-api-key
+    ```
+
+    ### 3. Laminar'ı başlatın
+
+    `openrouter` paketi yüklüyken Laminar, OpenRouter SDK'yı otomatik olarak enstrümante eder:
+
+    ```python {9}
+    import os
+
+    from dotenv import load_dotenv
+    from lmnr import Laminar
+    from openrouter import OpenRouter
+
+    load_dotenv()
+
+    Laminar.initialize()
+
+    client = OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"])
+    ```
+
+    ### 4. OpenRouter SDK'yı her zamanki gibi kullanın
+
+    ```python
+    response = client.chat.send(
+        model="openai/gpt-5-mini",
+        messages=[
+            {"role": "user", "content": "What is the meaning of life?"}
+        ],
+    )
+
+    print(response.choices[0].message.content)
+    ```
+
+    Artık tüm OpenRouter SDK çağrıları Laminar'da izlenir.
+
+    <Note>
+    Laminar'ı bir FastAPI uygulamasına nasıl entegre edeceğinize dair bir örnek görmek için [FastAPI entegrasyon kılavuzumuza](/tr/guides/fastapi) bakın.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Laminar neleri kaydeder
+
+Her çağrı, çağırdığınız kaynağın adını taşıyan bir LLM span'ine dönüşür:
+
+- `client.chat.send` için `openrouter.chat`.
+- `client.responses.send` için `openrouter.responses`.
+- `client.embeddings.generate` için `openrouter.embeddings`.
+
+Çağrı tek bir yanıt veya bir akış döndürsün, her span modeli, istek mesajlarını, yanıtı, token sayılarını ve maliyeti taşır. Akışlı yanıtlar, akış tüketildikten sonra kaydedilir.
+
+## OpenRouter ile OpenAI SDK kullanımı
+
+OpenRouter'a OpenAI SDK üzerinden ulaşıyorsanız Laminar bu çağrıları da izler. OpenAI istemcisinin base URL'sini OpenRouter'a yönlendirin ve Laminar'ı her zamanki gibi başlatın.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript {5-7}
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import OpenAI from 'openai';
+    import 'dotenv/config';
+
+    Laminar.initialize({
+      instrumentModules: { OpenAI: OpenAI },
+    });
+
+    const openai = new OpenAI.OpenAI({
+      baseURL: 'https://openrouter.ai/api/v1',
+      apiKey: process.env.OPENROUTER_API_KEY,
+    });
+
+    const response = await openai.chat.completions.create({
+      model: 'openai/gpt-5-mini',
+      messages: [
+        { role: 'user', content: 'What is the meaning of life?' }
+      ],
+    });
+
+    console.log(response.choices[0].message.content);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python {9}
+    import os
+
+    from dotenv import load_dotenv
+    from lmnr import Laminar
+    from openai import OpenAI
+
+    load_dotenv()
+
+    Laminar.initialize()
+
+    client = OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENROUTER_API_KEY"],
+    )
+
+    response = client.chat.completions.create(
+        model="openai/gpt-5-mini",
+        messages=[
+            {"role": "user", "content": "What is the meaning of life?"}
+        ],
+    )
+
+    print(response.choices[0].message.content)
+    ```
+  </Tab>
+</Tabs>
+
+## OpenRouter API'sini doğrudan kullanma
+
+<Tip>
+Seçtiğiniz dilde OpenRouter API istekleri oluşturmak için etkileşimli [Request Builder](https://openrouter.ai/request-builder) aracını kullanabilirsiniz.
+</Tip>
+
+<Note>
+Doğrudan HTTP çağrıları `observe()` ile özel span'ler olarak kaydedilir. LLM'e özgü alanlar (token, maliyet) ham yanıtlardan otomatik olarak çıkarılmaz.
+</Note>
+
+<CodeGroup>
+
+```python title="Python"
+import json
+import requests
+
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+@observe()
+def call_openrouter():
+    response = requests.post(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": "Bearer <OPENROUTER_API_KEY>",
+            "HTTP-Referer": "<YOUR_SITE_URL>", # Optional
+            "X-Title": "<YOUR_SITE_NAME>", # Optional
+        },
+        data=json.dumps({
+            "model": "openai/gpt-5-mini",
+            "messages": [
+                {"role": "user", "content": "What is the meaning of life?"}
+            ]
+        })
+    )
+    return response.json()
+
+print(call_openrouter())
+```
+
+```typescript title="TypeScript (fetch)"
+import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+Laminar.initialize();
+
+const response = await observe({ name: 'openrouter.fetch' }, async () =>
+  fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer <OPENROUTER_API_KEY>',
+      'HTTP-Referer': '<YOUR_SITE_URL>', // Optional
+      'X-Title': '<YOUR_SITE_NAME>', // Optional
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'openai/gpt-5-mini',
+      messages: [
+        {
+          role: 'user',
+          content: 'What is the meaning of life?',
+        },
+      ],
+    }),
+  })
+);
+
+console.log(await response.json());
+```
+
+```shell title="Shell"
+curl https://openrouter.ai/api/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+  -d '{
+  "model": "openai/gpt-5-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is the meaning of life?"
+    }
+  ]
+}'
+```
+
+</CodeGroup>
+
+## Trace'te ne olduğunu görün
+
+Laminar'da bir trace açtığınızda transcript görünümüne gelirsiniz: Laminar ajan girdisini, modelin turlarını ve varsa araç çağrılarını bir konuşmaya çıkarır; böylece span adlarından oluşan bir ağaçta tıklamak yerine ne olduğunu okursunuz. Token sayıları, maliyet ve gecikme her LLM span'inde durur ve prompt üzerinde yinelemek için herhangi bir span'i [playground](/tr/playground) içinde açabilirsiniz.
+
+Trace UX hakkında daha fazla bilgi: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *bir model ne sıklıkla reddediyor, hangi çalıştırmalar ikinci bir sağlayıcıya düştü, yanıtlar ne zaman boş geliyor*. Bir sinyal, sade dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geri doldurur (Jobs) ve eşleştiği her seferinde yapılandırılmış bir olay kaydeder. Buradan her trace'teki olayları [sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. OpenRouter trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgulama ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor, Codex veya MCP uyumlu herhangi bir istemciden sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## OpenRouter trace'lerinizi zenginleştirin
+
+- [SDK referansı](/tr/sdk/reference) üzerinden OpenRouter span'lerine oturum, kullanıcı kimliği, metadata ve etiket ekleyin.
+- OpenRouter çağrılarınızın etrafındaki fonksiyonları `observe` ile sarmalayın ve transcript'te görünmeleri için bunları [TOOL span'leri](/tr/tracing/structure/span-types) olarak işaretleyin.
+- Görüntü işleyebilen modellere gönderdiğiniz görseller otomatik olarak kaydedilir ([Görselleri izleme](/tr/tracing/structure/images)).
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, metadata ve etiketler ekleyin ve çağrıları kendi span'leriniz altında gruplayın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="LiteLLM" href="/tr/integrations/litellm">
+    LiteLLM'in yönlendirdiği her model için tek entegrasyon.
+  </Card>
+  <Card title="TypeSafe AI" href="/tr/integrations/typesafe">
+    Doğrudan veya OpenRouter üzerinden tipleştirilmiş Jev kararlarını izleyin.
+  </Card>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    Next.js ve Node.js'te `generateText` ve `streamText` çağrılarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

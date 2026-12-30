@@ -1,0 +1,596 @@
+---
+title: OpenAI Agents SDK gözlemlenebilirliği
+sidebarTitle: OpenAI Agents SDK
+description: "OpenAI Agents SDK çalıştırmalarını TypeScript ve Python'da izleyin: ajan turları, araç çağrıları, handoff'lar ve alt ajanlar Laminar'ın transcript görünümünde."
+---
+
+## Genel bakış
+
+Laminar, OpenAI Agents SDK ([Python](https://openai.github.io/openai-agents-python/), [TypeScript](https://openai.github.io/openai-agents-js/)) için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. Tek bir `Laminar.initialize()` çağrısıyla her ajan turunu, araç çağrısını, handoff'u ve alt ajanı izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+OpenAI Agents SDK, `Agent`, `Runner.run` / `run`, fonksiyon araçları ve uzmanlar arasındaki handoff'larla ajan iş akışları oluşturmanıza olanak tanır. Laminar, OpenAI Agents SDK'nın yerleşik trace işlemcisine bağlanarak her ajan span'ini Laminar'a yansıtır ve tam prompt'un trace'te görünmesi için sistem talimatlarını da ekler.
+
+Laminar'ın yakaladıkları:
+
+- Kök ajan iş akışı, her `agents.task` ve her `agents.turn`; model, prompt, yanıt, token sayıları, gecikme ve maliyetle birlikte.
+- Her `function_tool` çağrısı; argümanlar ve dönüş değeriyle.
+- Ajanlar arasındaki handoff'lar; hedef ajanın turları handoff span'inin altında iç içe.
+- Araç olarak çağrılan ajanlar (`Agent.as_tool` / `Agent.asTool`); alt ajanın tam çalıştırması araç çağrısının altında iç içe.
+- `SandboxRunConfig` ile başlatılan sandbox oturumları (yalnızca Python); manifest materialization ve shell/dosya araç çağrıları dahil.
+- Her LLM span'inde girdi mesajlarının başına eklenen ajan talimatları.
+
+## Başlarken
+
+<Tabs items={['Python', 'TypeScript']}>
+<Tab title="Python">
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.49` veya daha yeni olduğundan emin olun:
+
+<CodeGroup>
+```bash uv
+uv add lmnr openai-agents
+```
+```bash pip
+pip install -U lmnr openai-agents
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+`openai-agents` içe aktarılabiliyorsa `Laminar.initialize()` OpenAI Agents SDK'yı otomatik olarak enstrümante eder. Sarmalayıcı bir çağrı gerekmez.
+
+```python {4-6}
+import asyncio
+
+from agents import Agent, Runner
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+@observe(name="math-homework")
+async def main():
+    agent = Agent(
+        name="MathHelper",
+        instructions="You are a patient math tutor. Explain each step clearly.",
+        model="gpt-5-mini",
+    )
+    result = await Runner.run(agent, "A train leaves Boston at 9am at 60 mph...")
+    print(result.final_output)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Note>
+Giriş noktanızı `@observe()` ile sarmak isteğe bağlıdır ancak önerilir: girdileri ve çıktıları yakalayan bir kök span oluşturur ve trace'i UI'da bulmayı kolaylaştırır.
+</Note>
+
+</Step>
+</Steps>
+</Tab>
+<Tab title="TypeScript">
+<Steps>
+<Step title="Yükleyin">
+
+`@lmnr-ai/lmnr` sürümünün `0.8.21` veya daha yeni olduğundan emin olun:
+
+```bash
+npm install @lmnr-ai/lmnr@latest @openai/agents@latest
+# or
+pnpm add @lmnr-ai/lmnr@latest @openai/agents@latest
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="Laminar'ı başlatın">
+
+`@openai/agents` yüklüyse `Laminar.initialize()` onu otomatik olarak enstrümante eder. Sarmalayıcı bir çağrı gerekmez.
+
+```typescript {2,4}
+import { Agent, run } from '@openai/agents';
+import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+Laminar.initialize();
+
+await observe({ name: 'math-homework' }, async () => {
+  const agent = new Agent({
+    name: 'MathHelper',
+    instructions: 'You are a patient math tutor. Explain each step clearly.',
+    model: 'gpt-5-mini',
+  });
+  const result = await run(agent, 'A train leaves Boston at 9am at 60 mph...');
+  console.log(result.finalOutput);
+});
+```
+
+<Note>
+ESM'de `@openai/agents`, `Laminar.initialize()` çağrısından önce içe aktarılıyorsa (veya `package.json` içinde `"type": "module"` ayarladıysanız), modellerin yamalanması için modülü açıkça geçirin:
+
+```typescript
+import * as agents from '@openai/agents';
+import { Laminar } from '@lmnr-ai/lmnr';
+
+Laminar.initialize({ instrumentModules: { openAIAgents: agents } });
+```
+</Note>
+
+</Step>
+</Steps>
+</Tab>
+</Tabs>
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açtığınızda transcript görünümüne gelirsiniz: her tur bir konuşma gibi okunur; prompt, modelin yanıtı ve araç çağrıları girdileri ve çıktılarıyla satır içindedir. Span adlarından oluşan bir ağaç çalıştırmanın şeklini söyler; transcript ise gerçekte ne olduğunu anlatır.
+
+<Frame caption="Tek ajanlı bir çalıştırmanın transcript görünümü. Ajanın sistem talimatları girdinin başına eklenir, modelin tam yanıtı satır içinde gösterilir ve token sayıları ile maliyet LLM span'ine bağlanır.">
+<img src="/images/traces/openai-agents-sdk.png" alt="Laminar'da OpenAI Agents SDK trace'i, transcript görünümü" />
+</Frame>
+
+Trace UX hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Handoff'larla çok ajanlı çalıştırmalar
+
+OpenAI Agents SDK uzmanlaşmayı handoff'larla modeller: bir triage ajanı kullanıcıyı `handoff(other_agent)` / `handoff(otherAgent)` ile bir uzmana yönlendirir ve OpenAI Agents SDK her handoff'u bir `transfer_to_<agent>` araç çağrısı olarak sunar. Laminar'da hedef ajanın turları ve araç çağrıları handoff span'inin altında iç içe geçer, böylece tüm çok ajanlı konuşmayı tek bir trace'te takip edebilirsiniz.
+
+<Tabs items={['Python', 'TypeScript']}>
+<Tab title="Python">
+```python
+import asyncio
+
+from agents import Agent, Runner, function_tool, handoff
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+
+@function_tool
+def cancel_booking(confirmation_code: str) -> str:
+    return f"Booking {confirmation_code} cancelled. Refund in 5-7 business days."
+
+
+@function_tool
+def lookup_loyalty_balance(member_id: str) -> str:
+    return f"Member {member_id}: 48,200 points, Gold tier."
+
+
+booking_agent = Agent(
+    name="BookingAgent",
+    handoff_description="Handles cancellations and loyalty balance lookups.",
+    instructions=(
+        "You handle cancellations and loyalty questions. Use cancel_booking for "
+        "cancellations and lookup_loyalty_balance for points and tier."
+    ),
+    tools=[cancel_booking, lookup_loyalty_balance],
+    model="gpt-5-mini",
+)
+
+triage_agent = Agent(
+    name="TriageAgent",
+    instructions=(
+        "Route the user to the correct specialist. For cancellations or loyalty, "
+        "hand off to BookingAgent. Do not answer specialist topics yourself."
+    ),
+    handoffs=[handoff(booking_agent)],
+    model="gpt-5-mini",
+)
+
+
+@observe(name="airline-support")
+async def main():
+    result = await Runner.run(
+        triage_agent,
+        "Cancel my booking Z9X7K2 and look up loyalty for member M-88421.",
+    )
+    print(result.final_output)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+</Tab>
+<Tab title="TypeScript">
+```typescript
+import { Agent, handoff, run, tool } from '@openai/agents';
+import { Laminar, observe } from '@lmnr-ai/lmnr';
+import { z } from 'zod';
+
+Laminar.initialize();
+
+const cancelBooking = tool({
+  name: 'cancel_booking',
+  description: 'Cancel a booking by confirmation code.',
+  parameters: z.object({ confirmation_code: z.string() }),
+  execute: async ({ confirmation_code }) =>
+    `Booking ${confirmation_code} cancelled. Refund in 5-7 business days.`,
+});
+
+const lookupLoyaltyBalance = tool({
+  name: 'lookup_loyalty_balance',
+  description: 'Look up a loyalty member balance and tier.',
+  parameters: z.object({ member_id: z.string() }),
+  execute: async ({ member_id }) => `Member ${member_id}: 48,200 points, Gold tier.`,
+});
+
+const bookingAgent = new Agent({
+  name: 'BookingAgent',
+  handoffDescription: 'Handles cancellations and loyalty balance lookups.',
+  instructions:
+    'You handle cancellations and loyalty questions. Use cancel_booking for ' +
+    'cancellations and lookup_loyalty_balance for points and tier.',
+  tools: [cancelBooking, lookupLoyaltyBalance],
+  model: 'gpt-5-mini',
+});
+
+const triageAgent = new Agent({
+  name: 'TriageAgent',
+  instructions:
+    'Route the user to the correct specialist. For cancellations or loyalty, ' +
+    'hand off to BookingAgent. Do not answer specialist topics yourself.',
+  handoffs: [handoff(bookingAgent)],
+  model: 'gpt-5-mini',
+});
+
+await observe({ name: 'airline-support' }, async () => {
+  const result = await run(
+    triageAgent,
+    'Cancel my booking Z9X7K2 and look up loyalty for member M-88421.',
+  );
+  console.log(result.finalOutput);
+});
+```
+</Tab>
+</Tabs>
+
+Ortaya çıkan trace, triage turunu, handoff'u ve booking ajanının araç çağrılarını tek bir konuşmada gösterir:
+
+<Frame caption="Çok ajanlı bir handoff'un transcript görünümü. İlk LLM çağrısı, handoff yapmaya karar veren TriageAgent'tır; daraltılmış BookingAgent span'i alt ajanın nihai çıktısını gösterir.">
+<img src="/images/traces/openai-agents-sdk-multi-agent.png" alt="Laminar'da OpenAI Agents SDK çok ajanlı trace, transcript görünümü" />
+</Frame>
+
+Tam hiyerarşiyi bir bakışta görmek istediğinizde ağaç görünümüne geçin:
+
+<Frame caption="Aynı çalıştırmanın ağaç görünümü: TriageAgent'ın LLM turu, agents.handoff span'i, ardından kendi turları, cancel_booking ve lookup_loyalty_balance araç span'leri altında iç içe olan BookingAgent.">
+<img src="/images/traces/openai-agents-sdk-multi-agent-tree.png" alt="Laminar'da OpenAI Agents SDK çok ajanlı trace, ağaç görünümü" />
+</Frame>
+
+## Araç olarak alt ajanlar
+
+Handoff'lar konuşmayı başka bir ajana aktarır. **Araç olarak alt ajanlar** orkestratörü kontrolde tutar: `Agent.as_tool` (Python) ve `Agent.asTool` (TypeScript) bir uzmanı, üst ajanın diğer herhangi bir araç gibi çağırabileceği bir `FunctionTool` olarak sarar, ardından alt ajanın çıktısını üst ajanın turuna geri sentezler. Laminar, alt ajanın tam çalıştırmasını (kendi turları ve araç çağrıları) doğrudan üst ajanın araç çağrısı span'inin altına yerleştirir, böylece orkestratör ve uzman akışını tek bir trace'te okuyabilirsiniz.
+
+<Tabs items={['Python', 'TypeScript']}>
+<Tab title="Python">
+```python
+import asyncio
+
+from agents import Agent, Runner, function_tool
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+
+@function_tool
+def search_flights(origin: str, destination: str) -> str:
+    return f"Flights from {origin} to {destination}: UA123 08:00, DL456 14:30."
+
+
+flight_agent = Agent(
+    name="FlightAgent",
+    instructions="Find flights matching the user's origin and destination.",
+    tools=[search_flights],
+    model="gpt-5-mini",
+)
+
+summary_agent = Agent(
+    name="SummaryAgent",
+    instructions="Summarize the user's itinerary in a single short paragraph.",
+    model="gpt-5-mini",
+)
+
+concierge = Agent(
+    name="Concierge",
+    instructions=(
+        "You are a travel concierge. Call book_flight to look up flights, "
+        "then call write_summary to draft a one-paragraph itinerary."
+    ),
+    tools=[
+        flight_agent.as_tool(
+            tool_name="book_flight",
+            tool_description="Search for flights between two cities.",
+        ),
+        summary_agent.as_tool(
+            tool_name="write_summary",
+            tool_description="Write a one-paragraph summary of an itinerary.",
+        ),
+    ],
+    model="gpt-5-mini",
+)
+
+
+@observe(name="travel-concierge")
+async def main():
+    result = await Runner.run(
+        concierge,
+        "I'm flying SFO to JFK next Tuesday. Book something in the morning and summarize it.",
+    )
+    print(result.final_output)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+</Tab>
+<Tab title="TypeScript">
+```typescript
+import { Agent, run, tool } from '@openai/agents';
+import { Laminar, observe } from '@lmnr-ai/lmnr';
+import { z } from 'zod';
+
+Laminar.initialize();
+
+const searchFlights = tool({
+  name: 'search_flights',
+  description: 'Search for flights between two cities.',
+  parameters: z.object({ origin: z.string(), destination: z.string() }),
+  execute: async ({ origin, destination }) =>
+    `Flights from ${origin} to ${destination}: UA123 08:00, DL456 14:30.`,
+});
+
+const flightAgent = new Agent({
+  name: 'FlightAgent',
+  instructions: "Find flights matching the user's origin and destination.",
+  tools: [searchFlights],
+  model: 'gpt-5-mini',
+});
+
+const summaryAgent = new Agent({
+  name: 'SummaryAgent',
+  instructions: "Summarize the user's itinerary in a single short paragraph.",
+  model: 'gpt-5-mini',
+});
+
+const concierge = new Agent({
+  name: 'Concierge',
+  instructions:
+    'You are a travel concierge. Call book_flight to look up flights, ' +
+    'then call write_summary to draft a one-paragraph itinerary.',
+  tools: [
+    flightAgent.asTool({
+      toolName: 'book_flight',
+      toolDescription: 'Search for flights between two cities.',
+    }),
+    summaryAgent.asTool({
+      toolName: 'write_summary',
+      toolDescription: 'Write a one-paragraph summary of an itinerary.',
+    }),
+  ],
+  model: 'gpt-5-mini',
+});
+
+await observe({ name: 'travel-concierge' }, async () => {
+  const result = await run(
+    concierge,
+    "I'm flying SFO to JFK next Tuesday. Book something in the morning and summarize it.",
+  );
+  console.log(result.finalOutput);
+});
+```
+</Tab>
+</Tabs>
+
+Ağaç görünümünde Concierge turu `book_flight` ve `write_summary` çağırır; her çağrı tek bir araç dönüş değerine düzleştirilmek yerine alt ajanın kendi turlarına, araç çağrılarına ve LLM span'lerine açılır.
+
+<Note>
+Handoff'lar ile araç olarak alt ajanlar arasında, yanıtın kime ait olduğuna göre seçim yapın: handoff'lar konuşmayı uzmana verir ve yanıtı kullanıcıya döner; araç olarak alt ajanlar yapılandırılmış bir sonucu orkestratöre geri döndürür, orkestratör de kullanıcıya yönelik yanıtı yazmaya devam eder.
+</Note>
+
+## Ajanları sandbox'larda çalıştırma (Python)
+
+Python SDK, bir ajanı `SandboxAgent` ve `SandboxRunConfig` aracılığıyla sandbox'lanmış bir çalışma alanına karşı çalıştırabilir (makinenizde yerel olarak veya E2B, Modal, Daytona, Runloop, Cloudflare, Vercel ya da Blaxel gibi uzak bir sağlayıcıda). Laminar sandbox oturumlarını enstrümante eder ve her manifest materialization adımını, shell exec'i ve dosya okumasını bir span olarak gösterir; böylece ajanın sandbox içinde tam olarak ne yaptığını, bunu yönlendiren LLM turlarıyla birlikte görebilirsiniz.
+
+<Note>
+Sandbox'lar yalnızca Python'dadır. TypeScript SDK, yazım tarihi itibarıyla `SandboxAgent` / `SandboxRunConfig` sunmaz.
+</Note>
+
+### Yerel sandbox (UnixLocal)
+
+`UnixLocalSandboxClient`, ajanı ek altyapı olmadan ana makine dosya sisteminize karşı çalıştırır: geliştirme ve testler için iyi bir başlangıç noktasıdır.
+
+```python
+import asyncio
+
+from agents import Runner
+from agents.run_config import RunConfig
+from agents.sandbox import Manifest, SandboxAgent, SandboxRunConfig
+from agents.sandbox.entries import GitRepo
+from agents.sandbox.sandboxes import UnixLocalSandboxClient
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+
+@observe(name="sandbox-repo-summary")
+async def main():
+    agent = SandboxAgent(
+        name="WorkspaceAssistant",
+        instructions="Inspect the sandbox workspace before answering.",
+        default_manifest=Manifest(
+            entries={
+                "repo": GitRepo(repo="openai/openai-agents-python", ref="main"),
+            }
+        ),
+        model="gpt-5-mini",
+    )
+
+    result = await Runner.run(
+        agent,
+        "Inspect the repo README and summarize what this project does.",
+        run_config=RunConfig(
+            sandbox=SandboxRunConfig(client=UnixLocalSandboxClient()),
+        ),
+    )
+    print(result.final_output)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+### Uzak sandbox (E2B)
+
+Aynı ajanı yönetilen altyapıda çalıştırmak için istemciyi herhangi bir uzak sağlayıcıyla değiştirin. Aşağıdaki örnek [E2B](https://e2b.dev) kullanır; kalıp `agents.extensions.sandbox.<provider>` altındaki `ModalSandboxClient`, `DaytonaSandboxClient`, `RunloopSandboxClient`, `CloudflareSandboxClient`, `VercelSandboxClient` ve `BlaxelSandboxClient` için aynıdır.
+
+```bash
+pip install -U 'openai-agents[e2b]'
+export E2B_API_KEY=your-e2b-api-key
+```
+
+```python
+import asyncio
+
+from agents import Runner
+from agents.extensions.sandbox.e2b import E2BSandboxClient
+from agents.run_config import RunConfig
+from agents.sandbox import Manifest, SandboxAgent, SandboxRunConfig
+from agents.sandbox.entries import GitRepo
+from lmnr import Laminar, observe
+
+Laminar.initialize()
+
+
+@observe(name="sandbox-repo-summary-e2b")
+async def main():
+    agent = SandboxAgent(
+        name="WorkspaceAssistant",
+        instructions="Inspect the sandbox workspace before answering.",
+        default_manifest=Manifest(
+            entries={
+                "repo": GitRepo(repo="openai/openai-agents-python", ref="main"),
+            }
+        ),
+        model="gpt-5-mini",
+    )
+
+    result = await Runner.run(
+        agent,
+        "Inspect the repo README and summarize what this project does.",
+        run_config=RunConfig(
+            sandbox=SandboxRunConfig(client=E2BSandboxClient()),
+        ),
+    )
+    print(result.final_output)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Her iki durumda da trace, ajanın işinin etrafında bir `sandbox.start` / `sandbox.cleanup` span çifti, `repo`'yu çalışma alanına çeken manifest materialization span'leri ve ajanın sandbox araçlarıyla çalıştırdığı her shell veya dosya işlemini içerir.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *triage ajanı handoff yapmak yerine bir iptali ne sıklıkla kendisi yanıtlıyor, araç çağrıları ne zaman hata döndürüyor, kaç çalıştırma nihai yanıt olmadan üç turu aşıyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Ajan trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor, Codex veya MCP uyumlu herhangi bir istemciden sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin OpenAI Agents SDK'yı çalıştıran aynı süreçte ayarlandığını doğrulayın.
+    - Python: `Laminar.initialize()` çalıştığında `openai-agents` içe aktarılabilir olmalıdır. `pip install openai-agents` ile yükleyin. Entegrasyon `openai-agents >= 0.7.0` ve `lmnr >= 0.7.49` gerektirir.
+    - TypeScript: `@openai/agents` aynı çalışma alanında yüklü olmalıdır. Entegrasyon `@lmnr-ai/lmnr >= 0.8.21` gerektirir. ESM'de `@openai/agents`'ı `Laminar.initialize()` çağrısından önce içe aktarıyorsanız modülü `instrumentModules: { openAIAgents: agents }` ile geçirin.
+  </Accordion>
+  <Accordion title="Handoff'lar kaynak ajanın altında iç içe değil">
+    SDK bir `transfer_to_<agent>` araç çağrısı ve ardından bir `agents.handoff` span'i üretir; hedef ajanın işi aynı üst task altında kardeş olarak yer alır. Tam yapıyı görmek için trace'i ağaç görünümünde açın.
+  </Accordion>
+  <Accordion title="as_tool / asTool ile çağrılan alt ajanlar düz görünüyor">
+    Alt ajanın orkestratörün `tools` dizisine `.as_tool(...)` / `.asTool(...)` ile kaydedildiğinden, düz bir fonksiyon olarak yeniden dışa aktarılmadığından emin olun. Her `as_tool` çağrısı, `execute` metodu iç içe bir `Runner` çalıştırması başlatan bir `FunctionTool` üretir; Laminar iç çalıştırmayı üst araç çağrısı span'inin altına yalnızca sarmalayıcı çağrıldığında yerleştirir.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+
+    ```typescript
+    Laminar.initialize({
+      baseUrl: 'http://localhost',
+      httpPort: 8000,
+      port: 8001,
+    });
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Daha derin kontrol için oturumlar, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Google ADK" href="/tr/integrations/google-adk">
+    Google ADK ajanlarını, Gemini çağrılarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Microsoft Agent Framework" href="/tr/integrations/microsoft-agent-framework">
+    Microsoft Agent Framework ajanlarını, araçlarını ve iş akışlarını izleyin.
+  </Card>
+  <Card title="Pydantic AI" href="/tr/integrations/pydantic-ai">
+    Pydantic AI ajan çalıştırmalarını ve tipli araç çağrılarını izleyin.
+  </Card>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

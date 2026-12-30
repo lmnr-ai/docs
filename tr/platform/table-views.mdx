@@ -1,0 +1,83 @@
+---
+title: Tablo görünümleri
+sidebarTitle: Tablo görünümleri
+---
+
+**Tablo görünümleri**, bir tablonun filtrelerini, aramasını, sıralamasını ve sütun düzenini, tek tıkla yeniden açabileceğiniz adlandırılmış bir ön ayar olarak kaydeder. Görünümler proje bazında saklanır; projenin herhangi bir üyesi aynı ön ayarı açılır listeden seçebilir.
+
+<Frame caption="Trace tablosundaki görünüm seçici, üç kayıtlı görünümle.">
+  <img src="/images/platform/table-views/picker.png" alt="Trace tablosunun üzerinde açık tablo görünümleri seçicisi" />
+</Frame>
+
+Her görünüm tek bir tabloya bağlıdır (Traces, Spans, Sessions, Evaluations ve diğerleri); Traces üzerinde bir görünüm kaydetmek Spans açılır listesini kalabalıklaştırmaz. Her tablonun ayrıca bir [proje varsayılan görünümü](#proje-varsayılan-görünümünü-ayarlama) olabilir: ekip arkadaşlarınız tabloyu açtığında karşılaştıkları görünüm.
+
+## Görünüm kaydetme
+
+Tabloyu istediğiniz gibi ayarlayın. Geçerli durum kayıtlı herhangi bir görünümden saptığında seçici kehribar bir nokta gösterir; açın, **Unsaved changes** bölümü görünür:
+
+- **Save changes** etkin görünüme geri yazar.
+- **Save as new view** bir ad ister.
+- **Discard changes** etkin görünüme döner (yüklü görünüm yoksa `Default view`'a).
+
+<Frame caption="Tablo durumu etkin görünümden saptığında Unsaved changes bölümü görünür.">
+  <img src="/images/platform/table-views/unsaved.png" alt="Görünümler açılır listesindeki Unsaved changes bölümü" />
+</Frame>
+
+## Proje varsayılan görünümünü ayarlama
+
+Kayıtlı bir görünüm seçene kadar tablo yerleşik **Default view** ile açılır. Ekibinizin bunun yerine kayıtlı bir görünümle karşılaşmasını istiyorsanız onu **proje varsayılan görünümü** yapın: seçiciyi açın, görünümün üzerine gelin ve yer imi simgesine tıklayın (**Set as project default view**). Bir görünüm adının yanındaki dolu yer imi, geçerli proje varsayılanını işaretler.
+
+<Frame caption="Traces tablosundaki görünüm seçici. Dolu yer imi High-cost traces görünümünü proje varsayılanı olarak işaretler; Errors in last hour üzerine gelindiğinde onu varsayılan yapacak yer imi görünür.">
+  <img src="/images/platform/table-views/project-default.png" alt="Proje varsayılan görünümünün yanında dolu yer imi olan görünüm seçici" />
+</Frame>
+
+Her tablonun kendi proje varsayılanı vardır; Traces üzerindeki varsayılan, Spans veya Sessions'ın neyle açılacağını değiştirmez. Projenin herhangi bir üyesi bunu değiştirebilir.
+
+Bir tabloyu açtığınızda Laminar görünümü şu sırayla seçer:
+
+1. Bir görünüme bağlantıyla geldiğinizde URL'deki görünüm.
+2. Bu tarayıcıda bu tabloda en son seçtiğiniz görünüm, **Default view** dahil.
+3. Proje varsayılan görünümü.
+4. Yerleşik **Default view**.
+
+Proje varsayılanı ayarlamak, bir ekip arkadaşının kendi seçimini geçersiz kılmaz. O tabloda zaten bir görünüm seçmiş biri onu korur ve proje varsayılanını diğer görünümler gibi seçiciden seçebilir.
+
+Proje varsayılan görünümündeki değişiklikleri kaydetmek veya onu yeniden adlandırmak, onu varsayılan olarak bırakır. Yerleşik **Default view**'ı yeniden proje varsayılanı yapmak için seçicide **Default view** üzerine gelin ve yer imine tıklayın. Proje varsayılan görünümünü silmek de aynı etkiyi yapar.
+
+## Örnek: En pahalı trace'ler
+
+Traces tablosunu Cost'a göre azalan sıralayın, ihtiyacınız olmayan sütunları gizleyin (kök çıktı, etiketler, meta veri, oturum/kullanıcı kimliği) ve **High-cost traces** olarak kaydedin. Projede Traces sekmesini açan herkes aynı odaklı tabloya gelmek için bu görünümü açılır listeden seçebilir veya seçmeden doğrudan oraya gelsinler diye onu proje varsayılanı yapabilirsiniz.
+
+<Frame caption="High-cost traces görünümü uygulanmış Traces tablosu: maliyete göre azalan sıralı, düşük sinyalli sütunlar gizli.">
+  <img src="/images/platform/table-views/example.png" alt="High-cost traces görünümü uygulanmış Traces tablosu" />
+</Frame>
+
+## Laminar Agent'tan bir görünüm kurmasını isteme
+
+[Laminar Agent](/tr/platform/laminar-agent) kayıtlı görünümleri oluşturabilir, değiştirebilir, silebilir ve bir görünümü proje varsayılanı yapabilir. İstediğiniz görünümü tarif edin:
+
+- "Maliyete göre sıralanmış, yalnızca ID, girdi, maliyet ve süreyi gösteren bir Traces görünümü oluştur ve onu proje varsayılanı yap."
+- "Production agent runs görünümüne hatalar için bir filtre ekle."
+
+Çoğu tabloda ajan, görünümü açan bir bağlantıyla yanıt verir.
+
+## Görünümleri SQL ile sorgulama
+
+Kayıtlı görünümler [SQL editor](/tr/platform/sql-editor#table_views) içinde `table_views` tablosu olarak sorgulanabilir. Her satırın `config` alanı görünümün sütunlarını, filtrelerini, aramasını ve sıralamasını tutar; `isDefault` anahtarı proje varsayılan görünümünde `true` olur:
+
+```sql
+SELECT resource, name
+FROM table_views
+WHERE JSONExtractBool(config, 'isDefault')
+```
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Tam metin arama" icon="search" href="/tr/platform/search">
+    Span girdisi, çıktısı ve öznitelikleri arasında arayın; filtrelerinizle birlikte bir görünüme kaydedilir.
+  </Card>
+  <Card title="SQL Editor" icon="database" href="/tr/platform/sql-editor">
+    Bir görünümün filtreleri yetmediğinde trace'ler, span'ler, sinyaller ve değerlendirmeler üzerinde ham SQL'e geçin.
+  </Card>
+</CardGroup>

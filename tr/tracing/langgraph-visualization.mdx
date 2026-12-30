@@ -1,0 +1,63 @@
+---
+title: "LangGraph görselleştirme"
+sidebarTitle: "LangGraph görselleştirme"
+---
+
+Laminar bir [LangGraph](https://www.langchain.com/langgraph) çalıştırmasını izlediğinde, çalıştırmayla birlikte grafiğin yapısını da kaydeder: her düğüm ve her kenar; koşullu kenarlar işaretlenir. Trace'i açın ve çalıştırmanın span'lerinin yanında grafiği görmek için trace görünümünde **Show LangGraph** düğmesine tıklayın.
+
+<Frame>
+    <img src="/images/traces/langgraph-visualization.png"
+        alt="LangGraph görselleştirmesi olan örnek trace ve trace görselleştirmesini etkinleştiren düğmenin konumunu gösteren ok" />
+</Frame>
+
+## Kurulum
+
+Grafik görselleştirme, [LangChain ve LangGraph entegrasyonu](/tr/integrations/langchain) ile birlikte gelir. Grafik kodunuza eklemeniz gereken bir şey yoktur.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    `@langchain/langgraph` modülünü, `instrumentModules` içindeki diğer LangChain modüllerinin yanına `langgraphModule` olarak geçirin:
+
+    ```typescript instrumentation.ts {6,17}
+    import { Laminar } from '@lmnr-ai/lmnr';
+    import * as callbackManagerModule from '@langchain/core/callbacks/manager';
+    import * as chatModelsModule from '@langchain/core/language_models/chat_models';
+    import * as llmsModule from '@langchain/core/language_models/llms';
+    import * as singletonsModule from '@langchain/core/singletons';
+    import * as langgraphModule from '@langchain/langgraph';
+    import OpenAI from 'openai';
+
+    Laminar.initialize({
+      instrumentModules: {
+        OpenAI,
+        langchain: {
+          callbackManagerModule,
+          chatModelsModule,
+          llmsModule,
+          singletonsModule,
+          langgraphModule,
+        },
+      },
+    });
+    ```
+
+    `langgraphModule` olmadan grafiğin çalıştırmaları yine izlenir, ancak trace'te gösterilecek bir grafik olmaz.
+  </Tab>
+  <Tab title="Python">
+    Grafiğiniz çalışmadan önce `Laminar.initialize()` çağırın. LangGraph otomatik olarak enstrümante edilir.
+
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize()
+    ```
+  </Tab>
+</Tabs>
+
+Ardından derlenmiş herhangi bir grafiği her zamanki gibi çağırın veya akıtın. Araç düğümü olan eksiksiz bir ajan için [LangChain ve LangGraph başlangıç](/tr/integrations/langchain#başlarken) bölümüne bakın.
+
+## Trace neleri içerir
+
+- Grafik, çalıştırmanın kök span'ine kaydedilir; bu yüzden bir trace'in tek bir grafik görünümü vardır. Bir düğüm içindeki alt grafik çalıştırması dış grafiğin yerini almaz.
+- Çalışan her düğüm, grafiğin kökü altında girdi ve çıktı durumuyla birlikte bir `execute_task <node>` span'idir; böylece grafik görünümü ve span listesi aynı çalıştırmayı anlatır.
+- Bir düğüm içinde yapılan araç çağrıları ve LLM çağrıları o düğümün span'i altında iç içe geçer. Tam span listesi için [Laminar'ın kaydettikleri](/tr/integrations/langchain#laminar-neleri-kaydeder) bölümüne bakın.

@@ -1,0 +1,188 @@
+---
+title: Trace'leri sürdürme
+---
+
+Bir istek birden fazla servise yayıldığında yalıtılmış parçalar değil, bağlı tek bir trace istersiniz. Bu, span bağlamının servisler arasında geçirilmesini gerektirir.
+
+## Bağlam yayılımı
+
+Span bağlamı, geçerli span'in serileştirilmiş bir temsilidir. Bunu aşağı akış servislerine geçirin; onlar da aynı trace'i sürdürebilir.
+
+Yaygın kalıplar:
+
+- **HTTP üst bilgileri.** Serileştirilmiş bağlamı özel bir üst bilgiye ekleyin (örneğin `X-Laminar-Span-Context`)
+- **Mesaj kuyrukları.** Bağlamı verinizin yanında mesaj yüküne gömün
+- **Veritabanı depolama.** Birden fazla isteğe yayılan uzun süreli süreçler için bağlamı iş akışı durumuyla birlikte saklayın
+
+Aşağı akış servisi bağlamı geri serileştirir ve span'leri için üst olarak kullanır. Sonuç: servisler genelinde tam istek akışını gösteren tek bir trace.
+
+## Örnek
+
+Span nesnelerini doğrudan geçiremediğinizde (HTTP, kuyruklar, cron işleri) bağlamı yukarı akış servisinde serileştirin ve aşağı akış servisinde geri serileştirin.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    // Service A
+    await observe({ name: 'serviceAHandler' }, async () => {
+      const context = Laminar.serializeLaminarSpanContext();
+      await fetch('https://service-b/api', {
+        headers: { 'X-Laminar-Span-Context': context ?? '' },
+      });
+    });
+
+    // Service B
+    const parentSpanContext = req.headers['x-laminar-span-context'];
+    const span = Laminar.startSpan({
+      name: 'serviceBHandler',
+      parentSpanContext: parentSpanContext as string | undefined,
+    });
+    span.end();
+    ```
+
+    Ayrıca bakın: [`Laminar.serializeLaminarSpanContext`](/tr/sdk/context-utilities#ts-laminar-serialize-span-context) ve [`Laminar.startSpan`](/tr/sdk/manual-spans#ts-laminar-start-span)
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+
+    # Service A
+    @observe()
+    def service_a_handler():
+        context = Laminar.serialize_span_context()
+        requests.post(
+            "https://service-b/api",
+            headers={"X-Laminar-Span-Context": context or ""},
+        )
+
+    # Service B
+    parent = Laminar.deserialize_span_context(request.headers.get("X-Laminar-Span-Context"))
+    with Laminar.start_as_current_span(
+        name="service_b_handler",
+        parent_span_context=parent,
+    ):
+        handle_request()
+    ```
+
+    Ayrıca bakın: [`Laminar.serialize_span_context`](/tr/sdk/context-utilities#py-laminar-serialize-span-context) ve [`Laminar.deserialize_span_context`](/tr/sdk/context-utilities#py-laminar-deserialize-span-context)
+  </Tab>
+</Tabs>
+
+## Yaygın kalıplar
+
+- **Veritabanı depolama:** serileştirilmiş bağlamı iş akışı durumuyla birlikte saklayın, ardından iş akışı devam ettiğinde yeniden kullanın.
+- **Mesaj kuyrukları:** tüketicinin trace'i sürdürebilmesi için bağlamı mesaj yüküne ekleyin.
+
+### Veritabanı depolama kalıbı
+
+Uzun süren bir trace'i daha sonra sürdürebilmek için span bağlamını iş akışı durumuyla birlikte kalıcı hale getirin.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    // Start workflow and persist context
+    await observe({ name: 'workflow_start' }, async () => {
+      const spanContext = Laminar.serializeLaminarSpanContext();
+      await db.saveWorkflow({ userId, spanContext, data: workflowData, status: 'started' });
+    });
+
+    // Later: resume workflow and continue trace
+    const workflow = await db.getWorkflow(workflowId);
+    const span = Laminar.startSpan({
+      name: 'workflow_continue',
+      parentSpanContext: workflow.spanContext ?? undefined,
+    });
+    try {
+      // Continue processing...
+    } finally {
+      span.end();
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    def start_workflow(user_id: str, workflow_data: dict):
+        with Laminar.start_as_current_span(name="workflow_start") as span:
+            span_context = Laminar.serialize_span_context(span)
+            db.save_workflow(
+                {
+                    "user_id": user_id,
+                    "span_context": span_context,
+                    "data": workflow_data,
+                    "status": "started",
+                }
+            )
+
+    def continue_workflow(workflow_id: str):
+        workflow = db.get_workflow(workflow_id)
+        parent = Laminar.deserialize_span_context(workflow.get("span_context"))
+        with Laminar.start_as_current_span(
+            name="workflow_continue",
+            parent_span_context=parent,
+        ):
+            # Continue processing...
+            pass
+    ```
+  </Tab>
+</Tabs>
+
+### Mesaj kuyruğu kalıbı
+
+Tüketicilerin trace'i sürdürebilmesi için span bağlamını kuyruğa alınan mesaj yükünüze ekleyin.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    // Producer
+    await observe({ name: 'task_enqueued' }, async () => {
+      const spanContext = Laminar.serializeLaminarSpanContext();
+      await queue.send({ data: taskData, spanContext });
+    });
+
+    // Consumer
+    const message = await queue.receive();
+    const span = Laminar.startSpan({
+      name: 'task_processed',
+      parentSpanContext: message.spanContext ?? undefined,
+    });
+    try {
+      // Process the task...
+    } finally {
+      span.end();
+    }
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    def enqueue_task(task_data: dict):
+        with Laminar.start_as_current_span(name="task_enqueued"):
+            span_context = Laminar.serialize_span_context()
+            queue.send({"data": task_data, "trace_context": span_context})
+
+    def process_task(message: dict):
+        parent = Laminar.deserialize_span_context(message.get("trace_context"))
+        with Laminar.start_as_current_span(
+            name="task_processed",
+            parent_span_context=parent,
+        ):
+            # Process the task...
+            pass
+    ```
+  </Tab>
+</Tabs>
+
+## Notlar
+
+- **Bir servis içinde:** bağlamı serileştirmek yerine span nesnelerini geçirmeyi ve etkinleştirmeyi (`withSpan` / `use_span`) tercih edin (bkz. `sdk/manual-spans`).
+- **Bağlam kullanılamadığında:** geri serileştirme başarısız olursa veya bağlam eksikse çökmek yerine yeni bir trace başlatın.
+- **Bağlamı güvenilmeyen girdi olarak ele alın:** doğrulayın ve başarısızlıkta açık kalın (bkz. `sdk/context-utilities`).

@@ -1,0 +1,212 @@
+---
+title: Veri kümeleri - Laminar'da ajan değerlendirme görevlerini sürümlendirin
+sidebarTitle: Genel bakış
+---
+
+Bir veri kümesi, bir [ajan değerlendirmesinin](/tr/agent-evaluations/introduction) arkasındaki görev kümesidir; Laminar'da saklanır ve sürümlendirilir. Deponuz her veri kümesi için küçük bir dosya, `tasks/dataset.toml`, tutar; bu dosya her görevin bir sürümünü sabitler. Görev klasörlerinin kendisi, durum verileri ve referans yanıtlarıyla birlikte Laminar'da durur. `lmnr-cli eval dataset push` görevlerinizi yükler ve sabitler; `lmnr-cli eval dataset pull` ise `dataset.toml` dosyasının sabitlediği sürümleri indirir.
+
+Üretim trace'lerinden oluşturulan durumlar çoğu zaman müşteri verisi ve büyük fixture'lar tutar; bunları git geçmişinizde istemeyebilirsiniz. Görevler Laminar'dayken her deneme ayrıca hangi görev sürümünü çalıştırdığını kaydeder; böylece o tam sürümü değerlendirmeden açabilirsiniz.
+
+<Note>
+Veri kümeleri `lmnr-cli` 0.5.8 veya sonrasını gerektirir. Ondan önce oluşturulan veri kümeleri artık [eski veri kümeleridir](/tr/datasets/introduction).
+</Note>
+
+## Git'te ne durur, Laminar'da ne durur
+
+Bir veri kümesi, [evals klasöründe](/tr/agent-evaluations/evals-folder) anlatıldığı gibi `evals/` içinde `agent/eval.py` içeren bir klasördür. Her görev bir durumdur. Hangi dosyaları sizin, hangilerini `lmnr-cli` yazdığını görmek için [Sizin yazdıklarınız ve lmnr-cli'nin yazdıkları](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar) bölümüne bakın.
+
+```
+evals/
+  .gitignore                    # written by the first push
+  support/                      # a dataset
+    agent/
+      eval.py                   # in git: the image, services, run, and verify
+    tasks/
+      dataset.toml              # in git: the dataset's name and the pinned task versions
+      duplicate-charge/         # in Laminar, git-ignored
+        task.toml
+        instruction.md
+        environment/
+        tests/                  # expected.json, fixtures/
+```
+
+İlk push bu satırları `evals/.gitignore` dosyasına ekler; böylece git her görev klasörünü yok sayar ve `dataset.toml` dosyasını tutar:
+
+```text evals/.gitignore
+# Pulled by lmnr-cli; tasks/dataset.toml pins their versions.
+*/tasks/*
+!*/tasks/dataset.toml
+```
+
+## Veri kümesini ve görevlerini adlandırın
+
+`dataset.toml`, [Harbor'ın veri kümesi bildirimidir](https://www.harborframework.com/docs/datasets). `[dataset] name` değeri, veri kümesinin Laminar'daki adı ve çalıştırmaları için varsayılan [değerlendirme grubudur](/tr/evaluations/comparing-runs#çalıştırmaları-karşılaştırmak-için-gruplayın):
+
+```toml evals/support/tasks/dataset.toml
+[dataset]
+name = "refund-agent/support"
+```
+
+Her görev, klasör adıyla değil, `task.toml` içindeki `[task] name` ile bilinir:
+
+```toml evals/support/tasks/duplicate-charge/task.toml
+[task]
+name = "refund-agent/duplicate-charge"
+```
+
+Her iki ad da Harbor'ın `org/name` biçimindedir. org kısmı herhangi bir şey olabilir; örneğin uygulamanızın veya ekibinizin adı. Bir veri kümesindeki her görevin kendi adı olmalıdır. Bu yüzden yeni bir durum oluşturmak için bir görev klasörünü kopyaladığınızda kopyanın `task.toml` dosyasındaki adı değiştirin. `lmnr-cli eval task new <dataset> <name>`, adı zaten ayarlanmış bir görev klasörü oluşturur.
+
+## Görevleri Laminar'a gönderin
+
+Depo kökünden:
+
+```bash
+npx lmnr-cli@latest eval dataset push
+```
+
+`eval run` gibi `push` de önce bir görev klasöründe eksik olan dosyaları yazar: `task.toml`, `instruction.md` ve taslak `tests/test.sh`. Ardından her görevi hash'ler ve Laminar'ın henüz sahip olmadığı sürümleri yükler. Son olarak bunları `dataset.toml` içinde sabitler:
+
+```toml evals/support/tasks/dataset.toml
+[dataset]
+name = "refund-agent/support"
+
+[[tasks]]
+name = "refund-agent/duplicate-charge"
+digest = "sha256:9ff41fb3b49d4d60952bc8b2a79548255f17a5f25424c2503a2a295dbbb6c9ab"
+```
+
+`dataset.toml` dosyasını commit edin. Ekip arkadaşlarınıza ve CI'ye yeni sürümü veren şey o commit'tir.
+
+Görev klasörleri daha önce git'e commit edildiyse yeni `.gitignore` kuralları onları izlemeden çıkarmaz. Dosyaları diskte tutarak onları bir kez dizinden kaldırın:
+
+```bash
+git rm -r --cached evals/support/tasks
+git add evals/.gitignore evals/support/tasks/dataset.toml
+git commit -m "Store eval tasks in Laminar"
+```
+
+Bir görevin sürümü, içeriğinin hash'idir; Harbor'ın `harbor sync` ile aynı şekilde hesaplanır. Şu dosyalar sayılır: `task.toml`, `instruction.md`, `README.md`, `trajectory.json` ve `environment/`, `tests/`, `solution/` ile `steps/` klasörleri; görevin `.gitignore` veya `.harborignore` dosyasının dışladığı her şey hariç. Görev klasöründeki diğer dosyalar ne hash'lenir ne de yüklenir. `push`, `.env*` dosyaları içeren bir görevi reddeder ve bir görev paketlendiğinde en fazla 1 GiB olabilir.
+
+## Görevleri Laminar'dan çekin
+
+```bash
+npx lmnr-cli@latest eval dataset pull
+```
+
+`pull`, her görev klasörünü `dataset.toml` içindeki sabitle eşleştirir. Depoyu klonladıktan sonra ve `dataset.toml` dosyasını değiştiren bir `git pull` sonrasında çalıştırın. `dataset.toml` dosyasının kendisini asla değiştirmez.
+
+## Push ve pull her görevi nasıl ele alır
+
+Laminar bir görevin her sürümünü yan yana saklar ve bir "en son" sürümü yoktur. Bir veri kümesinin hangi sürümü kullandığının tek kaydı `dataset.toml` dosyasıdır. Her görev için `push` ve `pull` üç şeyi karşılaştırır: diskteki görev klasörü, `dataset.toml` içindeki sabiti ve Laminar'ın diskteki sürüme sahip olup olmadığı.
+
+| Diskteki görev klasörü | `pull` | `push` |
+| --- | --- | --- |
+| Sabitiyle eşleşir | Olduğu gibi bırakır | Olduğu gibi bırakır (Laminar'da yoksa yükler) |
+| Sabitinden farklıdır ve Laminar'da yoktur (siz düzenlediniz) | Üzerine yazmayı reddeder, çıkış kodu `22` | Yükler ve sabitler |
+| Sabitinden farklıdır ve Laminar'da vardır (güncel değil) | Sabitlenmiş sürümle değiştirir | Bir uyarıyla atlar |
+| Sabit yok ve Laminar'da yoktur (yeni bir görev) | Olduğu gibi bırakır | Yükler ve sabitler |
+| Sabit yok ve Laminar'da vardır (`dataset.toml` dosyasından kaldırıldı) | Siler | Bir uyarıyla atlar |
+| Sabitlenmiş ama diskte klasör yok | İndirir | Sabiti korur |
+
+Bu kurallar günlük değişiklikleri kapsar:
+
+- **Bir görevi düzenleyin:** dosyalarını değiştirin, `push` yapın ve `dataset.toml` dosyasını commit edin.
+- **Bir görev ekleyin:** `lmnr-cli eval task new` ile oluşturun veya bir görev klasörünü kopyalayıp kopyaya yeni bir `[task] name` verin. Ardından `push` yapın ve `dataset.toml` dosyasını commit edin.
+- **Bir görevi kaldırın:** `[[tasks]]` girdisini `dataset.toml` dosyasından silin ve commit edin. Sonraki `pull` klasörü siler. `push` bir sabiti asla kaldırmaz.
+
+Laminar aldığı her sürümü tutar; böylece önceki değerlendirmeler hâlâ çalıştırdıkları görev sürümlerine bağlanır.
+
+### İki kişi aynı görevi düzenlediğinde
+
+Her `push` kendi sürümünü saklar; bu yüzden her iki düzenleme de Laminar'da tutulur. İki dal daha sonra `dataset.toml` içindeki aynı `digest` satırını değiştirir ve git orada bir birleştirme çakışması gösterir. İstediğiniz digest'i tutun, birleştirmeyi commit edin ve o sürümü diske almak için `pull` çalıştırın.
+
+### Yerel düzenlemeler ve `--force`
+
+`pull`, herhangi bir şey yazmadan önce her görevi denetler. Laminar'ın sahip olmadığı bir sürümü olan bir görevin üzerine yazacaksa çıkış kodu `22` ile durur ve görevi adlandırır; çünkü o düzenleme yalnızca sizin diskinizde vardır. Saklamak için düzenlemeyi gönderin veya atıp sabitlenmiş sürümü almak için `--force` geçirin:
+
+```bash
+npx lmnr-cli@latest eval dataset pull --force
+```
+
+## Önizleme, filtreleme ve betik
+
+```bash
+npx lmnr-cli@latest eval dataset push --dry-run       # list what would be uploaded
+npx lmnr-cli@latest eval dataset pull support          # one dataset, by folder or [dataset] name
+npx lmnr-cli@latest eval dataset pull --task "refund-*" # tasks by name, with or without the org
+npx lmnr-cli@latest eval dataset push --json           # a JSON report on stdout
+```
+
+| Bayrak | Ne yapar |
+| --- | --- |
+| `[datasets...]` | Klasör adına veya `[dataset] name` değerine göre çekilecek veya gönderilecek veri kümeleri. Varsayılan olarak `tasks/dataset.toml` içeren her veri kümesi. |
+| `--dir <dir>` | evals klasörü. Varsayılan `evals`. |
+| `--task <glob>` | Yalnızca `[task] name` değeri glob ile eşleşen görevler. Yinelenebilir. |
+| `--dry-run` | Her denetimi çalıştırır ve değişiklikleri yapmadan listeler. |
+| `--force` | Yalnızca `pull`. Laminar'ın sahip olmadığı yerel düzenlemelerin üzerine yazar. |
+| `--json` | Raporu JSON olarak yazdırır. |
+
+| Çıkış kodu | Anlamı |
+| --- | --- |
+| `16` | Geçersiz evals klasörü: eksik veya bozuk bir `dataset.toml`, kendi `[task] name` değeri olmayan bir görev veya `.env*` dosyaları olan bir görev |
+| `22` | `pull`, Laminar'ın sahip olmadığı yerel düzenlemelerin üzerine yazacak |
+| `1` | Sabitlenmiş bir sürüm Laminar'da değil veya kurulumun veri kümeleri için depolaması yok |
+
+## Bir veri kümesini çalıştırın
+
+`lmnr-cli eval run`, diskteki görevleri oldukları gibi çalıştırır; henüz göndermediğiniz düzenlemeler dahil. Asla pull yapmaz; bu yüzden taze bir klonda veya `dataset.toml` değiştikten sonra önce `pull` çalıştırın:
+
+```bash
+npx lmnr-cli@latest eval dataset pull
+npx lmnr-cli@latest eval run
+```
+
+Sabitlenmiş bir görev diskte yoksa veya sabitinden farklıysa `eval run` uyarır ve `push` ile `pull` komutlarını yazdırır. Bir veri kümesinin sabitleri varsa ve hiç görev klasörü yoksa, taze bir klonda olduğu gibi, durur ve pull yapmanızı söyler.
+
+`--remote` ile yalnızca Laminar'ın sahip olmadığı görevler çalıştırmayla birlikte yüklenir. Sandbox diğerlerini veri kümesinden indirir.
+
+CI'de çalıştırmadan önce pull yapın. Her iki komut da `LMNR_PROJECT_API_KEY` kullanır:
+
+```bash
+npx lmnr-cli@latest eval dataset pull
+npx lmnr-cli@latest eval run --json
+```
+
+## Laminar'da veri kümelerine göz atın
+
+Projenin **Datasets** sayfası veri kümelerinizi listeler. Görevlerini ve her görevin her sürümünü görmek için birini açın; dosyalarına göz atmak için bir sürümü açın.
+
+<Frame caption="Bir veri kümesindeki bir görev: Laminar'ın sakladığı her sürüm ve seçilen sürümün dosyaları.">
+  <img src="/images/datasets/task-versions.png" alt="Laminar'daki refund-agent/support veri kümesi, refund-agent/duplicate-charge görevi açık. İki sürüm, v2 ve v1, listelenir; v1 seçilidir ve task.toml dosyası environment ile tests klasörlerinin yanında gösterilir." />
+</Frame>
+
+Bir veri kümesinin değerlendirmesi, üst bilgisinden veri kümesine bağlanır. Her deneme, çalıştırdığı görevin adını ve sürümünü kaydeder. Bu yüzden denemenin **Files** görünümü, o tam sürümdeki görevi `task/` altında, veri kümesindeki bağlantısıyla gösterir. `--remote` çalıştırmaları için Files görünümünde ayrıca şunlar vardır:
+
+- veri kümesinin `agent/` klasörü;
+- çalıştırıcısının içe aktardığı paylaşılan modüller, `runner/` altında;
+- denemenin çıktısı, `logs/` altında.
+
+<Frame caption="Bir denemenin Files görünümü: çalıştırdığı görev sürümü, veri kümesine bağlı, deneme için Harbor çıktısının yanında. Burada doğrulayıcının çıktısı LLM yargıcının akıl yürütmesini gösterir.">
+  <img src="/images/agent-evaluations/trial-files.png" alt="refund-agent/support veri kümesinin bir değerlendirmesi, bir denemenin Files sekmesi açık. Ağaç, görevin dosyalarıyla task/, katlanmış bir agent/ klasörü ve agent/result.json, verifier/reward.json ile açık olan ve iade denetimini ile yargıcın kararını gösteren verifier/test-stdout.txt içeren logs/ gösterir." />
+</Frame>
+
+<Note>
+Kendi sunucunuzda barındırılan bir kurulumda veri kümeleri bir S3 kovası gerektirir. Hem uygulama sunucusu hem de frontend için AWS kimlik bilgileriyle `S3_DATASETS_BUCKET` ayarlayın. Onsuz `push` ve `pull`, `storage_not_configured` ile başarısız olur.
+</Note>
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="evals klasörü" href="/tr/agent-evaluations/evals-folder" icon="folder-tree">
+    `eval.py`, `dataset.toml`, `task.toml` ve durum klasörleri için başvuru.
+  </Card>
+  <Card title="lmnr-cli ile değerlendirme çalıştırma" href="/tr/agent-evaluations/running-evals" icon="terminal">
+    Yerel ve uzak kipler, bayraklar, CI ve sandbox sınırları.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Bir veri kümesinin her çalıştırması grubunda grafiğe dökülür. Hangi durumların gerilediğini görmek için iki çalıştırmayı karşılaştırın.
+  </Card>
+  <Card title="Sinyallerle hataları izleme" href="/tr/signals/introduction" icon="radar">
+    Yeni görevlere dönüştürmeye değer üretim trace'lerini bulun.
+  </Card>
+</CardGroup>

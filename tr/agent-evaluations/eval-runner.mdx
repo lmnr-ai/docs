@@ -1,0 +1,272 @@
+---
+title: eval.py içinde bir ajan değerlendirme runner'ı yazın
+sidebarTitle: eval.py yazın
+---
+
+Her [ajan değerlendirmesi](/tr/agent-evaluations/introduction) veri kümesinin bir `agent/eval.py` dosyası vardır. Laminar'ın Python SDK'sındaki `lmnr.evals` içinden bir `EvalRunner` alt sınıfı tutar. Runner'ın öznitelikleri imajı, servisleri ve sırları bildirir. Metotları her vakayı hazırlar, uygulamanızı çalıştırır ve sonucu notlar. Uygulamanız herhangi bir dilde olabilir. Yalnızca runner Python'dur.
+
+Bu sayfa runner'ın özniteliklerini, metotlarını ve metotların aldığı `ctx` nesnesini kapsar. `eval.py` etrafındaki dosyalar için [Ne yazarsınız ve lmnr-cli ne yazar](/tr/agent-evaluations/concepts#ne-yazarsınız-ve-lmnr-cli-ne-yazar) sayfasına bakın.
+
+Aşağıda uydurma bir Python destek uygulaması için örnek bir runner vardır. Uygulamanın bir Postgres veritabanı, bir seed betiği ve bir HTTP sunucusu vardır. İmajınız, servisleriniz, komutlarınız ve kontrolleriniz uygulamanıza özgü olacaktır. Bu sayfadaki parçalar API'yi gösterir, zorunlu bir kurulum değildir.
+
+```python Example: evals/support/agent/eval.py
+from lmnr.evals import EvalRunner, Image, Postgres, http, secret
+
+
+class SupportEval(EvalRunner):
+    # Paths are relative to this file (evals/support/agent/eval.py): ../../.. is the repo root.
+    image = (
+        Image.python("3.12")
+        .uv_sync("../../../pyproject.toml")          # locked dependencies: cached until uv.lock changes
+        .add_dir("../../../app", "/srv/app/app")     # the live source, last
+    )
+    # Started, migrated and in DATABASE_URL before setup(), in every trial.
+    services = [Postgres("15", database="support", migrations="../../../migrations")]
+    model = "anthropic/claude-sonnet-5-5"            # ctx.model; --model overrides it
+    # What the app's processes get; a secret() is read from the shell or .env, never written here.
+    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
+    new_task_toml = {"environment": {"cpus": 2, "memory_mb": 4096},
+                     "agent": {"timeout_sec": 600}}  # cases without a task.toml get these
+
+    async def setup(self, ctx):
+        await ctx.container.run_file("seed.py", "/case/case.json")   # reads DATABASE_URL
+        # The app: a foreground command; a process that exits counts as crashed.
+        await ctx.container.spawn("api", "uvicorn --app-dir /srv/app app.main:app --port 8080",
+                                  ready=http("http://127.0.0.1:8080/health"))
+
+    async def run(self, ctx):
+        r = await ctx.container.sh(f"python -m app.cli handle /case/case.json --model {ctx.model}",
+                                   cwd="/srv/app", timeout=300, check=False)
+        if r.return_code == 0:
+            ctx.set_result(outcome="completed", reply=r.stdout.strip())
+        else:
+            ctx.set_result(outcome="failed", error=r.stderr[-2000:])
+
+    async def verify(self, ctx):
+        expected = ctx.case.expected()               # tests/expected.json, never in the container
+        result = ctx.result()                        # what run() recorded
+        if result.get("outcome") != "completed":
+            return {"refund": 0, "reply": 0}
+        rows = await self.service(Postgres).query(ctx, "SELECT * FROM refunds")
+        reply_ok = await judge(result["reply"], expected["reply_should"])   # your own function
+        return {"refund": len(rows) == expected["refund_count"], "reply": reply_ok}
+```
+
+`eval.py` birden fazla kez import edilir: önce yapılandırmasını okumak için, sonra onu çalıştırmak için. Bu yüzden modül düzeyindeki kodu sabitler ve tanımlarla sınırlı tutun.
+
+## Öznitelikler
+
+| Öznitelik | Ne yapar |
+| --- | --- |
+| `image` | Her denemenin başladığı imaj. Bkz. [İmajı oluşturun](/tr/agent-evaluations/image). Bir vakanın başka bir imaj seçmesine izin vermek için, `{"support-evals": base, "support-ocr": base.apt_install("tesseract-ocr")}` gibi adlandırılmış imajlardan bir dict kullanın. İlki varsayılandır. |
+| `services` | Uygulamanın konuştuğu veritabanları, önbellekler ve simüle edilmiş API'ler. Bkz. [Servisler](/tr/agent-evaluations/services). |
+| `mocks` | Konteynerde çalışamayan bağımlılıklar için yanıtlar. Bkz. [Mock'lar](/tr/agent-evaluations/mocks). |
+| `model` | Varsayılan model, `ctx.model` olarak okunur. `--model` onu bir çalıştırma için geçersiz kılar. |
+| `env` | Konteynerdeki tüm komutlar için, tüm aşamalarda env değişkenleri. Değerler string'dir veya bir sır için `secret("NAME")`. |
+| `secrets` | Konteynerin dışında kalması gereken sırların adları, örneğin bir LLM yargıcının anahtarı. `verify()` onları `ctx.secrets` içinden okur. |
+| `new_task_toml` | Tüm vakaların paylaştığı `task.toml` tabloları, örneğin kaynaklar ve zaman aşımları. `lmnr-cli` bunları yalnızca henüz `task.toml` dosyası olmayan bir vakaya yazar. Mevcut vakalar için onların `task.toml` dosyasını düzenleyin. |
+| `artifacts` | Çalıştırmadan sonra notlama için toplanacak konteyner dosyaları. Bkz. [Artifact'ler](#artifact’ler). |
+| `run_command` | `run()` tanımlamak yerine çalıştırılacak tek bir shell komutu. Sonuç kaydetmez ve `ctx` almaz. Sıfır olmayan bir çıkış denemeyi başarısız kılar. |
+| `grade_with_test_sh` | `True`, her vakayı `verify()` yerine kendi `tests/test.sh` dosyasıyla notlar. Bkz. [Vakaya özel betiklerle notlayın](#vakaya-özel-betiklerle-notlayın). |
+| `mock_dependencies` | Mock sunucusu için Python paketleri. Varsayılan, `eval.py` dosyasının aldığı paketlerdir. Bkz. [Handler'lar nerede çalışır](/tr/agent-evaluations/mocks#handler’lar-nerede-çalışır). |
+
+## Metotlar
+
+Her deneme bu metotları sırayla çağırır. Her metot o deneme için bir `ctx` alır:
+
+- **`setup(ctx)`**, servisler başladıktan ve vakanın seed'ini yükledikten sonra çalışır. Uygulamayı başlatmak ve bir servis seed'inin ifade edemediği veriyi seed etmek için kullanın. Varsayılan olarak, vakanın varsa kendi `environment/seed.py` veya `seed.sh` dosyasını çalıştırır.
+- **`run(ctx)`** uygulamanızın giriş noktasını çağırır ve sonucu `ctx.set_result(...)` ile kaydeder.
+- **`collect(ctx)`** isteğe bağlıdır. `run()` raise etse veya zaman aşımına uğrasa bile `run()` sonrasında çalışır. Notlama için durumu kaydetmek veya bir yörünge dışa aktarmak için kullanın.
+- **`verify(ctx)`** sonucu notlar ve ödülleri döndürür.
+
+Tüm metotlar host üzerinde çalışır. `ctx.container` denemenin konteynerine ulaşır (bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır)):
+
+| | Nerede etki eder | Ne |
+| --- | --- | --- |
+| `ctx.container` | Konteynerde | `sh`, `run_file`, `spawn`, `wait_for`, `copy`, `write_file`, `read_text`, `read_json` |
+| `ctx` nesnesinin geri kalanı | Host üzerinde | `case`, `model`, `env`, `logger`, `set_result` ve `result`, `artifacts`, ve `verify()` içinde `secrets`, `mocks` ve `state` |
+
+## Konteynerde komut çalıştırın
+
+- **`ctx.container.sh(cmd, env=None, cwd=None, user="agent", timeout=None, check=True)`** bir `bash` komutu çalıştırır ve `stdout`, `stderr` ve `return_code` değerlerini döndürür. Sıfır olmayan bir çıkışta, `check=False` olmadıkça `CommandError` raise eder. Bir komut `timeout` süresini aştığında, çocuklarıyla birlikte öldürülür. Ardından `sh`, o ana kadarki çıktıyı taşıyan bir `TimeoutError` olan `CommandTimeout` raise eder. `user="agent"` vakanın ajan kullanıcısıdır ve `"root"` root'tur.
+- **`ctx.container.run_file(path, *args)`** host'tan bir betiği yeni bir geçici klasöre yükler, çalıştırır ve siler. Böylece harness betikleri ajanın bulabileceği yerde kalmaz. Shebang'i olan bir betik doğrudan çalışır. Bir `.py` dosyası `python3` ile, diğer her şey `bash` ile çalışır.
+- **`ctx.container.spawn(name, cmd, ready=..., env=None, timeout=60, user="agent")`** uzun süre çalışan bir süreç başlatır, genellikle uygulamanın sunucusu, ve `ready` geçene kadar bekler. Çıktısı `/logs/agent/<name>.log` dosyasına gider. `cmd` ön planda kalmalıdır; örneğin `pg_ctl start` yerine `postgres -D ...`. Çıkan bir süreç çökmüş sayılır ve hata günlüğünün sonunu gösterir. Hazırlık kontrolleri `lmnr.evals` içinden `port(8080)`, `http(url)` ve `cmd("pg_isready")` veya düz bir shell komutudur.
+- **`ctx.container.wait_for(ready, timeout=60)`** hiçbir şey başlatmadan bir hazırlık kontrolünü bekler. Örneğin, asenkron bir iş son durumunu yazana kadar bekleyebilir. Kontrol zamanında geçmezse `TimeoutError` raise eder.
+- **`ctx.container.copy(host, path)`** bir host dosyasını veya klasörünü konteynere kopyalar. `write_file(path, content)`, `read_text(path)` ve `read_json(path)` konteyner dosyalarını yazar ve okur.
+
+`run_file` veya `copy` içindeki göreli bir host yolu, onu çağıran kodun bulunduğu dosyaya göredir. Yani `eval.py` içindeki `ctx.container.run_file("seed.py")`, `eval.py` yanındaki `seed.py` dosyasını çalıştırır. Bu dosyaları `evals/` klasörünün içinde tutun, çünkü bir `--remote` çalıştırmanın host'unda yalnızca o klasör vardır (bkz. [Kod nerede çalışır](/tr/agent-evaluations/concepts#kod-nerede-çalışır)).
+
+## Vakayı okuyun ve sonucu kaydedin
+
+- **`ctx.case`** geçerli vakadır. Şunlara sahiptir:
+  - `name`: `[task] name` değeri;
+  - `dir`: klasörü;
+  - `metadata`: `task.toml` içindeki `[metadata]`;
+  - `instruction`: `instruction.md` dosyası;
+  - `file(path)`: `environment/` altındaki bir dosya;
+  - `expected()`: `tests/expected.json`;
+  - `fixture_text(path)`, `fixture_json(path)`, `fixture_bytes(path)` ve `fixture_path(path)`: `tests/fixtures/` altındaki dosyalar.
+- **`ctx.set_result(**fields)`** alanları denemenin `result.json` dosyasına kaydeder ve önceki çağrılarla birleştirir. `ctx.result()` onları geri okur, `verify()` içinde de. Denemenin yörüngesi yoksa Laminar bu alanları denemenin çıktısı olarak gösterir.
+- **`ctx.model`** bu çalıştırmanın modelidir.
+- **`ctx.env`** çözülmüş env'dir; servislerin ve mock'ların ayarladığı değişkenler dahil.
+- **`ctx.logger`** bir logger'dır. `verify()` içindeki satırları denemenin verifier günlüğüne gider.
+- **`self.service(Postgres)`** veya `self.service("postgres")` bildirilmiş bir servisi döndürür, böylece yardımcılarını kullanabilirsiniz.
+
+İki kural skorları anlamlı tutar:
+
+- **Bir istisna denemeyi başarısız kılar.** Harbor bunu `exception.txt` içine kaydeder ve deneme skor almaz. Uygulamanızı `check=False` ile çağırın ve hatalarını sonuç olarak kaydedin; örneğin `ctx.set_result(outcome="failed", ...)` veya `"timeout"`. Ardından `verify()` onları yanlış yanıt olarak notlar. Yalnızca harness hatalarının raise etmesine izin verin; örneğin başlamayan bir servis.
+- **Komut zaman aşımlarını vakanın `[agent] timeout_sec` değerinin altında tutun.** Bu zaman aşımı, servislerin başlatılması, seed'ler, `setup`, `run` ve `collect` toplam süresini sınırlar.
+
+`--model` ve model taramalarının çalışması için uygulamanıza modeli sabit kodlamak yerine `ctx.model` geçirin.
+
+## Sonucu notlayın
+
+`verify(ctx)` ödülleri döndürür: bir sayı, bir bool (`True` `1` sayılır) veya bunların bir dict'i; örneğin `{"refund": True, "reply": 0.5}`. Her anahtar Laminar'da bir skor olur. Aynı metot, her vakanın verisini kullanarak tüm vakaları notlar.
+
+`verify()` referans yanıtı `ctx.case.expected()` ile okur. Çalıştırmanın bıraktığı durumu `ctx.container` ve servislerin yardımcıları üzerinden okur. Örneğin bu, veritabanındaki kredileri ve uygulamanın yazdığı bir rapor dosyasını kontrol eder:
+
+```python Example
+async def verify(self, ctx):
+    expected = ctx.case.expected()
+    [credits] = await self.service(Postgres).query(
+        ctx, "SELECT coalesce(sum(amount_cents), 0)::int AS cents FROM credits"
+    )
+    report = await ctx.container.read_json("/srv/app/out/report.json")
+    return {
+        "credit": credits["cents"] == expected["credit_cents"],
+        "report": report["status"] == "sent",
+    }
+```
+
+Ajanın değiştirdiği durum üzerinde sıkı kontroller kullanın. Tam olarak kontrol edilemeyen şeyler için, örneğin bir yanıtın kalitesi, bir LLM yargıcı ekleyin.
+
+### LLM yargıçları
+
+Bir yargıç sizin kendi fonksiyonunuzdur. `verify()` host üzerinde çalışır, bu yüzden `evals/pyproject.toml` içinde listelenen herhangi bir SDK'yı çağırabilir. Yargıca denemenin trace'inde kendi span'ini vermek için onu `@observe` ile dekore edin. API anahtarını kaydedilen girdilerin dışında bırakın. Bu yargıç [hızlı başlangıç örneğinden](/tr/agent-evaluations/quickstart#sonucu-notlama) alınmıştır:
+
+```python Example: evals/billing/agent/eval.py
+@observe(name="judge", ignore_inputs=["api_key"])
+async def judge(reply: str, criteria: str, api_key: str) -> Verdict:
+    response = await AsyncAnthropic(api_key=api_key).messages.parse(
+        model="claude-haiku-5-5",
+        max_tokens=1024,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "You grade a billing support agent's reply to a customer.\n\n"
+                    f"Criteria: {criteria}\n\nReply:\n{reply}\n\n"
+                    "Does the reply meet the criteria?"
+                ),
+            }
+        ],
+        output_format=Verdict,
+    )
+    if response.parsed_output is None:
+        raise ValueError(f"The judge gave no verdict (stop reason {response.stop_reason})")
+    return response.parsed_output
+```
+
+Onu `verify()` içinden `ctx.secrets` içindeki anahtarla çağırın. Laminar'da `verify()`, denemenin `verifier` span'i altında izlenir ve yargıcın LLM çağrıları LLM span'leri olarak görünür. `verify()` içindeki `ctx.logger` satırları denemenin `verifier/test-stdout.txt` dosyası olur.
+
+### Artifact'ler
+
+Artifact'ler, çalıştırmadan sonra notlama için toplanan konteyner dosyalarıdır. Onları runner üzerinde bildirin veya `collect()` içinden kaydedin. Örneğin:
+
+```python Example
+from lmnr.evals import Artifact
+
+class SupportEval(EvalRunner):
+    artifacts = ["/srv/app/out/", Artifact("/var/lib/app/state.db", destination="app.db")]
+
+    async def collect(self, ctx):
+        await ctx.container.sh("python -m app.cli dump-state > /tmp/state.json", check=False)
+        await ctx.artifacts.save("/tmp/state.json")  # -> /logs/artifacts/state.json
+```
+
+`verify()` içinde onları host üzerinde `ctx.artifacts.read_text(path)`, `read_json(path)` ve `path(path)` ile okuyun. Dosyanın geldiği konteyner yolunu geçirin. `ctx.artifacts.list()` onları listeler. `ctx.artifacts.save`, ajanın aynı yola koymuş olabileceği her şeyin yerini alır.
+
+### Ayrı bir konteynerde notlayın
+
+Varsayılan olarak `verify()`, denemenin konteyneri hâlâ ayaktayken çalışır. Servisler hâlâ çalışır ve çalıştırmanın geride bıraktığı her şey hâlâ oradadır. Bunun yerine, yalnızca topladığınızı gören taze bir konteynerden notlayabilirsiniz. Bunu yapmak için her vakanın `task.toml` dosyasında `[verifier]` altında `environment_mode = "separate"` ayarlayın. Yeni vakalar için runner'ın `new_task_toml` değerine `{"verifier": {"environment_mode": "separate"}}` de ekleyin. Taze konteynerde:
+
+- Hiçbir servis çalışmaz. Bir servisin durumunu çalıştırmadan sonra kaydetmek için ona `snapshot=["table", ...]` verin veya bir simülatör için `snapshot=True`. Durumu `ctx.state("postgres", "credits")` ile okuyun.
+- `ctx.result()`, `ctx.artifacts` ve `ctx.mocks` hâlâ çalışır. Bildirilen artifact'ler notlama konteynerine özgün yollarına da kopyalanır.
+
+Notlamanın uygulamanın iç ayrıntılarını görmemesi gerektiğinde bunu kullanın. Çoğu veri kümesi paylaşılan konteynerde notlar.
+
+### Vakaya özel betiklerle notlayın
+
+Harbor'dan içe aktarılan veri kümelerinin her vakada bir `tests/test.sh` dosyası vardır. Bu betiklerle notlamak için `grade_with_test_sh = True` ayarlayın ve `verify()` tanımlamayın. Her betik konteynerde çalışır. Ödülünü `/logs/verifier/reward.txt` dosyasına veya birkaç adlandırılmış ödülü `/logs/verifier/reward.json` dosyasına yazar. Böyle bir veri kümesi için `lmnr-cli` taslak `test.sh` dosyaları yazmaz.
+
+## Sırlar ve env değişkenleri
+
+Sırları ada göre bildirin ve değerlerini kodun dışında tutun; örneğin:
+
+- `env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}` bir sırrı konteynerdeki tüm komutlara geçirir. `secret()` onu da bildirir.
+- `secrets = ["JUDGE_API_KEY"]` konteynere ulaşmaması gereken bir sırrı bildirir. `verify()` onu `ctx.secrets["JUDGE_API_KEY"]` olarak okur. `verify()` bildirilen herhangi bir sırrı bu şekilde okuyabilir.
+
+`lmnr-cli eval run` her sırrı önce kabuğunuzdan, ardından geçerli dizindeki `.env.local` ve `.env` dosyalarından okur. Biri eksikse, hiçbir şey başlamadan önce çıkış kodu `19` ile durur. `--remote` ile değerler çalıştırmayla birlikte env değişkenleri olarak gider. `.env*` dosyaları yüklenmez. Adları listeleyen bir `.env.example` commit edin. `.env` ve `evals/*/jobs/` öğelerini `.gitignore` dosyasına ekleyin.
+
+Komuta özel değişkenler `ctx.container.sh(..., env={...})` içine gider. `setup`, `run` ve `collect` içinde, runner'ın `env` değerinin ayarladığı bir anahtarı geçersiz kılamazlar.
+
+## Python paketleri
+
+`eval.py` ve `verify()` host üzerinde çalışır, bu yüzden import ettikleri paketler, örneğin bir LLM yargıcının SDK'sı, `evals/pyproject.toml` içinde `[project] dependencies` altına gider:
+
+```toml Example: evals/pyproject.toml
+[project]
+name = "billing-support-evals"
+version = "0.1.0"
+dependencies = ["anthropic>=2.4.0"]
+```
+
+`lmnr-cli` onları runner'ın yanında, Python 3.13 üzerinde kurar. Yalnızca bir veri kümesi için paket eklemek için, onun `eval.py` dosyasının en üstüne bir PEP 723 bloğu koyun. Uygulamanın veya bir konteyner betiğinin ihtiyaç duyduğu paketler imaja aittir.
+
+## Paylaşılan runner'lar
+
+Birkaç veri kümesi aynı uygulamayı aynı harness ile test edebilir. O zaman runner'ı `evals/` içinde veri kümesi olmayan bir klasöre koyun; gelenek olarak `evals/_shared/`. Her veri kümesinin `eval.py` dosyası onu alt sınıflar. Örneğin:
+
+```python Example: evals/_shared/support.py
+from lmnr.evals import EvalRunner, Image, Postgres, Valkey, secret
+
+class SupportRunner(EvalRunner):
+    image = Image.python("3.12").uv_sync("../../pyproject.toml").add_dir("../../app", "/srv/app/app")
+    services = [Postgres("16", migrations="../../migrations"), Valkey("8")]
+    env = {"ANTHROPIC_API_KEY": secret("ANTHROPIC_API_KEY")}
+
+    async def setup(self, ctx):
+        await ctx.container.run_file("seed.py")  # evals/_shared/seed.py
+
+    async def run(self, ctx): ...
+    async def verify(self, ctx): ...
+```
+
+```python Example: evals/refunds/agent/eval.py
+from _shared.support import SupportRunner
+
+class RefundsEval(SupportRunner):
+    env = {**SupportRunner.env, "SUPPORT_QUEUE": "refunds"}
+```
+
+- `evals/` klasörü import yolundadır. `--remote` paylaşılan klasörü çalıştırmayla birlikte yükler.
+- Göreli yollar, onları bildiren dosyaya göredir. Yani paylaşılan runner'ın yolları ve betikleri herhangi bir veri kümesinden çalışır.
+- İmajları aynı çıkan veri kümeleri bir oluşturmayı paylaşır.
+- `lmnr-cli eval describe <dataset>` runner'ın sınıf zincirini gösterir. Her imaj adımı ve servis için onu bildiren dosyayı ve satırı gösterir.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="İmajı oluşturun" href="/tr/agent-evaluations/image" icon="package">
+    Tabanlar, bağımlılıklar ve kaynak, veya mevcut bir Dockerfile.
+  </Card>
+  <Card title="Servisler" href="/tr/agent-evaluations/services" icon="database">
+    Postgres, ClickHouse, Valkey, özel servisler ve simüle edilmiş SaaS API'leri.
+  </Card>
+  <Card title="Mock'lar" href="/tr/agent-evaluations/mocks" icon="replace">
+    Dahili bir servis veya gözlemlenen bir fonksiyon için yanıt verin.
+  </Card>
+  <Card title="Yörüngeyi yakalayın" href="/tr/agent-evaluations/trajectories" icon="route">
+    Uygulamanın LLM ve araç çağrılarını her denemenin trace'ine alın.
+  </Card>
+</CardGroup>

@@ -1,0 +1,242 @@
+---
+title: Değerlendirmeler
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-evaluate">evaluate(options)</Heading>
+
+    Bir veri kümesine karşı bir değerlendirme çalıştırır.
+
+    ```typescript
+    import { evaluate, LaminarDataset } from '@lmnr-ai/lmnr';
+
+    const data = new LaminarDataset('my-dataset');
+
+    const result = await evaluate({
+      data,
+      executor: async (input) => {
+        return await myFunction(input.query);
+      },
+      evaluators: {
+        containsAnswer: (output, target) => output.includes(target.answer),
+        isValid: (output) => output.length > 0,
+      },
+    });
+
+    console.log(result.averageScores);
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `data` | `EvaluationDataset` &#124; `Datapoint[]` | - | Veri kümesi veya dizi |
+    | `executor` | `(data, ...args) => any` | - | Değerlendirilecek işlev |
+    | `evaluators` | `Record<string, Function>` | - | Puanlama işlevleri |
+    | `name` | `string` | - | Değerlendirme adı |
+    | `groupName` | `string` | `'default'` | Grup adı |
+    | `metadata` | `Record<string, any>` | - | Değerlendirme meta verisi |
+    | `config.concurrencyLimit` | `number` | `5` | Paralel çalıştırmalar (en az 1) |
+    | `config.trials` | `number` | `1` | Veri noktası başına çalıştırma (Trial); pozitif tamsayı. [Görevler ve denemeler](/tr/evaluations/concepts#task’lar-ve-denemeler) sayfasına bakın |
+    | `config.projectApiKey` | `string` | env | API anahtarı |
+    | `config.traceExportBatchSize` | `number` | `64` | Toplu gönderim boyutu |
+
+    Her `Datapoint`, `data` artı isteğe bağlı `target`, `metadata` ve `taskId` alır: her Trial tarafından paylaşılan kararlı bir Task kimliği. Varsayılan olarak veri kümesi satırının görev kimliğine, ardından veri noktasının kaynak verideki konumuna düşer.
+
+    **Dönüş:** `Promise<EvaluationRunResult | undefined>`
+
+    "Yalnızca hazırla" kipinde çağrılırsa `undefined` döndürür.
+
+    **Dönüş biçimi:**
+
+    ```typescript
+    {
+      averageScores: Record<string, number>,
+      evaluationId: string,
+      projectId: string,
+      url: string,
+      errorMessage?: string,
+    }
+    ```
+
+    ---
+
+    <Heading level={2} id="ts-laminar-dataset">LaminarDataset</Heading>
+
+    Laminar'dan bir veri kümesi yükler.
+
+    ```typescript
+    import { LaminarDataset } from '@lmnr-ai/lmnr';
+
+    const dataset = new LaminarDataset('my-dataset', { fetchSize: 50 });
+    ```
+
+    **Oluşturucu parametreleri:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `string` | - | Veri kümesi adı (veya `id` kullanın) |
+    | `id` | `string` | - | Veri kümesi kimliği (veya `name` kullanın) |
+    | `fetchSize` | `number` | `25` | Getirme başına veri noktası |
+
+    **Yöntemler:**
+    - `size()`: Veri noktası sayısını döndürür
+    - `get(index)`: Dizine göre veri noktası alır
+    - `slice(start, end)`: Veri noktası aralığı alır
+    - `push(paths, recursive?)`: Yerel dosyaları yükler
+
+    **Not:** `name` veya `id` değerlerinden tam olarak biri gerekir.
+
+    ---
+
+    <Heading level={2} id="ts-evaluation-dataset">EvaluationDataset</Heading>
+
+    Özel veri kümeleri için soyut taban sınıf.
+
+    ```typescript
+    import { EvaluationDataset } from '@lmnr-ai/lmnr';
+
+    class MyDataset extends EvaluationDataset {
+      async size(): Promise<number> {
+        return this.items.length;
+      }
+      
+      async get(index: number): Promise<Datapoint> {
+        return this.items[index];
+      }
+    }
+    ```
+
+    **Uygulanacak yöntemler:**
+    - `size(): Promise<number> | number`
+    - `get(index: number): Promise<Datapoint> | Datapoint`
+
+    **Sağlanan:**
+    - `slice(start, end)`: `get()` kullanan yardımcı
+
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-evaluate">evaluate()</Heading>
+
+    Bir veri kümesine karşı bir değerlendirme çalıştırır.
+
+    ```python
+    from lmnr import evaluate, LaminarDataset
+
+    data = LaminarDataset("my-dataset")
+
+    result = evaluate(
+        data=data,
+        executor=lambda input: my_function(input["query"]),
+        evaluators={
+            "contains_answer": lambda output, target: target["answer"] in output,
+            "is_valid": lambda output: len(output) > 0,
+        },
+    )
+
+    print(result["average_scores"])
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `data` | `EvaluationDataset` &#124; `list[Datapoint]` | - | Veri kümesi veya veri noktası listesi |
+    | `executor` | `Callable` | - | Değerlendirilecek işlev |
+    | `evaluators` | `dict[str, Callable]` | - | Puanlama işlevleri |
+    | `name` | `str` | `None` | Değerlendirme adı |
+    | `group_name` | `str` | `None` | Grup adı (`None` olduğunda `'default'` değerine varsayılan olur) |
+    | `metadata` | `dict` | `None` | Değerlendirme meta verisi |
+    | `concurrency_limit` | `int` | `5` | Paralel çalıştırmalar |
+    | `trials` | `int` | `1` | Veri noktası başına çalıştırma (Trial); tamsayı `>= 1`. [Görevler ve denemeler](/tr/evaluations/concepts#task’lar-ve-denemeler) sayfasına bakın |
+    | `project_api_key` | `str` | `None` | API anahtarını geçersiz kılar |
+    | `base_url` | `str` | `None` | Temel URL'yi geçersiz kılar |
+    | `base_http_url` | `str` | `None` | OTLP HTTP temel URL'sini geçersiz kılar |
+    | `http_port` | `int` | `None` | OTLP HTTP portunu geçersiz kılar |
+    | `grpc_port` | `int` | `None` | OTLP gRPC portunu geçersiz kılar |
+    | `instruments` | `set[Instruments]` | `None` | Yalnızca bu enstrümanları etkinleştirir |
+    | `disabled_instruments` | `set[Instruments]` | `None` | Bu enstrümanları devre dışı bırakır |
+    | `max_export_batch_size` | `int` | `64` | Toplu gönderim boyutu |
+    | `trace_export_timeout_seconds` | `int` | `None` | Dışa aktarma zaman aşımı geçersiz kılması |
+
+    **Dönüş:** `EvaluationRunResult | None` (bir olay döngüsü çalışıyorsa await edilebilir)
+
+    **Dönüş biçimi:**
+
+    ```python
+    {
+        "average_scores": {"evaluator_name": 0.85, ...},
+        "evaluation_id": UUID,
+        "project_id": UUID,
+        "url": "https://...",
+    }
+    ```
+
+    **Not:** Olay döngüsü çalışıyorsa coroutine döndürür. Aksi halde eşzamanlı çalışır.
+
+    ---
+
+    <Heading level={2} id="py-laminar-dataset">LaminarDataset</Heading>
+
+    Laminar'dan bir veri kümesi yükler.
+
+    ```python
+    from lmnr import LaminarDataset
+
+    dataset = LaminarDataset("my-dataset", fetch_size=50)
+    ```
+
+    **Oluşturucu parametreleri:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | `None` | Veri kümesi adı |
+    | `id` | `UUID` | `None` | Veri kümesi kimliği |
+    | `fetch_size` | `int` | `25` | Getirme başına veri noktası |
+
+    **Yöntemler:**
+    - `push(paths, recursive=False)`: Yerel dosyaları veri kümesine yükler
+
+    ---
+
+    <Heading level={2} id="py-evaluation-dataset">EvaluationDataset</Heading>
+
+    Özel veri kümeleri için soyut taban sınıf.
+
+    ```python
+    from lmnr import EvaluationDataset, Datapoint
+
+    class MyDataset(EvaluationDataset):
+        def __len__(self) -> int:
+            return len(self.items)
+        
+        def __getitem__(self, index: int) -> Datapoint:
+            return self.items[index]
+    ```
+
+    ---
+
+    <Heading level={2} id="py-datapoint">Datapoint</Heading>
+
+    Değerlendirme verisi için yapı.
+
+    ```python
+    from lmnr import Datapoint
+
+    point = Datapoint(
+        data={"query": "What is 2+2?"},
+        target={"answer": "4"},
+        metadata={"source": "math"},
+    )
+    ```
+
+    **Alanlar:**
+    - `data`: Girdi verisi (zorunlu)
+    - `target`: Beklenen çıktı (isteğe bağlı)
+    - `metadata`: Ek meta veri (isteğe bağlı)
+    - `task_id` (takma ad `taskId`): Her Trial tarafından paylaşılan kararlı Task kimliği (isteğe bağlı; varsayılan olarak veri kümesi satırının görev kimliğine, ardından veri noktasının kaynak konumuna düşer)
+    - `id`: UUID (otomatik üretilir)
+    - `created_at`: Zaman damgası (otomatik üretilir)
+  </Tab>
+</Tabs>

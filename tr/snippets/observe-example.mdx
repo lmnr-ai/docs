@@ -1,0 +1,71 @@
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+
+Belirli fonksiyonları `observe()` ile sarmalayarak enstrümante edebilirsiniz.
+Bu, fonksiyonları izlemek veya ayrı fonksiyonları tek bir trace içinde gruplamak istediğinizde özellikle yararlıdır.
+
+```javascript
+import { observe } from '@lmnr-ai/lmnr';
+
+const myFunction = async () => observe(
+  { name: 'my_function'}, 
+  async () => {
+    const response = await client.chat.completions.create({
+      model: "gpt-5-nano",
+      messages: [{ role: "user", content: "What is the capital of France?" }],
+    });
+    return response.choices[0].message.content;
+  }
+);
+
+await myFunction();
+```
+
+</Tab>
+<Tab title="Python">
+
+Belirli fonksiyonları `@observe()` dekoratörünü ekleyerek enstrümante edebilirsiniz.
+Bu, fonksiyonları izlemek veya ayrı fonksiyonları tek bir trace içinde gruplamak istediğinizde özellikle yararlıdır.
+
+```python
+from lmnr import observe
+
+@observe()  # annotate all functions you want to trace
+def my_function():
+    res = client.chat.completions.create(
+        model="gpt-5-nano",
+        messages=[{"role": "user", "content": "What is the capital of France?"}],
+    )
+    return res.choices[0].message.content
+
+my_function()
+```
+
+</Tab>
+</Tabs>
+
+Artık `my_function` *ve* onun içinde iç içe duran OpenAI çağrısını aynı trace içinde kaydediyoruz. OpenAI span'inin `my_function` öğesinin bir alt öğesi olduğuna dikkat edin. Üst-alt ilişkileri otomatik olarak algılanır ve ağaç hiyerarşisiyle görselleştirilir.
+
+<div style={{ border: '1px solid #2B2B30', borderRadius: '8px', overflow: 'hidden' }}>
+  <img src="/images/traces/trace-observe.png" alt="Alt öğe olarak OpenAI span'i" style={{ margin: '0px' }}/>
+</div>
+
+<Tip>
+İstediğiniz kadar span'i iç içe yerleştirebilirsiniz. Hem fonksiyonları hem de LLM/vektör veritabanı çağrılarını gözlemleyerek
+yürütme akışını daha iyi görselleştirebilirsiniz; bu, hata ayıklama ve uygulamayı daha iyi anlamak için yararlıdır.
+</Tip>
+
+Fonksiyona verilen girdi argümanları otomatik olarak span girdileri olarak kaydedilir. Dönüş değeri otomatik olarak span çıktısı olarak kaydedilir.
+
+Gözlemlenen fonksiyona argüman geçirmek için bunları `observe` çağrısına, fonksiyondan sonra ek argümanlar olarak verebilirsiniz. Örnek:
+
+```javascript
+const myFunction = async () => observe(
+  { name: 'sum' }, 
+  async (param1, param2) => {
+    return param1 + param2;
+  },
+  42,
+  1337,
+);
+```

@@ -1,0 +1,175 @@
+---
+title: Metadata
+---
+
+Trace metadata'sı trace'in tamamına uygulanır. Span'ler genelinde sabit olan bilgiler için kullanın:
+
+- **Ortam**: production, staging, development
+- **Bölge**: us-west, eu-central
+- **Dağıtım**: sürüm numaraları, özellik bayrakları, A/B test varyantları
+- **İstek bağlamı**: korelasyon kimlikleri, yukarı akış servis bilgisi
+- **Sonradan eklenen sinyaller**: kalite puanları, inceleyici notları, trace bittikten sonra hesapladığınız düzenleme sayıları
+
+## Trace çalışırken metadata ekleme
+
+Metadata'yı etkin bir span bağlamı içinde ayarlayın (örneğin `observe()` veya `@observe` edilmiş bir fonksiyon içinde). Herhangi bir span bağlamının dışında çağırırsanız hiçbir şeye bağlanmaz.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, observe } from '@lmnr-ai/lmnr';
+
+    await observe({ name: 'processRequest' }, async () => {
+      Laminar.setTraceMetadata({
+        environment: 'production',
+        featureFlag: 'new-algorithm-v2',
+        region: 'us-west',
+      });
+    });
+    ```
+
+    Ayrıca bakın: [`Laminar.setTraceMetadata`](/tr/sdk/trace-methods#ts-laminar-set-trace-metadata) ve [`observe(..., { metadata })`](/tr/sdk/observe#ts-observe)
+
+    Vercel AI SDK v7'de metadata'yı çağrı başına `runtimeContext` üzerinden geçirin ve her anahtarı `telemetry.includeRuntimeContext` ile dahil edin. Bkz. [Metadata, oturumlar, kullanıcı kimlikleri ve etiketler ekleme](/tr/integrations/vercel-ai-sdk#metadata-oturum-kullanıcı-kimliği-ve-etiket-ekleme).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def process_request():
+        Laminar.set_trace_metadata({
+            "environment": "production",
+            "feature_flag": "new-algorithm-v2",
+            "region": "us-west",
+        })
+    ```
+
+    Ayrıca bakın: [`Laminar.set_trace_metadata`](/tr/sdk/trace-methods#py-laminar-set-trace-metadata) ve [`@observe(metadata=...)`](/tr/sdk/observe#py-observe)
+  </Tab>
+</Tabs>
+
+## Trace bittikten sonra metadata ekleme
+
+Bazı metadata yalnızca trace bittikten sonra vardır: kullanıcı modelin önerisini kabul etti veya düzenledi, çevrimdışı bir puanlayıcı çalıştı, bir insan inceleyici çalıştırmayı önceliklendirdi. Bu sinyalleri bitmiş bir trace'e trace kimliğiyle eklemek için `LaminarClient.traces.pushMetadata` kullanın.
+
+Trace kimliğini trace çalışırken yakalayın, sinyali üreten şeyin yanında saklayın (bir veritabanı satırı, bir kuyruk mesajı, bir oturum kimliği), ardından metadata'yı elinizde olduğunda gönderin. Laminar arayüzünden bir trace kimliği kopyalamanıza gerek yoktur.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar, LaminarClient, observe } from '@lmnr-ai/lmnr';
+
+    const client = new LaminarClient();
+
+    // 1. Capture the traceId while the trace is running.
+    const traceId = await observe({ name: 'chat_completion' }, async () => {
+      // ... your work: LLM calls, tool calls, etc. ...
+      return Laminar.getTraceId();
+    });
+
+    // Make sure the trace has finished before pushing metadata to it.
+    await Laminar.flush();
+
+    // 2. Push metadata. Possibly seconds, minutes, or days later.
+    if (traceId) {
+      await client.traces.pushMetadata(traceId, {
+        score: 0.85,
+        reviewer: 'alice',
+        editsMade: 2,
+        needsReview: false,
+      });
+    }
+    ```
+
+    Ayrıca bakın: [`client.traces.pushMetadata(traceId, metadata)`](/tr/sdk/client#ts-client-traces-push-metadata).
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar, LaminarClient, observe
+
+    client = LaminarClient()
+
+    # 1. Capture the trace_id while the trace is running.
+    @observe(name="chat_completion")
+    def chat_completion():
+        # ... your work: LLM calls, tool calls, etc. ...
+        return Laminar.get_trace_id()
+
+    trace_id = chat_completion()
+
+    # Make sure the trace has finished before pushing metadata to it.
+    Laminar.flush()
+
+    # 2. Push metadata. Possibly seconds, minutes, or days later.
+    if trace_id:
+        client.traces.push_metadata(
+            trace_id,
+            {
+                "score": 0.85,
+                "reviewer": "alice",
+                "edits_made": 2,
+                "needs_review": False,
+            },
+        )
+    ```
+
+    Ayrıca bakın: [`client.traces.push_metadata(trace_id, metadata)`](/tr/sdk/client#py-client-traces-push-metadata).
+  </Tab>
+</Tabs>
+
+Tipik bir akış: bir kullanıcı özgün istek çalıştıktan çok sonra uygulamanız üzerinden geri bildirim gönderir, bir arka uç işi yanıtları gece boyunca puanlar, bir değerlendirici hattı bir grup çalıştırmayı notlandırır ve sonuçları trace başına geri yazar. Her durumda trace çalışırken trace kimliğini sakladınız ve puanı elinizde olduğunda geri gönderirsiniz.
+
+`pushMetadata`, yamayı trace'in mevcut metadata'sına sığ birleştirir: geçirdiğiniz üst düzey anahtarlar mevcut olanların üzerine yazar, geçirmediğiniz anahtarlara dokunulmaz. Daha fazla alan eklemek veya değiştirmek için daha sonra yeniden çağırın.
+
+<Note>
+`Laminar.getTraceId()` / `Laminar.get_trace_id()` çağrısını bir span bağlamının *içinde* yapın. Dışında `null` / `None` döner. Trace kimliğini bir `observe(...)` bloğunun en üstünde okumak kanonik yerdir: o noktada trace vardır ve onu bloktan döndürebilirsiniz.
+</Note>
+
+<Note>
+Yama uygulanmadan önce trace'in projenizde zaten var olması gerekir. Kısa ömürlü betikler için metadata göndermeden önce `await Laminar.flush()` (TypeScript) veya `Laminar.flush()` (Python) çağırın. Yama işlendiği anda trace bulunamazsa (genellikle henüz boşaltılmadığı için) çağrı bir uyarı kaydeder ve hata fırlatmadan döner.
+</Note>
+
+## Tel biçimi
+
+SDK olmadan, kök span üzerinde metadata anahtarı başına bir OTel özniteliği ayarlayın:
+
+```text
+lmnr.association.properties.metadata.<key> = <primitive or JSON-stringified value>
+```
+
+İlkel değerler (dize, sayı, boolean, bunların dizileri) olduğu gibi geçer; karmaşık değerler `JSON.stringify` edilmelidir. Laminar'ın okuduğu diğer anahtarlar için tam [Span öznitelik başvurusuna](/tr/tracing/structure/span-attribute-reference) bakın.
+
+SDK olmadan bitmiş bir trace'e metadata eklemek için `{ "traceId": "<uuid>", "metadata": { ... } }` ile `POST /v1/traces/metadata` gönderin ve proje API anahtarınızı Bearer jetonu olarak kullanın. Sunucu yamayı trace'in mevcut metadata'sına sığ birleştirir.
+
+## Notlar
+
+- Trace sırasında ayarlanan metadata, span'ler geldikçe birleştirilir. Birden fazla span aynı anahtarı ayarlarsa **işlenen son span kazanır** (sıra garanti edilmez); bu yüzden bir trace hâlâ alınırken değerler değişebilir.
+- Her metadata anahtarını trace başına tek bir yerde (ideal olarak kök span) ayarlayın ve iç içe `observe(...)` çağrılarında veya AI SDK telemetrisinde yinelenen anahtarlardan kaçının.
+- `pushMetadata` yalnızca trace bittikten sonra çalışır ve trace'in zaten sahip olduğu metadata ile belirlenimci olarak birleşir.
+- Metadata'yı JSON olarak serileştirilebilir tutun ve hassas veriden kaçının.
+
+## Metadata'ya göre filtreleme
+
+Laminar arayüzünde metadata filtreleri şu anda **tam anahtar-değer çiftlerini** eşleştirir (örneğin `region=us-west`).
+
+<Note>
+Bir trace çalışırken sonuçlarda görünüp bittikten sonra kayboluyorsa, aynı metadata anahtarının birden fazla span tarafından ayarlanıp ayarlanmadığını kontrol edin. Metadata alma sırasında birleştirildiği için nihai değer daha fazla span geldikçe değişebilir; bu da bir trace'in bir filtreyle eşleşip eşleşmediğini tersine çevirebilir.
+</Note>
+
+## Metadata ve etiketler
+
+| | Metadata | Etiketler |
+|---|---|---|
+| Kapsam | Trace'in tamamı | Tek tek span'ler |
+| Biçim | Anahtar-değer çiftleri | Dize etiketleri |
+| En uygun olduğu yer | Ortam, kohort, istek bağlamı, sonradan eklenen puanlar | Kategorizasyon, inceleme etiketleri |
+| Sonradan ekleme | `client.traces.pushMetadata` | [`client.tags.tag`](/tr/tracing/structure/tags) |
+
+## En iyi uygulamalar
+
+- Tutarlı anahtarlar kullanın (`environment`, `region`, `feature_flag`).
+- prod/staging/dev için `environment` kullanın; paylaşılan bir projede geliştirme trace'lerini ayırmak için `developer` veya `source` gibi düşük kardinaliteli bir anahtar ekleyin.
+- Veri ile trace'in elle arama olmadan bağlı kalması için trace kimliğini, sonradan sinyal üretecek işin yanında saklayın.
+- Hafif ve JSON olarak serileştirilebilir tutun.
+- Hassas veriden kaçının (kişisel veri yok).

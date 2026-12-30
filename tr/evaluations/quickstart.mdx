@@ -1,0 +1,270 @@
+---
+title: LLM değerlendirmeleri hızlı başlangıç
+sidebarTitle: Hızlı başlangıç
+---
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+Bu hızlı başlangıçta küçük bir değerlendirme yazacak, çalıştıracak ve sonuçları Laminar'da okuyacaksınız. Örnek, bir LLM'den bir ülkenin başkentini ister ve her yanıtı doğruluk ve kısalık açısından puanlar.
+
+## Ön koşullar
+
+<GetProjectApiKey />
+
+SDK'yı kurun ve API anahtarınızı ayarlayın:
+
+<Tabs>
+<Tab title="TypeScript">
+```bash
+npm install @lmnr-ai/lmnr openai
+export LMNR_PROJECT_API_KEY=<YOUR_PROJECT_API_KEY>
+```
+</Tab>
+<Tab title="Python">
+<CodeGroup>
+```bash uv
+uv add lmnr openai
+export LMNR_PROJECT_API_KEY=<YOUR_PROJECT_API_KEY>
+```
+```bash pip
+pip install lmnr openai
+export LMNR_PROJECT_API_KEY=<YOUR_PROJECT_API_KEY>
+```
+</CodeGroup>
+</Tab>
+</Tabs>
+
+## Değerlendirmeyi yazın
+
+Aşağıdaki dosya bir değerlendirmenin dört parçasının tümünü içerir: bir veri noktası listesi, LLM'yi çağıran bir executor, iki değerlendirici (biri doğruluk, biri çıktı uzunluğu için) ve daha sonra bulabilmeniz için bir ad.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript capitals-eval.ts
+import { evaluate } from '@lmnr-ai/lmnr';
+import { OpenAI } from 'openai';
+
+const openai = new OpenAI();
+
+const capitalOfCountry = async (data: { country: string }) => {
+  const response = await openai.chat.completions.create({
+    model: 'gpt-5-mini',
+    messages: [
+      {
+        role: 'user',
+        content:
+          `What is the capital of ${data.country}? ` +
+          'Answer only with the capital, no other text.',
+      },
+    ],
+  });
+  return response.choices[0].message.content ?? '';
+};
+
+const accuracy = (output: string, target: string) =>
+  output.toLowerCase().includes(target.toLowerCase()) ? 1 : 0;
+
+const lengthOk = (output: string) =>
+  output.length > 0 && output.length < 50 ? 1 : 0;
+
+evaluate({
+  data: [
+    { data: { country: 'France' }, target: 'Paris' },
+    { data: { country: 'Germany' }, target: 'Berlin' },
+    { data: { country: 'Japan' }, target: 'Tokyo' },
+    { data: { country: 'Brazil' }, target: 'Brasília' },
+    { data: { country: 'Australia' }, target: 'Canberra' },
+    { data: { country: 'Canada' }, target: 'Ottawa' },
+  ],
+  executor: capitalOfCountry,
+  evaluators: { accuracy, lengthOk },
+  name: 'Capitals v1 (gpt-5-mini)',
+  groupName: 'capitals',
+  config: {
+    instrumentModules: { OpenAI },
+  },
+});
+```
+
+<Note>
+Laminar'ın OpenAI istemcisini enstrümante etmesi için `instrumentModules` geçirin. Bu olmadan LLM çağrıları yine çalışır, ancak executor trace'inde span olarak görünmez.
+</Note>
+</Tab>
+<Tab title="Python">
+```python capitals_eval.py
+from lmnr import evaluate
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def capital_of_country(data: dict) -> str:
+    response = client.chat.completions.create(
+        model="gpt-5-mini",
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"What is the capital of {data['country']}? "
+                    "Answer only with the capital, no other text."
+                ),
+            }
+        ],
+    )
+    return response.choices[0].message.content or ""
+
+
+def accuracy(output: str, target: str) -> int:
+    return 1 if target.lower() in output.lower() else 0
+
+
+def length_ok(output: str, *_args, **_kwargs) -> int:
+    return 1 if 0 < len(output) < 50 else 0
+
+
+evaluate(
+    data=[
+        {"data": {"country": "France"}, "target": "Paris"},
+        {"data": {"country": "Germany"}, "target": "Berlin"},
+        {"data": {"country": "Japan"}, "target": "Tokyo"},
+        {"data": {"country": "Brazil"}, "target": "Brasília"},
+        {"data": {"country": "Australia"}, "target": "Canberra"},
+        {"data": {"country": "Canada"}, "target": "Ottawa"},
+    ],
+    executor=capital_of_country,
+    evaluators={
+        "accuracy": accuracy,
+        "length_ok": length_ok,
+    },
+    name="Capitals v1 (gpt-5-mini)",
+    group_name="capitals",
+)
+```
+</Tab>
+</Tabs>
+
+Belirtmeye değer birkaç nokta:
+
+- Executor'ın `data` üzerindeki türü, her veri noktasının `data` alanının biçimiyle eşleşir. Değerlendiriciler executor'ın dönüş değerini ilk argüman, `target` değerini ikinci argüman olarak alır.
+- Değerlendiriciler bir sayı döndürür. Bir değerlendirici birden fazla puan boyutu üretiyorsa bir dict de döndürebilirsiniz (örneğin `{ "precision": 0.9, "recall": 0.8 }`).
+- `groupName` / `group_name` ilişkili çalıştırmaları birbirine bağlar. Laminar'ın [çalıştırmaları karşılaştırabilmesi](/tr/evaluations/comparing-runs) ve bir ilerleme grafiği çizebilmesi için bunu prompt ve model değişiklikleri boyunca kararlı tutun.
+- `Laminar.initialize()` gerekmez. `evaluate()` ilk çağrıda Laminar'ı başlatır.
+
+## Çalıştırın
+
+İki seçeneğiniz vardır. İş akışınıza uyanı seçin.
+
+### Betik olarak
+
+<Tabs>
+<Tab title="TypeScript">
+```bash
+npx tsx capitals-eval.ts
+```
+</Tab>
+<Tab title="Python">
+```bash
+python capitals_eval.py
+```
+</Tab>
+</Tabs>
+
+### CLI üzerinden
+
+CLI, bir `evals/` dizinindeki değerlendirme dosyalarını keşfeder ve hepsini tek geçişte çalıştırır. Bunu CI'da veya bir paket çalıştırmak istediğinizde kullanın.
+
+<Tabs>
+<Tab title="TypeScript">
+`evals/` altındaki `*.eval.ts` veya `*.eval.js` adlı dosyalar otomatik olarak alınır:
+
+```
+project/
+├─ src/
+└─ evals/
+   ├─ capitals.eval.ts
+   └─ tone.eval.ts
+```
+
+```bash
+npx lmnr eval              # runs every *.eval.{ts,js} under evals/
+npx lmnr eval capitals-eval.ts   # runs a single file
+```
+</Tab>
+<Tab title="Python">
+`evals/` altındaki `eval_*.py` veya `*_eval.py` adlı dosyalar otomatik olarak alınır:
+
+```
+project/
+├─ src/
+└─ evals/
+   ├─ capitals_eval.py
+   └─ tone_eval.py
+```
+
+```bash
+lmnr eval                  # runs every eval_*.py or *_eval.py under evals/
+lmnr eval capitals_eval.py # runs a single file
+```
+</Tab>
+</Tabs>
+
+Çalıştırma bittiğinde SDK, Laminar'daki değerlendirme sayfasına bir bağlantı yazdırır.
+
+## Sonuçları okuyun
+
+Her veri noktası bir trace olur. Her trace, değerlendirici başına bir puan alır.
+
+Değerlendirme sayfası bölünmüş bir görünümdür: solda veri noktası tablosu, sağda seçili satırın trace'i. Çalıştırmanın toplamını görmek için sol üstteki açılır menüden bir puan boyutu seçin; ikili olmayan puanlar için yanında bir toplama seçici görünür (varsayılan Average; Sum, Min, Max, Median ve yüzdelikler). Trace'in üstündeki puan çipleri, seçili veri noktasının her puanını gösterir.
+
+<Frame caption="Bir değerlendirme çalıştırması: solda değerlendirici başına bir puan içeren veri noktası tablosu, sağda seçili veri noktasının trace'i. Transcript; girdiyi, executor span'ini, model çağrısını ve her iki değerlendirici puanını gösterir">
+  <img src="/images/evaluations/eval-detail.png" alt="accuracy ve length_ok üzerinde 1 puan alan altı veri noktası ve seçili veri noktasının trace'inde executor'ı, model span'ini ve değerlendirici puanlarını gösteren bir transcript görünümü içeren değerlendirme ayrıntı sayfası" />
+</Frame>
+
+## Bir şeyi değiştirin ve yeniden çalıştırın
+
+`groupName` değerini aynı tutun ve test etmek istediğiniz şeyi değiştirin. İkinci çalıştırma aynı gruba düşer ve Laminar her puan boyutunun zaman içindeki ortalamasını grafiğe döker.
+
+Örneğin, modelin tam bir açıklayıcı cümle döndürmesi için prompt'u değiştirin:
+
+```python
+"content": (
+    f"What is the capital of {data['country']}? "
+    "Answer in ONE sentence explaining a fun fact."
+),
+```
+
+Yeniden çalıştırın. Çıktı artık 50 karakterden uzun olduğu için `length_ok` her veri noktasında 1.0 değerinden 0.0 değerine düşerken `accuracy` 1.0 değerinde kalır. Bu, üretimden önce yakaladığınız bir gerilemedir.
+
+<Frame caption="Üç çalıştırmadan sonra capitals grubu. length_ok, v1 ve v2'de 1.0 değerinden v3'te (konuşkan prompt) 0.0 değerine iner; accuracy sabit kalır">
+  <img src="/images/evaluations/eval-list.png" alt="Kenar çubuğunda capitals grubu seçili değerlendirmeler sayfası ve en son çalıştırmada length_ok değerinin sıfıra düştüğünü gösteren ilerleme grafiği" />
+</Frame>
+
+Yan yana farklar ve veri noktası başına farklar için [Çalıştırmaları karşılaştırma](/tr/evaluations/comparing-runs) sayfasına bakın.
+
+## Özel sütunlar ekleyin
+
+Değerlendirme sonuçları tablosunda, SQL'den hesaplanmış bir sütun oluşturmak için **Columns → Create column with SQL** seçeneğine tıklayın. Bu, değerlendirme kodunuzu değiştirmeden `metadata`, `data`, `target` veya `scores` içinden alan çekmek için kullanışlıdır.
+
+Örnek: JSON metadata'dan bir model adı çıkarın:
+
+```sql
+simpleJSONExtractString(simpleJSONExtractRaw(metadata, 'llm'), 'model')
+```
+
+Sütuna bir ad verin, bir veri türü seçin (**String** veya **Number**) ve **Add** düğmesine tıklayın. İfade, `evaluation_datapoints` üzerinde satır başına çalışır. Daha fazla JSON ayrıştırma fonksiyonu için [SQL editor](/tr/platform/sql-editor) sayfasına bakın.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Kavramlar" href="/tr/evaluations/concepts" icon="boxes">
+    Executor, değerlendirici, veri noktası ve grup modeli ayrıntılı olarak.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Çalıştırmaları gruplayın, ilerleme grafiğini okuyun, yan yana fark alın.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/evaluations/datasets" icon="database">
+    `evaluate()` çağrısını sabit kodlanmış bir liste yerine bir Laminar veri kümesine yönlendirin.
+  </Card>
+  <Card title="Manuel API" href="/tr/evaluations/manual-evaluation" icon="wrench">
+    `evaluate()` fazla kısıtlayıcı kaldığında pipeline'lar için daha düşük seviyeli denetim.
+  </Card>
+</CardGroup>

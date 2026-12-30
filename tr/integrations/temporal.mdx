@@ -1,0 +1,633 @@
+---
+title: Temporal gözlemlenebilirliği
+sidebarTitle: Temporal
+description: "TypeScript ve Python'da Temporal workflow'ları olarak çalışan AI ajanlarını izleyin: istemci, workflow ve her activity boyunca tek bir trace."
+---
+
+## Genel bakış
+
+Laminar, [Temporal](https://temporal.io) workflow'ları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. İstemcisi, workflow'u ve activity'leri ayrı süreçlerde çalışsa bile bir workflow çalıştırmasını tek bir trace olarak izleyin, ayıklayın ve izlemeye alın. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+Temporal bir uygulamayı süreçlere böler: bir istemci workflow'ları başlatır, bir worker workflow fonksiyonlarını ve bunların activity'lerini çalıştırır ve workflow'lar activity'lere, alt workflow'lara, sinyallere ve güncellemelere yayılabilir. Laminar, trace bağlamını Temporal başlıkları üzerinden yayar; böylece istemci tarafındaki workflow çağrısı, worker tarafındaki workflow ve zamanladığı her activity, birbirinden kopuk span'lere dağılmak yerine tek bir trace altında toplanır. Python'da bu tamamen otomatiktir; TypeScript'te bir interceptor kümesi kaydedersiniz.
+
+Laminar'ın kaydettikleri:
+
+- Her workflow'un yaşam döngüsü için istemci tarafında bir span (başlangıçtan sonuca, iptale veya sonlandırmaya kadar).
+- Worker üzerinde her activity çalıştırması için, activity türüne göre adlandırılmış, argümanları ve dönüş değeriyle birlikte bir span.
+- Bir activity içindeki LLM çağrıları, araç çağrıları veya elle oluşturulan span'ler; o activity'nin altında iç içe.
+- Bir workflow içinden zamanlanan activity'lere, alt workflow'lara ve `continueAsNew` çağrılarına iletilen trace bağlamı.
+
+## Bağlantıların nasıl bir araya geldiği
+
+Temporal, istemciyi ve worker'ı ayrı giriş noktaları olarak çalıştırır. Ne kadarını bağlayacağınız dile bağlıdır.
+
+<Tabs>
+<Tab title="TypeScript">
+
+Her süreçte Laminar'ı başlatır ve interceptor'ları kaydedersiniz:
+
+- **İstemci süreci**: workflow çalıştırmalarının bir span içinde sarmalanması için Laminar'ı `@temporalio/client` modülüyle başlatın, ardından workflow, activity ve schedule istemci interceptor'larını kaydedin. Bunlar etkin trace bağlamını Temporal başlıklarına enjekte eder.
+- **Worker süreci**: Laminar'ı `disableBatch: true` ile başlatın, activity interceptor'ını kaydedin (başlıkları okur ve her activity'yi bir span içinde sarmalar) ve workflow interceptor modülünü kaydedin (trace bağlamını çalışan bir workflow'dan zamanladığı her şeye iletir).
+
+Workflow interceptor'ı özeldir: Temporal, workflow kodunu deterministik bir V8 sandbox'ına derler; bu yüzden interceptor, Temporal'ın ayrı olarak paketlediği bağımsız bir modül olmak zorundadır. Bir örnek geçirmek yerine yola göre kaydedersiniz.
+
+</Tab>
+<Tab title="Python">
+
+Bağlanacak bir şey yoktur. `temporalio` içe aktarılabiliyorsa `Laminar.initialize()` Temporal'ı otomatik olarak enstrümante eder: istemci, activity ve workflow yollarını kapsayan tek bir interceptor enjekte etmek için `Client` oluşturmayı yamalar. Temporal worker, istemci interceptor'larını otomatik olarak devralır; bu yüzden her süreçte Laminar'ı başlatmanız yeterlidir. `Laminar.initialize()` çağrısını istemci giriş noktasında bir kez ve worker giriş noktasında bir kez yapın, `Client`'ı her zamanki gibi oluşturun; workflow çalıştırması, activity'leri ve içlerindeki LLM çağrıları tek bir trace altında toplanır.
+
+</Tab>
+</Tabs>
+
+## Başlarken
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Yükleyin">
+
+`@lmnr-ai/lmnr` sürümünün `0.8.28` veya daha yeni olduğundan emin olun:
+
+```bash
+npm install @lmnr-ai/lmnr@latest @temporalio/client @temporalio/worker @temporalio/workflow @temporalio/activity ai @ai-sdk/openai
+# or
+pnpm add @lmnr-ai/lmnr@latest @temporalio/client @temporalio/worker @temporalio/workflow @temporalio/activity ai @ai-sdk/openai
+```
+
+`ai` ve `@ai-sdk/openai` paketleri yalnızca aşağıdaki örnek activity içindir; bunları activity'lerinizin gerçekten çağırdığı paketlerle değiştirin.
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+```
+
+</Step>
+<Step title="Workflow interceptor modülünü tanımlayın">
+
+Laminar SDK, hazır bir workflow interceptor giriş noktası sunar. Temporal'ın bunu workflow sandbox'ına paketleyebilmesi için `require.resolve` ile yola göre referans verin:
+
+```typescript
+require.resolve('@lmnr-ai/lmnr/temporal-workflow-interceptors')
+```
+
+Bu yolu aşağıdaki worker kurulumunda geçirirsiniz. Worker'ınız önceden oluşturulmuş bir workflow paketi kullanıyorsa veya interceptor'ı kendi deponuzda tutmayı tercih ediyorsanız [Workflow interceptor bileşenini kendi dosyanızda tutun](#workflow-interceptor-bileşenini-kendi-dosyanızda-tutun-typescript) bölümüne bakın.
+
+</Step>
+<Step title="Worker'ı kurun">
+
+Laminar'ı `disableBatch: true` ile başlatın, activity interceptor fabrikasını kaydedin ve workflow interceptor modülünü yola göre kaydedin:
+
+```typescript worker.ts {2,5-7,14-19}
+import { Worker } from '@temporalio/worker';
+import { Laminar, LaminarTemporalInterceptors } from '@lmnr-ai/lmnr';
+import * as activities from './activities';
+
+Laminar.initialize({
+  disableBatch: true,
+});
+
+async function run() {
+  const worker = await Worker.create({
+    workflowsPath: require.resolve('./workflows'),
+    activities,
+    taskQueue: 'summary-queue',
+    interceptors: {
+      activity: [LaminarTemporalInterceptors.ActivityInterceptorFactory()],
+      workflowModules: [
+        require.resolve('@lmnr-ai/lmnr/temporal-workflow-interceptors'),
+      ],
+    },
+  });
+  await worker.run();
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+```
+
+<Warning>
+Worker'da `disableBatch: true` ayarlayın. Worker kısa ömürlü activity çalıştırmaları başlatır ve varsayılan toplu span işlemcisiyle bir activity içinde oluşturulan iç span'ler, gönderilmeden önce düşebilir.
+</Warning>
+
+</Step>
+<Step title="İstemciyi kurun">
+
+`@temporalio/client` modülünü bir ad alanı olarak içe aktarın ve her workflow çalıştırmasının bir span içinde sarmalanması için `Laminar.initialize` çağrısına geçirin. Ardından workflow, activity ve schedule istemci interceptor'larını kaydedin:
+
+```typescript client.ts {2-3,6-9,15-19,22,29,31}
+import { Connection, Client } from '@temporalio/client';
+import * as client from '@temporalio/client';
+import { Laminar, LaminarTemporalInterceptors, observe } from '@lmnr-ai/lmnr';
+import { summaryWorkflow } from './workflows';
+
+Laminar.initialize({
+  instrumentModules: { temporal: { client } },
+  disableBatch: true,
+});
+
+async function run() {
+  const connection = await Connection.connect();
+  const temporalClient = new Client({
+    connection,
+    interceptors: {
+      workflow: [new LaminarTemporalInterceptors.WorkflowClientInterceptor()],
+      activity: [new LaminarTemporalInterceptors.ActivityClientInterceptor()],
+      schedule: [new LaminarTemporalInterceptors.ScheduleClientInterceptor()],
+    },
+  });
+
+  await observe({ name: 'run-summary' }, async () => {
+    const result = await temporalClient.workflow.execute(summaryWorkflow, {
+      taskQueue: 'summary-queue',
+      workflowId: `summary-${Date.now()}`,
+      args: ['distributed tracing for Temporal workflows'],
+    });
+    console.log('Workflow result:', result);
+  });
+
+  await Laminar.shutdown();
+  await connection.close();
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+```
+
+`execute` çağrısını `observe()` ile sarmak isteğe bağlıdır ancak önerilir: tüm çalıştırmanın UI'da kolayca bulunması için bir kök span oluşturur. Bu olmadan workflow yaşam döngüsü span'i kök olur.
+
+<Note>
+`@temporalio/client` modülünü `instrumentModules: { temporal: { client } }` ile geçirin. Laminar'ın her workflow çalıştırmasını (başlangıçtan sonuca) bir span içinde sarmalamasını sağlayan budur; worker tarafındaki workflow ve activity'ler bu üst span'in altında iç içe geçer. Üç istemci interceptor'ı da o span'in bağlamını Temporal başlıklarına enjekte eder.
+</Note>
+
+</Step>
+<Step title="Workflow'ları ve activity'leri her zamanki gibi yazın">
+
+Activity'ler worker üzerinde sıradan fonksiyonlar olarak çalışır; bu yüzden içlerindeki otomatik enstrümante edilmiş her SDK çağrısı veya `observe()` span'i yakalanır ve activity span'inin altında iç içe geçer:
+
+```typescript activities.ts {3,10-13}
+import { openai } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+import { observe, getTracer } from '@lmnr-ai/lmnr';
+
+export async function summarizeTopic(topic: string): Promise<string> {
+  const { text } = await generateText({
+    model: openai('gpt-5-mini'),
+    system: 'You are a concise technical writer.',
+    prompt: `Write a two-sentence summary of: ${topic}`,
+    experimental_telemetry: {
+      isEnabled: true,
+      tracer: getTracer(),
+    },
+  });
+  return text;
+}
+
+export async function countWords(text: string): Promise<number> {
+  return observe({ name: 'count_words', spanType: 'TOOL', input: { text } }, () =>
+    text.trim().split(/\s+/).filter(Boolean).length,
+  );
+}
+```
+
+```typescript workflows.ts
+import { proxyActivities } from '@temporalio/workflow';
+import type * as activities from './activities';
+
+const { summarizeTopic, countWords } = proxyActivities<typeof activities>({
+  startToCloseTimeout: '1 minute',
+});
+
+export async function summaryWorkflow(topic: string): Promise<{
+  summary: string;
+  wordCount: number;
+}> {
+  const summary = await summarizeTopic(topic);
+  const wordCount = await countWords(summary);
+  return { summary, wordCount };
+}
+```
+
+<Warning>
+Bir workflow fonksiyonunun içinde `observe()` veya `Laminar.startSpan()` çağırmayın. Workflow kodu Temporal'ın deterministik V8 sandbox'ında çalışır; burada `crypto.randomUUID()` ve gerçek zaman damgaları kullanılamaz, bu yüzden span oluşturma hata fırlatır. Enstrümantasyonu activity'lerin içinde (bunlar normal Node fonksiyonları olarak çalışır) ve istemcide yapın; bağlam yayılımını sizin için workflow interceptor'ı üstlenir.
+</Warning>
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Yükleyin">
+
+`lmnr` sürümünün `0.7.53` veya daha yeni olduğundan emin olun:
+
+<CodeGroup>
+```bash uv
+uv add lmnr temporalio openai
+```
+```bash pip
+pip install -U lmnr temporalio openai
+```
+</CodeGroup>
+
+`openai` paketi yalnızca aşağıdaki örnek activity içindir; bunu activity'lerinizin gerçekten çağırdığı paketle değiştirin.
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export OPENAI_API_KEY=your-openai-api-key
+```
+
+</Step>
+<Step title="Worker'da Laminar'ı başlatın">
+
+Worker bağlanmadan önce `Laminar.initialize()` çağırın. `temporalio` içe aktarılabiliyorsa Temporal'ı otomatik olarak enstrümante eder: her activity çalıştırması bir span içinde sarmalanır ve içindeki her LLM çağrısı onun altında iç içe geçer. Bir activity içinde oluşturulan kısa ömürlü span'lerin activity çalıştırması bitmeden gönderilmesi için `disable_batch=True` geçirin.
+
+```python worker.py {4,7}
+import asyncio
+
+from temporalio.client import Client
+from lmnr import Laminar
+from temporalio.worker import Worker
+
+Laminar.initialize(disable_batch=True)
+
+import activities
+from workflows import SummaryWorkflow
+
+
+async def main():
+    client = await Client.connect("localhost:7233")
+    worker = Worker(
+        client,
+        task_queue="summary-queue",
+        workflows=[SummaryWorkflow],
+        activities=[activities.summarize_topic, activities.count_words],
+    )
+    await worker.run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+<Warning>
+Worker'da `disable_batch=True` ayarlayın. Worker kısa ömürlü activity çalıştırmaları başlatır ve varsayılan toplu span işlemcisiyle bir activity içinde oluşturulan iç span'ler, gönderilmeden önce düşebilir.
+</Warning>
+
+</Step>
+<Step title="İstemcide Laminar'ı başlatın">
+
+Laminar'ı istemci sürecinde de başlatın, ardından workflow'ları her zamanki gibi başlatın. Çağrıyı bir span içinde sarmak isteğe bağlıdır ancak önerilir: tüm çalıştırmanın kolayca bulunması için bir kök span oluşturur.
+
+```python client.py {4,6,14,23}
+import asyncio
+
+from temporalio.client import Client
+from lmnr import Laminar
+
+Laminar.initialize()
+
+from workflows import SummaryWorkflow
+
+
+async def main():
+    client = await Client.connect("localhost:7233")
+
+    with Laminar.start_as_current_span(name="run-summary"):
+        result = await client.execute_workflow(
+            SummaryWorkflow.run,
+            "distributed tracing for Temporal workflows",
+            id=f"summary-{asyncio.get_event_loop().time()}",
+            task_queue="summary-queue",
+        )
+        print("Workflow result:", result)
+
+    Laminar.shutdown()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+</Step>
+<Step title="Workflow'ları ve activity'leri her zamanki gibi yazın">
+
+Activity'ler worker üzerinde sıradan fonksiyonlar olarak çalışır; bu yüzden içlerindeki otomatik enstrümante edilmiş her SDK çağrısı veya elle oluşturulan span yakalanır ve activity span'inin altında iç içe geçer. Elle oluşturulan bir span'i `span_type="TOOL"` ile işaretleyin (bkz. [span türleri](/tr/tracing/structure/span-types)); böylece transcript görünümünde görünür:
+
+```python activities.py {3,22-24}
+from temporalio import activity
+from openai import OpenAI
+from lmnr import Laminar
+
+openai = OpenAI()
+
+
+@activity.defn
+async def summarize_topic(topic: str) -> str:
+    response = openai.chat.completions.create(
+        model="gpt-5-mini",
+        messages=[
+            {"role": "system", "content": "You are a concise technical writer."},
+            {"role": "user", "content": f"Write a two-sentence summary of: {topic}"},
+        ],
+    )
+    return response.choices[0].message.content or ""
+
+
+@activity.defn
+async def count_words(text: str) -> int:
+    with Laminar.start_as_current_span(
+        name="count_words", span_type="TOOL", input={"text": text}
+    ):
+        return len([w for w in text.split() if w])
+```
+
+```python workflows.py
+from datetime import timedelta
+
+from temporalio import workflow
+
+with workflow.unsafe.imports_passed_through():
+    from activities import count_words, summarize_topic
+
+
+@workflow.defn
+class SummaryWorkflow:
+    @workflow.run
+    async def run(self, topic: str) -> dict:
+        summary = await workflow.execute_activity(
+            summarize_topic,
+            topic,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+        word_count = await workflow.execute_activity(
+            count_words,
+            summary,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+        return {"summary": summary, "word_count": word_count}
+```
+
+<Warning>
+Bir workflow fonksiyonunun içinde `observe()` veya `Laminar.start_span()` çağırmayın. Workflow kodu Temporal'ın deterministik sandbox'ında çalışır; burada `uuid.uuid4()` ve duvar saati kullanılamaz, bu yüzden span oluşturma hata fırlatır. Enstrümantasyonu activity'lerin içinde (bunlar normal Python fonksiyonları olarak çalışır) ve istemcide yapın; Laminar trace bağlamını sizin için workflow'a ve oradan activity'lerine iletir.
+</Warning>
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+## Trace'te ne olduğunu görün
+
+Trace'i Laminar'da açın ve transcript görünümüne inersiniz: workflow'un LLM çağrısı, prompt, modelin yanıtı ve `count_words` araç çağrısı satır içi olacak şekilde bir konuşma gibi okunur. Span ağacı çalıştırmanın şeklini söyler; transcript ise gerçekte ne olduğunu söyler.
+
+<Frame caption="Bir Temporal workflow çalıştırmasının transcript görünümü. summarizeTopic activity'sinin LLM çağrısı ve count_words araç çağrısı satır içi gösterilir; LLM span'inde token sayıları ve maliyet yer alır.">
+<img src="/images/traces/temporal.png" alt="Laminar'da Temporal workflow trace'i, transcript görünümü" />
+</Frame>
+
+Üretim workflow'ları nadiren iki düzgün activity'yi art arda çalıştırır. Birçok activity, alt workflow ve sinyal boyunca yayılırlar; her biri kendi sürecinde çalışır. Basit bir kurulum bunları elle ilişkilendirmeniz gereken bir yığın kopuk trace'e dağıtır. Laminar bu ilişkilendirmeyi sizin için yapar: trace bağlamını Temporal başlıkları üzerinden yayar; böylece istemci tarafındaki `run-summary` kökü, workflow yaşam döngüsü span'i, her activity ve içlerindeki LLM ve araç span'leri, activity'ler ne kadar kopuk olursa olsun **ek kurulum olmadan tek bir trace** içinde toplanır. Aşağıdaki ağaç görünümü, bu tek birleştirilmiş hiyerarşiyi okumayı kolaylaştırır.
+
+<Frame caption="Aynı çalıştırmanın ağaç görünümü: run-summary, summaryWorkflow yaşam döngüsü span'ini sarar; summarizeTopic, gpt-5-mini LLM span'ini iç içe alır; countWords ise count_words araç span'ini iç içe alır. Hepsi Temporal başlıkları üzerinden süreçler arasında birleştirilir.">
+<img src="/images/traces/temporal-tree.png" alt="Laminar'da Temporal workflow trace'i, süreçler arası span iç içeliğini gösteren ağaç görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Activity span'lerinin ne kaydedeceğini kontrol edin
+
+Bu üç seçenek activity span'lerini kontrol eder ve hepsinin varsayılanı `true`'dur. Bunları worker'daki `Laminar.initialize()` içinde ayarlayın:
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript worker.ts
+    Laminar.initialize({
+      disableBatch: true,
+      instrumentOptions: {
+        temporal: {
+          createActivitySpan: true,
+          recordActivityArgs: false,
+          recordActivityOutput: true,
+        },
+      },
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python worker.py
+    Laminar.initialize(
+        disable_batch=True,
+        instrument_options={
+            "temporal": {
+                "create_activity_span": True,
+                "record_activity_args": False,
+                "record_activity_output": True,
+            },
+        },
+    )
+    ```
+  </Tab>
+</Tabs>
+
+- `createActivitySpan` / `create_activity_span`: her activity çalıştırmasını, activity türüne göre adlandırılmış bir span içinde sarmalar. Sarmalayıcı span'i atlamak için `false` yapın. Activity yine de yayılan trace bağlamında çalışır; böylece kendi span'leriniz ve içindeki LLM çağrıları workflow'un trace'inde kalır.
+- `recordActivityArgs` / `record_activity_args`: activity'nin argümanlarını span girdisi olarak kaydeder. Büyük veya hassas argümanları dışarıda bırakmak için `false` yapın.
+- `recordActivityOutput` / `record_activity_output`: activity'nin dönüş değerini span çıktısı olarak kaydeder. Büyük veya hassas sonuçları dışarıda bırakmak için `false` yapın.
+
+`createActivitySpan` değeri `false` olduğunda `recordActivityArgs` ve `recordActivityOutput` yok sayılır. Her seçeneğin bir ortam değişkeni de vardır, örneğin `LMNR_TEMPORAL_RECORD_ACTIVITY_ARGS=false`.
+
+TypeScript'te aynı üç seçenek hâlâ `ActivityInterceptorFactory({ ... })` ve `instrumentModules.temporal` tarafından kabul edilir. Bir seçenek hem orada hem de `instrumentOptions` içinde ayarlanmışsa `instrumentOptions` değeri kullanılır.
+
+Üç istemci interceptor'ı, Temporal'ın üç istemci yüzeyine karşılık gelir:
+
+- `WorkflowClientInterceptor`: workflow başlatma, sinyal, sorgu, güncelleme, sonlandırma ve describe çağrılarında trace bağlamını enjekte eder.
+- `ActivityClientInterceptor`: bağımsız activity istemci çağrılarında trace bağlamını enjekte eder. Bağımsız activity'ler Temporal'da deneyseldir, bu yüzden bu interceptor elinden geleni yapar.
+- `ScheduleClientInterceptor`: kaydedilir ancak bilinçli olarak hiçbir şey yapmaz. Bir Schedule, saklanan workflow başlatma eylemi her tetiklenen çalıştırmada yeniden oynatılan, sunucu tarafında uzun ömürlü bir nesnedir; bu yüzden oluşturma anında etkin span'i enjekte etmek, gelecekteki her çalıştırmayı çoktan ölmüş tek bir trace'e bağlardı. Tetiklenen her çalıştırma bunun yerine kendi kök trace'ini başlatır.
+
+## Workflow interceptor bileşenini kendi dosyanızda tutun (TypeScript)
+
+`require.resolve('@lmnr-ai/lmnr/temporal-workflow-interceptors')` yolu çoğu kurulum için işe yarar. İki durum, interceptor'ı kendi deponuza kopyalayıp göreli bir yol geçirmenizi gerektirir:
+
+- Paketleyiciniz veya monorepo düzeniniz, workflow paketi içinde paket giriş noktasını çözümleyemiyor.
+- Workflow'ları `bundleWorkflowCode` ile önceden oluşturulmuş bir paketle derliyorsunuz (aşağıdaki nota bakın).
+
+Aşağıdaki dosyayı projenize kopyalayın (örneğin `src/laminar-workflow-interceptors.ts`) ve aynı şekilde referans verin: `require.resolve('./laminar-workflow-interceptors')`.
+
+<Accordion title="laminar-workflow-interceptors.ts">
+
+```typescript laminar-workflow-interceptors.ts
+import {
+  AsyncLocalStorage,
+  type Headers,
+  type WorkflowInterceptors,
+} from '@temporalio/workflow';
+
+const LAMINAR_SPAN_CONTEXT_HEADER = 'x-lmnr-span-context';
+const TRACEPARENT_HEADER = 'traceparent';
+
+const hasTraceHeaders = (headers: Headers): boolean =>
+  headers[LAMINAR_SPAN_CONTEXT_HEADER] != null ||
+  headers[TRACEPARENT_HEADER] != null;
+
+let _startHeaders: Headers = {};
+const _handlerHeaders = new AsyncLocalStorage<Headers>();
+const activeHeaders = (): Headers =>
+  _handlerHeaders.getStore() ?? _startHeaders;
+
+export const interceptors = (): WorkflowInterceptors => ({
+  inbound: [
+    {
+      execute: async (input, next) => {
+        _startHeaders = input.headers ?? {};
+        return next(input);
+      },
+      handleSignal: async (input, next) => {
+        const headers = input.headers ?? {};
+        return hasTraceHeaders(headers)
+          ? _handlerHeaders.run(headers, () => next(input))
+          : next(input);
+      },
+      handleUpdate: async (input, next) => {
+        const headers = input.headers ?? {};
+        return hasTraceHeaders(headers)
+          ? _handlerHeaders.run(headers, () => next(input))
+          : next(input);
+      },
+    },
+  ],
+  outbound: [
+    {
+      scheduleActivity: async (input, next) =>
+        next({ ...input, headers: { ...activeHeaders(), ...input.headers } }),
+      scheduleLocalActivity: async (input, next) =>
+        next({ ...input, headers: { ...activeHeaders(), ...input.headers } }),
+      startChildWorkflowExecution: async (input, next) =>
+        next({ ...input, headers: { ...activeHeaders(), ...input.headers } }),
+      continueAsNew: async (input, next) =>
+        next({ ...input, headers: { ...activeHeaders(), ...input.headers } }),
+    },
+  ],
+});
+```
+
+</Accordion>
+
+<Note>
+Worker'ı önceden oluşturulmuş bir `workflowBundle` ile oluşturursanız Temporal, `interceptors.workflowModules` değerini yok sayar; çünkü paket zaten derlenmiştir. Interceptor'ı bunun yerine paketleme zamanında kaydedin:
+
+```typescript
+await bundleWorkflowCode({
+  workflowsPath: require.resolve('./workflows'),
+  workflowInterceptorModules: [
+    require.resolve('@lmnr-ai/lmnr/temporal-workflow-interceptors'),
+  ],
+});
+```
+</Note>
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) ise trace'ler arası soruyu yanıtlar**: *bir activity başarılı olmadan önce ne sıklıkla yeniden denenir, hangi workflow'lar zaman aşımını aşar, model ne zaman boş bir özet döndürür*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşleştirir. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe yayarak doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Buradan her trace'teki olayları [sorgulayın](/tr/platform/sql-editor), [kümeleyin](/tr/signals/clusters) ve [uyarı verin](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Workflow trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve işlem hatlarından programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor, Codex veya MCP uyumlu herhangi bir istemciden sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin hem istemci hem de worker sürecinde ayarlandığını doğrulayın.
+    - **Python**: her iki süreç de `Client` bağlanmadan önce `Laminar.initialize()` çağırmalıdır ve otomatik enstrümantasyonun devreye girmesi için o anda `temporalio` içe aktarılabilir olmalıdır.
+    - **TypeScript**: her iki süreç de `Laminar.initialize()` çağırmalıdır. İstemcinin `instrumentModules: { temporal: { client } }` değerine ihtiyacı vardır; worker'ın `disableBatch: true` değerine ihtiyacı vardır.
+  </Accordion>
+  <Accordion title="Workflow ve activity'ler tek bir trace değil, ayrı trace'ler">
+    - **Python**: her iki süreçte de `Laminar.initialize()` çağrısının `Client.connect()` öncesinde çalıştığından emin olun. Bağlamı yayan interceptor, `Client` oluşturulurken enjekte edilir; bu yüzden sonradan başlatmak onu kaçırır.
+    - **TypeScript**: istemci `WorkflowClientInterceptor` kaydetmeli ve `@temporalio/client` modülünü `instrumentModules: { temporal: { client } }` ile geçirmelidir. Çalıştırmayı üst span içinde saran şey bu modüldür; interceptor o span'i başlıklara enjekte eder. Worker, workflow interceptor modülünü `interceptors.workflowModules` üzerinden kaydetmelidir. Eksikse workflow başlar ancak bağlamını zamanladığı activity'lere hiç iletmez.
+  </Accordion>
+  <Accordion title="Activity span'leri eksik veya boş">
+    - **Python**: worker bağlanmadan önce worker sürecinde `Laminar.initialize(disable_batch=True)` çağrısının çalıştığını doğrulayın. `disable_batch=True` olmadan kısa ömürlü activity çalıştırmaları, toplu span işlemcisi span'lerini göndermeden önce çıkabilir.
+    - **TypeScript**: `Worker.create` içinde `interceptors.activity` altında `ActivityInterceptorFactory()` kaydedin ve worker'da `disableBatch: true` ayarlayın. Kısa ömürlü activity çalıştırmaları, toplu bir span işlemcisi span'lerini göndermeden önce çıkabilir. `createActivitySpan: false` ayarlarsanız activity'ler yalnızca bağlamı geri yükler ve görünmek için kendi `observe()` span'lerinize dayanır.
+  </Accordion>
+  <Accordion title="Workflow başlangıcı uuid veya zaman damgalarında hata fırlatıyor">
+    Bir workflow fonksiyonunun içinde span oluşturuyorsunuz (Python'da `Laminar.start_as_current_span()` / `Laminar.start_span()`, TypeScript'te `observe()` / `Laminar.startSpan()`). Workflow kodu Temporal'ın deterministik sandbox'ında çalışır ve span oluşturamaz. Enstrümantasyonu activity'lere (normal fonksiyonlar) veya istemciye taşıyın.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken örneğinizin temel URL'sini ve portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```typescript
+    Laminar.initialize({
+      baseUrl: 'http://localhost',
+      httpPort: 8000,
+      grpcPort: 8001,
+      disableBatch: true,
+    });
+    ```
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        disable_batch=True,
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="Span türleri" href="/tr/tracing/structure/span-types">
+    Fonksiyonları TOOL veya LLM span'leri olarak işaretleyin; böylece transcript görünümünde görünsünler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="eve" href="/tr/integrations/eve">
+    eve dayanıklı ajanlarını, turlarını ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Vercel AI SDK" href="/tr/integrations/vercel-ai-sdk">
+    Next.js ve Node.js'te `generateText` ve `streamText` çağrılarını izleyin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Pi Durable" href="/tr/integrations/pi-durable">
+    Pi Durable Harness çalıştırmalarını, model isteklerini ve araç çağrılarını yeniden başlatmalar boyunca izleyin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

@@ -1,0 +1,175 @@
+---
+title: OpenHands SDK gözlemlenebilirliği
+sidebarTitle: OpenHands SDK
+description: "OpenHands SDK konuşmalarını izleyin: her ajan adımı, LLM çağrısı ve araç çağrısı, konuşma başına bir Laminar oturumu olarak gruplanır."
+---
+
+## Genel bakış
+
+[OpenHands Software Agent SDK](https://github.com/OpenHands/software-agent-sdk), kodla çalışabilen yapay zeka yazılım ajanları oluşturmak için bir Python SDK'sıdır. Terminal erişimi, dosya düzenleme, görev takibi ve tarayıcı otomasyonu için araçlar sunar; böylece ajanlar yazılım geliştirme görevlerini yerine getirebilir.
+
+## Laminar neleri kaydeder
+
+- Ajan adımları ve araç çağrıları dahil OpenHands SDK konuşma akışının tüm yapısı.
+- LiteLLM üzerinden modele gönderilen LLM prompt'ları ve yanıtları.
+- Araç çağrıları (`bash`, `file_editor`, `task_tracker` vb.) ve sonuçları.
+- Gecikmeler, token sayıları ve token maliyetleri.
+- Benzersiz konuşma kimliklerine göre gruplanan konuşma oturumları.
+- browser-use araçları kullanıldığında tarayıcı oturumu tekrarları.
+
+## Başlarken
+
+<Steps>
+<Step title="uv paket yöneticisini yükleyin">
+
+OpenHands SDK, [uv paket yöneticisini](https://docs.astral.sh/uv/) (sürüm 0.8.13+) gerektirir:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+</Step>
+<Step title="OpenHands SDK'yı yükleyin">
+
+<Tabs>
+<Tab title="PyPI'den">
+
+```bash
+pip install openhands-sdk openhands-tools
+```
+
+</Tab>
+<Tab title="Kaynak koddan (önerilen)">
+
+```bash
+git clone https://github.com/OpenHands/software-agent-sdk.git
+cd software-agent-sdk
+make build
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step title="Ortam değişkenlerinizi ayarlayın">
+
+Laminar API anahtarınızı ve LLM API anahtarınızı dışa aktarın:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+export LLM_API_KEY=your-llm-api-key
+```
+
+</Step>
+<Step title="Ajanınızı çalıştırın">
+
+OpenHands SDK, `LMNR_PROJECT_API_KEY` ayarlı olduğunda Laminar'ı otomatik olarak başlatır. Ek kod gerekmez.
+
+```python
+import os
+
+from openhands.sdk import LLM, Agent, Conversation, Tool
+from openhands.tools.terminal import TerminalTool
+
+# Configure LLM and Agent
+llm = LLM(
+    model=os.getenv("LLM_MODEL", "anthropic/claude-sonnet-4-5-20250929"),
+    api_key=os.getenv("LLM_API_KEY"),
+    base_url=os.getenv("LLM_BASE_URL"),
+)
+
+agent = Agent(
+    llm=llm,
+    tools=[Tool(name=TerminalTool.name)],
+)
+
+# Create conversation and run a simple task
+conversation = Conversation(agent=agent, workspace=".")
+conversation.send_message("List the files in the current directory and print them.")
+conversation.run()
+print("All done! Check your Laminar dashboard for traces.")
+```
+
+uv ile çalıştırın:
+
+```bash
+uv run python your_script.py
+```
+
+</Step>
+</Steps>
+
+## Otomatik enstrümantasyon
+
+OpenHands SDK, Laminar başlatıldığında şunları otomatik olarak enstrümante eder:
+
+- **Konuşmalar**: Her konuşma bir oturum olarak izlenir; oturum kimliği olarak konuşma UUID'si kullanılır.
+- **Ajan adımları**: Her `agent.step` yinelemesi, konuşma trace'i içinde bir span olarak yakalanır.
+- **LLM çağrıları**: LiteLLM üzerinden yapılan tüm LLM çağrıları, prompt'lar, yanıtlar, token sayıları ve maliyetlerle otomatik olarak izlenir.
+- **Araç çağrıları**: Terminal komutları (`bash`), dosya düzenlemeleri (`file_editor`) ve diğer araç çalıştırmaları, girdileri ve çıktılarıyla yakalanır.
+- **Tarayıcı oturumları**: browser-use araçları kullanıldığında oturum tekrarları otomatik olarak yakalanır.
+
+## Trace hiyerarşisi
+
+Trace'ler hiyerarşik olarak düzenlenir:
+
+```
+conversation
+└── conversation.run
+    └── agent.step
+        ├── llm.completion
+        └── tool.execute (bash, file_editor, etc.)
+    └── agent.step
+        ├── llm.completion
+        └── ...
+```
+
+Her konuşma kendi oturum kimliğini (konuşma UUID'si) alır; böylece tek bir konuşmadan gelen tüm trace'leri birlikte gruplayabilirsiniz.
+
+## Alternatif OTEL yapılandırması
+
+Laminar dışı OpenTelemetry arka uçları için OpenHands SDK'yı standart OTEL ortam değişkenleriyle yapılandırabilirsiniz:
+
+```bash
+# OTEL endpoint
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317/v1/traces
+
+# Headers (comma-separated, key=value url-encoded pairs)
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20<KEY>"
+
+# Protocol (http/protobuf recommended for most backends)
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+```
+
+## OpenHands trace'lerini Laminar'da görüntüleyin
+
+Laminar dashboard'una gidin; OpenHands SDK trace'lerini görürsünüz. Her konuşma ayrı bir oturum olarak görünür; bu da çok turlu etkileşimleri izlemeyi kolaylaştırır.
+
+Trace görünümü şunları gösterir:
+- Kök olarak konuşma span'i
+- Her ajan adımı için iç içe span'ler
+- Prompt'lar, yanıtlar ve token kullanımıyla LLM çağrıları
+- Girdileri ve çıktılarıyla araç çağrıları
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="Claude Agent SDK" href="/tr/integrations/claude-agent-sdk">
+    Claude Agent SDK çalıştırmalarını ve alt ajanlarını izleyin.
+  </Card>
+  <Card title="OpenCode" href="/tr/integrations/opencode">
+    OpenCode kodlama ajanı oturumlarını izleyin.
+  </Card>
+  <Card title="Browser Use" href="/tr/integrations/browser-use">
+    Browser Use ajanlarını senkronize oturum kayıtlarıyla izleyin.
+  </Card>
+  <Card title="Kernel" href="/tr/integrations/kernel">
+    Kernel tarayıcılarında çalışan bilgisayar kullanan ajanları izleyin.
+  </Card>
+  <Card title="Anthropic" href="/tr/integrations/anthropic">
+    Anthropic SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

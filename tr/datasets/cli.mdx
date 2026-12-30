@@ -1,0 +1,354 @@
+---
+sidebarTitle: CLI
+title: Laminar veri kümeleri CLI
+---
+
+`lmnr-cli dataset` komutu, Laminar'daki veri kümelerini terminalinizden yönetir: listeleyin ve inceleyin, yerel dosyalardan yenilerini oluşturun, veri noktalarını gönderin veya çekin, bir veri kümesini yeniden adlandırın ve birini silin. Bağımsız [`lmnr-cli`](/tr/platform/cli) npm paketinde gelir; bu yüzden kullanmak için `@lmnr-ai/lmnr` SDK'sının kurulu olması gerekmez.
+
+<Warning>
+`lmnr-cli dataset`, `lmnr-cli` 0.5.8 itibarıyla kullanımdan kaldırılmıştır ve gelecekteki bir sürümde kaldırılacaktır. Ajan değerlendirmeleri için `lmnr-cli eval dataset` ve yeni [veri kümelerini](/tr/datasets/overview) kullanın.
+</Warning>
+
+<Note>
+`lmnr-cli`, eskiden `@lmnr-ai/lmnr` SDK'sıyla gelen veri kümesi komutlarının (`lmnr datasets ...`) yerini alır. Eski SDK ile gelen CLI kullanımdan kaldırılmıştır; bunun yerine `lmnr-cli dataset` kullanın.
+</Note>
+
+## Kurulum
+
+```bash
+# Run directly with npx (no install)
+npx lmnr-cli@latest dataset list
+
+# Or install globally
+npm install -g lmnr-cli
+```
+
+Bu sayfanın geri kalanı genel bir kurulumu varsayar (`lmnr-cli dataset ...`). `npx` ile her komutun başına `npx lmnr-cli@latest` ekleyin.
+
+## Kullanım
+
+### Yeni bir veri kümesi oluşturma ve üzerinde yineleme
+
+<Steps>
+<Step title="Girdi dosyalarını hazırlayın">
+
+Veri kümesi için girdi dosyalarını hazırlayın. Desteklenen biçimler: `.json`, `.jsonl`, `.csv`.
+Her veri noktasının en azından bir `data` alanı olmalıdır. Bu dosyayı `data.json` (veya `data.jsonl` ya da `data.csv`) olarak kaydedin.
+
+JSON için dosya veri noktalarından oluşan **tek bir dizi** içermelidir.
+
+JSONL için dosya **satır başına bir veri noktası** içermelidir.
+
+CSV için dosya **bir başlık satırı ve satır başına bir veri noktası** içermelidir.
+
+Örnekler:
+<Expandable title="JSON">
+```json
+[
+    { "data": { "color": "red", "size": "large" } },
+    { "data": { "color": "blue", "size": "small" } },
+]
+```
+</Expandable>
+<Expandable title="JSONL">
+```jsonl
+{"data": {"color": "red", "size": "large"}}
+{"data": {"color": "blue", "size": "small"}}
+```
+</Expandable>
+<Expandable title="CSV">
+```csv
+data,target
+"{""color"": ""red"", ""size"": ""large""}","{""expected_output"": ""red""}"
+"{""color"": ""blue"", ""size"": ""small""}","{""expected_output"": ""blue""}"
+```
+
+</Expandable>
+</Step>
+
+<Step title="Kimlik doğrulayın ve projenizi bağlayın">
+
+CLI, oturum açmış kullanıcı olarak sizin kimliğinizle doğrulanır. Projenizde bir kez `lmnr-cli setup` çalıştırın: sizi oturum açtırır (CLI'yi yetkilendirmek için bir tarayıcı açar) ve `.lmnr/project.json` yazarak geçerli dizini bir projeye bağlar. Her veri kümesi komutu daha sonra o bağlı projeye karşı çalışır.
+
+```bash
+lmnr-cli setup
+```
+
+Alternatif olarak herhangi bir komutta `--project-id` ile bir projeyi açıkça hedefleyin:
+
+```bash
+lmnr-cli dataset --project-id <your-project-id> list
+```
+
+<Note>
+Eski SDK ile gelen CLI'nin aksine `lmnr-cli` bir proje API anahtarı kullanmaz. Ayrıntılar için [Kimlik doğrulama](/tr/platform/cli#kimlik-doğrulama) ve [Dizin kapsamlı projeler](/tr/platform/cli#dizin-kapsamlı-projeler) bölümlerine bakın.
+</Note>
+</Step>
+
+<Step title="Yeni bir veri kümesi oluşturun">
+
+Girdi dosyasından yeni bir veri kümesi oluşturun. Bu komut `my-cli-dataset` adlı yeni bir veri kümesi oluşturur ve veri noktalarını `my-cli-dataset.json` dosyasına kaydeder.
+
+Veri noktaları şu nedenlerle yeni bir dosyaya kaydedilir:
+- Veri kümelerini Laminar biçiminde saklamak. Özellikle veri noktası kimliği sürümleme için kritiktir ([Daha fazla bilgi](/tr/datasets/introduction#sürümleme)).
+- Mevcut dosyaların üzerine yazmamak.
+
+```bash
+lmnr-cli dataset create my-cli-dataset data.json -o my-cli-dataset.json
+```
+</Step>
+
+<Step title="Veri kümesi üzerinde yerel olarak çalışın">
+`my-cli-dataset.json` dosyasını düzenleyerek veri kümesinde gereken değişiklikleri yapın.
+
+Veri noktalarının `id` alanını düzenlemediğinizden emin olun.
+
+<Note>
+Bir veri noktasını silerseniz bu, Laminar'daki veri kümesini etkilemez.
+Bunun nedeni, push işleminin veri kümesine yalnızca yeni veri noktası (sürümlerini) göndermesidir.
+</Note>
+
+</Step>
+
+<Step title="Değişiklikleri Laminar'a gönderin">
+Değişiklikleri Laminar'a gönderin.
+
+```bash
+lmnr-cli dataset push my-cli-dataset.json -n my-cli-dataset
+```
+
+Bu, değişiklikleri Laminar'daki veri kümesine gönderir.
+</Step>
+
+<Step title="Değişiklikleri Laminar'dan çekin">
+Yerel veri kümesini Laminar'daki en son değişikliklerle güncellemeniz gerekiyorsa değişiklikleri çekebilirsiniz.
+
+```bash
+lmnr-cli dataset pull my-cli-dataset.json -n my-cli-dataset
+```
+
+Bu, değişiklikleri Laminar'daki veri kümesinden yerel `my-cli-dataset.json` dosyasına çeker.
+
+<Warning>
+Bu, geçerli `my-cli-dataset.json` dosyasının içeriğinin üzerine yazar.
+</Warning>
+
+</Step>
+</Steps>
+
+### Mevcut bir veri kümesi üzerinde çalışma
+
+<Steps>
+<Step title="Kimlik doğrulayın ve projenizi bağlayın">
+
+Oturum açmak ve geçerli dizini projenize bağlamak için bir kez `lmnr-cli setup` çalıştırın (bkz. [yukarı](#yeni-bir-veri-kümesi-oluşturma-ve-üzerinde-yineleme)):
+
+```bash
+lmnr-cli setup
+```
+
+</Step>
+<Step title="Üzerinde çalışılacak veri kümesini seçin">
+
+Tüm veri kümelerini listeleyin ve üzerinde çalışmak istediğinizi seçin.
+
+```bash
+lmnr-cli dataset list
+```
+</Step>
+
+<Step title="Veriyi Laminar'dan çekin">
+Veriyi Laminar'dan yerel bir dosyaya çekin.
+
+```bash
+lmnr-cli dataset pull my-dataset.json -n my-dataset
+```
+
+Bu, değişiklikleri Laminar'daki veri kümesinden yerel `my-dataset.json` dosyasına çeker.
+
+<Warning>
+`my-dataset.json` zaten varsa bu, dosyanın içeriğinin üzerine yazar.
+</Warning>
+
+</Step>
+<Step title="Veri kümesi üzerinde yerel olarak çalışın">
+`my-dataset.json` dosyasını düzenleyerek veri kümesinde gereken değişiklikleri yapın.
+
+Veri noktalarının `id` alanını düzenlemediğinizden emin olun.
+
+<Note>
+Bir veri noktasını silerseniz bu, Laminar'daki veri kümesini etkilemez.
+Bunun nedeni, push işleminin veri kümesine yalnızca yeni veri noktası (sürümlerini) göndermesidir.
+</Note>
+
+</Step>
+
+<Step title="Değişiklikleri Laminar'a gönderin">
+Değişiklikleri Laminar'a gönderin.
+
+```bash
+lmnr-cli dataset push my-dataset.json -n my-dataset
+```
+
+Bu, değişiklikleri Laminar'daki veri kümesine gönderir.
+</Step>
+</Steps>
+
+### CLI'yi yerel bir Laminar örneğine çağrı yapacak şekilde ayarlama
+
+`dataset` komutunun, kendi sunucunuzda barındırılan bir örneği hedeflemek için isteğe bağlı argümanları vardır:
+
+- `--base-url`: Laminar örneğinin temel URL'si. Buraya bağlantı noktası EKLEMEYİN. Varsayılan `https://api.lmnr.ai` (veya `LMNR_BASE_URL` ortam değişkeni).
+- `--port`: Laminar örneğinin HTTP bağlantı noktası. Varsayılan 443 (veya `LMNR_HTTP_PORT` ortam değişkeni). Yerel, kendi sunucunuzda barındırılan Laminar için 8000 kullanın.
+- `--project-id`: Hedeflenecek projenin kimliği. Verilmezse en yakın `.lmnr/project.json` dosyasından çözülür.
+
+```bash
+lmnr-cli dataset --base-url http://localhost --port 8000 list
+```
+
+Tam kendi sunucunda barındırma kurulumu için [Kendi sunucunda barındırma](/tr/platform/cli#kendi-sunucunda-barındırma) bölümüne bakın.
+
+## Başvuru
+
+```bash
+lmnr-cli dataset [command]
+```
+
+## Genel seçenekler
+
+Bunlar her `dataset` alt komutu tarafından paylaşılır.
+
+```
+  --project-id <id>   Target project id. Defaults to the linked .lmnr/project.json
+  --base-url <url>    Base URL for the Laminar API. Defaults to https://api.lmnr.ai or LMNR_BASE_URL env variable
+  --port <port>       Port for the Laminar API. Defaults to 443 or LMNR_HTTP_PORT env variable
+  --json              Output structured JSON to stdout
+```
+
+## Komutlar
+
+Veri kümesi adları görüntü etiketleridir ve benzersiz olmaları gerekmez. Bir veri kümesini belirsizlik olmadan hedeflemeniz gerektiğinde `list` tarafından döndürülen veri kümesi kimliğini kullanın.
+
+### Tüm veri kümelerini listeleme
+
+Tüm veri kümelerini listeler.
+
+```bash
+lmnr-cli dataset list
+```
+
+```
+ID                                    Created At           Name
+2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a  2026-09-15 10:03:26  qa-eval
+
+Total: 1 dataset(s)
+```
+
+### Bir veri kümesini alma
+
+Kanonik kimliğine göre veri kümesi metadata'sını alır. Bir push veya delete betiklemeden önce bir kimliğin bu projede çözüldüğünü doğrulamak için kullanışlıdır.
+
+```bash
+lmnr-cli dataset get <dataset-id>
+```
+
+```bash
+lmnr-cli dataset get 2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a --json
+```
+
+```json
+{
+  "id": "2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a",
+  "name": "qa-eval",
+  "projectId": "85602090-0a3b-415a-b616-e9cd788e6a64",
+  "createdAt": "2026-09-15T10:03:26.545138Z"
+}
+```
+
+### Bir veri kümesini yeniden adlandırma
+
+`update`, veri kümesi kimliğini ve `-n` / `--name` içinde yeni bir adı alır. Yeniden adlandırma her veri noktasını ve sürüm geçmişini korur: yalnızca görüntü adı değişir; böylece veri kümesine **kimlikle** başvuran her şey çalışmaya devam ederken `-n <old-name>` geçiren push ve pull işlemleri çözülmeyi bırakır.
+
+```bash
+lmnr-cli dataset update 2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a -n qa-eval-v2
+```
+
+```
+Updated dataset "qa-eval-v2" (2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a).
+```
+
+### Bir veri kümesini silme
+
+Bir veri kümesini ve veri noktalarını siler.
+
+```bash
+lmnr-cli dataset delete 2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a
+```
+
+```
+Deleted dataset "qa-eval-v2" (2b5f01c6-5a10-4abd-b8c7-05f9d7be3b9a) and its datapoints.
+```
+
+<Warning>
+Bir veri kümesini silmek kalıcıdır ve içindeki her veri noktasını, tüm veri noktası sürümleri dahil, kaldırır. Onay istemi yoktur. Veriyi geri isteyebilecekseniz önce bir kopya çekin (`dataset pull`).
+</Warning>
+
+### Yeni bir veri kümesi oluşturma
+
+Girdi dosyalarından bir veri kümesi oluşturur.
+
+```bash
+lmnr-cli dataset create [options] <name> <paths...>
+```
+
+```
+Arguments:
+  name                      Name of the dataset to create
+  paths                     Paths to files or directories containing data to push
+
+Options:
+  -o, --output-file <file>  Path to save the pulled data (required)
+  --output-format <format>  Output format (json, csv, jsonl). Inferred from file extension if not provided
+  -r, --recursive           Recursively read files in directories (default: false)
+  --batch-size <size>       Batch size for pushing/pulling data (default: 100)
+```
+
+### Bir veri kümesine veri noktası gönderme
+
+Bir dosyadan veya dosyalardan mevcut bir veri kümesine veri noktaları gönderir.
+
+```bash
+lmnr-cli dataset push [options] <paths...>
+```
+
+```
+Arguments:
+  paths                Paths to files or directories containing data to push
+
+Options:
+  -n, --name <name>    Name of the dataset (either name or id must be provided)
+  --id <id>            ID of the dataset (either name or id must be provided)
+  -r, --recursive      Recursively read files in directories (default: false)
+  --batch-size <size>  Batch size for pushing data (default: 100)
+```
+
+### Bir veri kümesinden veri noktası çekme
+
+Bir veri kümesinden veri noktalarını bir dosyaya çeker veya konsola yazdırır.
+
+```bash
+lmnr-cli dataset pull [options] [output-path]
+```
+
+```
+Arguments:
+  output-path               Path to save the data. If not provided, prints to console
+
+Options:
+  -n, --name <name>         Name of the dataset (either name or id must be provided)
+  --id <id>                 ID of the dataset (either name or id must be provided)
+  --output-format <format>  Output format (json, csv, jsonl). Inferred from file extension if not provided
+  --batch-size <size>       Batch size for pulling data (default: 100)
+  --limit <limit>           Limit number of datapoints to pull
+  --offset <offset>         Offset for pagination (default: 0)
+```

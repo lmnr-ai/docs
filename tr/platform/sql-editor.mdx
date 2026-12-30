@@ -1,0 +1,1252 @@
+---
+title: SQL Editor
+---
+
+Tüm Laminar verinizi doğrudan SQL ile sorgulayın. Kalıpları bulun, sorunları ayıklayın ve dashboard'un öngörmediği soruları yanıtlayın.
+
+## Neleri sorgulayabilirsiniz
+
+| Tablo | İçerik |
+|-------|----------|
+| spans | Olaylar ve etiketlerle tek tek span'ler (LLM/araç/özel/değerlendirme span'leri) |
+| traces | Span'lerden türetilen trace düzeyinde toplamlar, artı trace'e bağlı sinyal olayları ve kümeler |
+| trace_outputs | Trace başına çıkarılmış nihai ajan çıktısı |
+| signal_events | Signal tetiklemeli olaylar ve yükler (L0 küme üyeliği hariç) |
+| signal_events_all | signal_events ile aynı, ancak L0 küme üyeliği dahil |
+| signal_runs | Signal yürütme çalıştırmaları ve durumları |
+| clusters | Benzer sinyal olaylarının kümeleri (L0 kümeleri hariç) |
+| event_clusters_all | Sinyal olaylarının kümelere eşlemesi, L0 kümeleri dahil |
+| logs | Akış günlükleri (örneğin sandbox komut çıktısı) |
+| dataset_datapoints | Veri kümesi veri noktaları (veri noktası başına en son sürüm) |
+| dataset_datapoint_versions | Veri kümesi veri noktaları (tüm sürümler/geçmiş) |
+| evaluation_trials | Değerlendirme sonuçları, deneme başına bir satır; görev kimliği, puanlar, yürütücü çıktısı, veri kümesi bağlantıları ve ilişkili trace verisiyle (takma ad: `evaluation_datapoints`) |
+| labeling_queue_items | Etiketleme kuyruklarının öğe başına satırları |
+| signals | Signal tanımları: talimat (`prompt`), çıktı şeması, model ve geçerli sürüm |
+| evaluations | Değerlendirme çalıştırmaları: ad, grup ve meta veri |
+| datasets | Veri kümeleri: ad ve oluşturma zamanı |
+| dashboards | Dashboard'lar: ad ve oluşturma zamanı |
+| dashboard_charts | Dashboard grafikleri: başlık, SQL sorgusu ve ayarlar (grafik türü, yerleşim) |
+| table_views | Kaydedilmiş tablo görünümleri: ait oldukları tablo, ad ve yapılandırma (sütunlar, filtreler, sıralama, proje varsayılanı) |
+
+Yalnızca `SELECT` sorgularına izin verilir.
+
+## Başlarken
+
+SQL Editor'ı kenar çubuğundan açın. Bir sorgu yazın:
+
+```sql
+SELECT name, input, output, start_time
+FROM spans
+WHERE start_time > now() - INTERVAL 3 DAY
+```
+
+Sonuçlar bir tabloda veya ham JSON görünümünde görünür. Sonuçları daha sonra kullanmak üzere bir veri kümesine veya etiketleme kuyruğuna dışa aktarın.
+
+Arayüz dışından da sorgulayabilirsiniz:
+
+- **API**: proje API anahtarınızla `POST /v1/sql/query`. Bkz. [SQL API](#sql-api).
+- **CLI**: `lmnr-cli sql query "<query>" --json`. Bkz. [CLI](/tr/platform/cli).
+- **MCP**: bir MCP istemcisi bağlayın (Claude Code, Cursor, Codex) ve `query_laminar_sql` çağırın. Bkz. [MCP Server](/tr/platform/mcp).
+
+## Sorgu yazma
+
+Laminar, sütunlu bir analitik veritabanı olan ClickHouse kullanır. Temeller standart SQL gibi çalışır (`SELECT`, `FROM`, `WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`), birkaç farkla.
+
+### Her zaman zamana göre filtreleyin
+
+Span'ler `start_time` ile sıralanır. Bir zaman filtresi eklemek sorguları önemli ölçüde hızlandırır ve bellek sorunlarını önler:
+
+```sql
+-- Slow: scans everything
+SELECT * FROM spans WHERE trace_id = 'abc-123'
+
+-- Fast: scans only relevant time range
+SELECT * FROM spans 
+WHERE trace_id = 'abc-123'
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+### Join'lerden kaçının
+
+ClickHouse join'ler için optimize edilmemiştir. Bunun yerine iki sorgu çalıştırın ve sonuçları uygulamanızda birleştirin:
+
+```sql
+-- First: find the spans you care about
+SELECT trace_id, name, input, output
+FROM spans
+WHERE span_type = 'LLM' AND start_time > now() - INTERVAL 1 DAY
+
+-- Second: get trace-level data for those trace_ids
+SELECT id, duration
+FROM traces
+WHERE id IN ('id1', 'id2', 'id3')
+```
+
+[signals](#signals), [evaluations](#evaluations), [datasets](#datasets) ve [dashboards](#dashboards) join'leri istisnadır. Bu tablolar tanım başına bir satır tutar, bu yüzden bir kimlik üzerinde join ucuzdur:
+
+```sql
+-- Events produced under an older version of their Signal
+SELECT s.name, s.version AS current_version, se.signal_version, count() AS events
+FROM signal_events se
+JOIN signals s ON s.id = se.signal_id
+WHERE se.timestamp > now() - INTERVAL 7 DAY
+  AND se.signal_version < s.version
+GROUP BY s.name, current_version, se.signal_version
+ORDER BY events DESC
+```
+
+İhtiyacınız yalnızca adsa join'i atlayın: `signal_events.signal_name`, `evaluation_trials.evaluation_name` ve `dataset_datapoints.dataset_name` bunu zaten taşır.
+
+### Sinyalleri ve kümeleri trace'lerden okuyun
+
+`traces`, trace üzerinde tetiklenen sinyal olaylarını ve bu olayların düştüğü kümeleri taşır, bu yüzden *hangi trace'ler X yaptı* biçimindeki herhangi bir soru join gerektirmez:
+
+```sql
+-- Volume and cost per cluster, straight off traces
+SELECT
+    c.name AS cluster,
+    count() AS traces,
+    round(sum(total_cost), 4) AS cost
+FROM traces
+ARRAY JOIN clusters AS c
+WHERE start_time > now() - INTERVAL 7 DAY
+  AND c.level = 1
+GROUP BY cluster
+ORDER BY cost DESC
+```
+
+Geri istediğiniz satır bir olaysa [signal_events](#signal_events) tablosunu doğrudan sorgulayın. Trace tarafındaki sütunlar için [Trace'lerdeki sinyal olayları](#trace’lerdeki-sinyal-olayları) ve [Trace'lerdeki kümeler](#trace’lerdeki-kümeler) bölümlerine bakın.
+
+### Tarihlerle çalışma
+
+Gruplama için zaman damgalarını `toStartOfInterval` ile kesin:
+
+```sql
+-- Spans per day over the last month
+SELECT
+    toStartOfInterval(start_time, INTERVAL 1 DAY) AS day,
+    count(*) AS span_count
+FROM spans
+WHERE start_time > now() - INTERVAL 1 MONTH
+GROUP BY day
+ORDER BY day
+```
+
+Her aralıkla çalışır: `INTERVAL 15 MINUTE`, `INTERVAL 1 HOUR` vb.
+
+Yaygın aralıklar için kısayollar vardır: `toStartOfDay(value)`, `toStartOfHour(value)`, `toStartOfWeek(value)`.
+
+### JSON ile çalışma
+
+Birçok sütun (`attributes` gibi) JSON'u dize olarak saklar. Hızlı çıkarma için `simpleJSONExtract*` işlevlerini kullanın:
+
+```sql
+-- Extract token counts from LLM spans
+SELECT
+    name,
+    simpleJSONExtractInt(attributes, 'gen_ai.usage.input_tokens') AS input_tokens,
+    simpleJSONExtractInt(attributes, 'gen_ai.usage.output_tokens') AS output_tokens
+FROM spans
+WHERE span_type = 'LLM' AND start_time > now() - INTERVAL 1 DAY
+```
+
+Bir anahtarın var olup olmadığını `simpleJSONHas` ile denetleyin:
+
+```sql
+SELECT count(*)
+FROM spans
+WHERE simpleJSONHas(attributes, 'gen_ai.request.structured_output_schema')
+```
+
+Karmaşık işlemler (dizi indeksleme, iç içe yollar) için `JSONExtract*` işlevlerini kullanın: daha esnek ama daha yavaştır.
+
+### Tuple'larla çalışma
+
+Bazı sütunlar veriyi tuple dizileri olarak saklar. En yaygın örnekler şunlardır:
+- `spans.events`: `Array(Tuple(timestamp Int64, name String, attributes String))`
+- `evaluation_trials.trace_spans`: `Array(Tuple(name String, duration Float64, type String))`
+- `traces.signal_events`: `Array(Tuple(event_id UUID, signal_id UUID, severity UInt8, payload String))`
+- `traces.clusters`: `Array(Tuple(id UUID, signal_id UUID, name String, level UInt8, parent_id UUID, num_signal_events UInt32, created_at DateTime64(9, 'UTC'), updated_at DateTime64(9, 'UTC')))`
+
+Tuple'lardan alan çıkarmak için `tupleElement(tuple, 'fieldName')` kullanın:
+
+```sql
+-- Extract event names from spans
+SELECT 
+    span_id,
+    arrayMap(e -> tupleElement(e, 'name'), events) as event_names
+FROM spans
+WHERE length(events) > 0
+  AND start_time > now() - INTERVAL 1 DAY
+LIMIT 10
+```
+
+Dizileri tuple alan değerlerine göre filtrelemek için `arrayExists` kullanın:
+
+```sql
+-- Find spans with cache_hit events
+SELECT span_id, name, events
+FROM spans
+WHERE arrayExists(e -> tupleElement(e, 'name') = 'cache_hit', events)
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+Tuple dizilerini ayrı satırlara açmak için `ARRAY JOIN` kullanın:
+
+```sql
+-- Get one row per span in each evaluation datapoint
+SELECT 
+    edp.id as datapoint_id,
+    tupleElement(span, 'name') as span_name,
+    tupleElement(span, 'duration') as span_duration,
+    tupleElement(span, 'type') as span_type
+FROM evaluation_trials edp
+ARRAY JOIN edp.trace_spans as span
+WHERE edp.evaluation_id = 'your-evaluation-id'
+LIMIT 100
+```
+
+Dönüşümler için `arrayMap` ve `tupleElement` işlevlerini birleştirin:
+
+```sql
+-- Convert event timestamps from nanoseconds to DateTime
+SELECT 
+    span_id,
+    arrayMap(e -> toDateTime64(tupleElement(e, 'timestamp') / 1e9, 9, 'UTC'), events) as event_times
+FROM spans
+WHERE length(events) > 0
+  AND start_time > now() - INTERVAL 1 DAY
+LIMIT 10
+```
+
+Tuple alanları adlandırılmışsa, daha kısa `alias.field` biçimi de bir lambda içinde ve bir `ARRAY JOIN` sonrasında çalışır:
+
+```sql
+-- Equivalent to tupleElement(c, 'name')
+SELECT id, arrayMap(c -> c.name, clusters) AS cluster_names
+FROM traces
+WHERE start_time > now() - INTERVAL 1 DAY
+  AND notEmpty(clusters)
+LIMIT 10
+```
+
+`signal_events.cluster_details` tek istisnadır: alanları adlandırılmamıştır, bu yüzden türün bildirdiği sırayla konumsal olarak okuyun (`c.1`, `c.2`, `c.3`).
+
+### Veri türleri
+
+| Tür | Kullanım |
+|------|----------|
+| `UUID` | Çoğu kimlik sütunu (`trace_id`, `span_id`, `id`) |
+| `DateTime64(9, 'UTC')` | Zaman damgaları (her zaman UTC) |
+| `DateTime64(6)` | `signals`, `evaluations`, `datasets`, `dashboards`, `dashboard_charts` ve `table_views` üzerindeki `created_at` (artı `table_views.updated_at`) |
+| `String` | Metin, dize olarak saklanan JSON ve enum benzeri sütunlar (`span_type`, `trace_type`, `status`) |
+| `Nullable(String)` | `signals`, `evaluations` ve `datasets` üzerindeki isteğe bağlı metin (örneğin `signals.llm_model`) |
+| `LowCardinality(String)` | Düşük kardinaliteli enum'lar |
+| `Float64` | Kayan noktalı sayılar |
+| `Decimal(18, 9)` | Saniye cinsinden span düzeyinde süreler (`spans.duration`, `evaluation_trials.duration`) |
+| `Int64` | Sayımlar, token sayıları |
+| `UInt8` | Küçük sayısal enum'lar (örneğin `logs.severity_number`) |
+| `UInt32` | Bayraklar ve bit maskeleri (örneğin `logs.flags`) |
+| `UInt64` | İndeksler ve sayaçlar (`evaluation_trials.index`) |
+| `Bool` | `has_browser_session` gibi bayraklar |
+| `Array(String)` | Etiket listeleri ve diğer dize dizileri |
+| `Array(Tuple(...))` | Karmaşık iç içe diziler (örneğin `events`) |
+
+`CAST(value AS Type)` veya `toDateTime64('2025-01-01 00:00:00', 9, 'UTC')` ile dönüştürün.
+
+## Tablo şemaları
+
+Bunlar SQL Editor'da sunulan mantıksal tablolardır. Aşağıdaki şemalar sorgular için kullanılabilir sütunları yansıtır.
+
+### spans
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `span_id` | `UUID` | `"00000000-0000-0000-1234-426614174000"` |
+| `name` | `String` | `"openai.chat"` |
+| `span_type` | `String` | `"LLM"` |
+| `start_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `end_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `duration` | `Decimal(18, 9)` | `1.23` |
+| `input_cost` | `Float64` | `0.5667` |
+| `output_cost` | `Float64` | `0.123` |
+| `total_cost` | `Float64` | `0.6897` |
+| `input_tokens` | `Int64` | `150` |
+| `output_tokens` | `Int64` | `100` |
+| `total_tokens` | `Int64` | `250` |
+| `cache_read_input_tokens` | `UInt64` | `33042` |
+| `cache_creation_input_tokens` | `UInt64` | `1200` |
+| `reasoning_tokens` | `UInt64` | `512` |
+| `request_model` | `String` | `"gpt-5-mini"` |
+| `response_model` | `String` | `"gpt-5-mini-2025-08-07"` |
+| `model` | `String` | `"gpt-5-mini-2025-08-07"` |
+| `trace_id` | `UUID` | `"12345678-90ab-4def-8234-426614174000"` |
+| `provider` | `String` | `"openai"` |
+| `path` | `String` | `"workflow.process.step1.openai.chat"` |
+| `input` | `String` | `"[{\"role\": \"user\", \"content\": \"Hello\"}]"` |
+| `output` | `String` | `"[{\"role\": \"assistant\", \"content\": \"Hi\"}]"` |
+| `status` | `String` | `"success"` |
+| `parent_span_id` | `UUID` | `"00000000-0000-0000-a456-abcd5667ef09"` |
+| `attributes` | `String` | `"{\"gen_ai.system\": \"openai\", \"gen_ai.model\": \"gpt-4o\"}"` |
+| `tags` | `Array(String)` | `["needs-review", "tool-call"]` |
+| `events` | `Array(Tuple(timestamp Int64, name String, attributes String))` | `[Tuple(1735689600000000000, 'cache_hit', '{}'), ...]` |
+| `tool_definitions` | `String` | `"[{\"name\": \"search\", \"description\": \"Search the web\"}]"` |
+
+#### Yol
+
+Laminar span yolu, span özniteliklerinde span adlarından oluşan bir dizi olarak saklanır. Ancak SQL sorgularında öğeleri noktayla birleştirilmiş bir dize olarak saklanır.
+
+Örneğin span yolu `["outer", "inner"]` ise `path` sütunu `"outer.inner"` olur.
+
+Gerekirse dizi değerine, `attributes` içinden `simpleJSONExtractRaw(attributes, 'lmnr.span.path')` okuyarak yine erişebilirsiniz.
+
+#### Üst span kimliği
+
+Geçerli span, trace'in en üst span'i ise `parent_span_id` bir 0 UUID olur, yani `"00000000-0000-0000-0000-000000000000"`.
+
+#### Span türü
+
+`span_type` sütununun değerleri ve anlamları şunlardır:
+
+```
+DEFAULT
+LLM
+EXECUTOR
+EVALUATOR
+EVALUATION
+TOOL
+HUMAN_EVALUATOR
+CACHED
+UNKNOWN
+```
+
+#### Durum
+
+Durum `"success"` veya `"error"` olarak normalize edilir.
+
+#### Girdi ve çıktı
+
+`input` ve `output` sütunları ya ham dize ya da dizeleştirilmiş JSON olarak saklanır. Bunları ayrıştırmanın en iyi yolu JSON olarak ayrıştırmayı denemek, başarısız olursa ham dizeyi kullanmaktır. Bunu sınamak için sorgunun içinde `isValidJSON` [işlevini](https://clickhouse.com/docs/sql-reference/functions/json-functions#isvalidjson) de kullanabilirsiniz.
+
+`input` ve `output` sütunları içerik üzerinde de indekslenir, bu yüzden bunları WHERE koşullarında kullanabilirsiniz. İndeks büyük/küçük harfe duyarsız olduğu için `LIKE` yerine `ILIKE` kullanın.
+
+#### Öznitelikler
+
+`attributes` sütunu JSON biçiminde bir dize olarak saklanır. Yani bunları güvenle `JSON.parse` / `json.loads` yapabilirsiniz. Ayrıca sorguların içinde üzerlerinde JSON* ve simpleJSON* işlevlerini kullanabilirsiniz. Özniteliklerin geçerli bir JSON nesnesi olması garanti edilir.
+
+#### Model
+
+`model` sütunu, varsa yanıt modeline, yoksa istek modeline ayarlanır.
+
+#### Araç tanımları
+
+`tool_definitions`, bir LLM span'ine sunulan araç/işlev tanımlarını tutar ve dizeleştirilmiş JSON olarak saklanır. Araçsız span'lerde boştur. [Öznitelikler](#öznitelikler) ile aynı kurallarla JSON olarak ayrıştırın.
+
+#### Toplam token ve toplam maliyet
+
+Genellikle `total_tokens = input_tokens + output_tokens` ve `total_cost = input_cost + output_cost` olur.
+
+Ancak bu değerleri ilgili öznitelikleri kullanarak elle bildirebilirsiniz. Bu durumda toplamlar, girdi ve çıktı token'ları ile maliyetlerinin toplamına eşit olmayabilir.
+
+#### Önbellek ve reasoning token'ları
+
+`cache_read_input_tokens` ve `cache_creation_input_tokens`, bir LLM span'indeki prompt önbelleği okuma ve yazmalarını sayar; `reasoning_tokens` ise reasoning token'larını sayar. LLM olmayan span'lerde ve sağlayıcı hiçbir şey bildirmediğinde `0` olurlar. [traces](#traces) üzerindeki aynı sütunlar bunları trace genelinde toplar.
+
+#### Etiketler
+
+`tags` sütunu, span'lere bağlı dize etiketlerinden oluşan bir dizi içerir. Dizi işlevleriyle etiketlere göre filtreleyebilirsiniz:
+
+```sql
+-- Find spans with a specific tag
+SELECT name, tags
+FROM spans
+WHERE has(tags, 'needs-review')
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+#### Olaylar
+
+`events` sütunu bir olay tuple dizisi içerir. Her olayın şunları vardır:
+- `timestamp` (Int64): Unix nanosaniye
+- `name` (String): Olay adı
+- `attributes` (String): JSON öznitelikleri
+
+Olaylarla çalışmak için zaman damgalarını çıkarabilir, olay adına göre filtreleyebilir veya `arrayJoin` ile olayları açabilirsiniz:
+
+```sql
+-- Convert event timestamps to DateTime
+SELECT 
+    span_id,
+    arrayMap(t -> toDateTime64(t / 1e9, 9, 'UTC'), tupleElement(events, 'timestamp')) as event_timestamps
+FROM spans
+WHERE length(events) > 0
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+```sql
+-- Find spans with specific event names
+SELECT span_id, name, events
+FROM spans
+WHERE arrayExists(e -> tupleElement(e, 'name') = 'cache_hit', events)
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+```sql
+-- Unnest events to get one row per event
+SELECT 
+    span_id,
+    name as span_name,
+    toDateTime64(tupleElement(event, 'timestamp') / 1e9, 9, 'UTC') as event_time,
+    tupleElement(event, 'name') as event_name,
+    tupleElement(event, 'attributes') as event_attributes
+FROM spans
+ARRAY JOIN events as event
+WHERE start_time > now() - INTERVAL 1 DAY
+LIMIT 100
+```
+
+
+### traces
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"01234567-1234-4def-8234-426614174000"` |
+| `start_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `end_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `input_tokens` | `Int64` | `150` |
+| `output_tokens` | `Int64` | `100` |
+| `total_tokens` | `Int64` | `250` |
+| `cache_read_input_tokens` | `UInt64` | `33042` |
+| `cache_creation_input_tokens` | `UInt64` | `1200` |
+| `reasoning_tokens` | `UInt64` | `512` |
+| `input_cost` | `Float64` | `0.5667` |
+| `output_cost` | `Float64` | `0.123` |
+| `total_cost` | `Float64` | `0.6897` |
+| `duration` | `Float64` | `1.23` |
+| `metadata` | `String` | `"{\"key\": \"value\"}"` |
+| `session_id` | `String` | `"session_123"` |
+| `user_id` | `String` | `"user_123"` |
+| `status` | `String` | `"success"` |
+| `top_span_id` | `UUID` | `"00000000-0000-0000-1234-426614174000"` |
+| `top_span_name` | `String` | `"run"` |
+| `top_span_type` | `String` | `"DEFAULT"` |
+| `trace_type` | `String` | `"DEFAULT"` |
+| `tags` | `Array(String)` | `["needs-review", "production"]` |
+| `trace_tags` | `Array(String)` | `["reviewed", "flagged"]` |
+| `span_names` | `Array(String)` | `["run", "openai.chat", "tool.search"]` |
+| `agent_input` | `String` | `"Where is my order A-1002?"` |
+| `has_browser_session` | `Bool` | `true` |
+| `signal_events` | `Array(Tuple(event_id UUID, signal_id UUID, severity UInt8, payload String))` | `[Tuple('01234567-89ab-4def-8234-426614174000', '11111111-2222-4333-9444-555555555555', 2, '{"error_type": "timeout"}')]` |
+| `clusters` | `Array(Tuple(id UUID, signal_id UUID, name String, level UInt8, parent_id UUID, num_signal_events UInt32, created_at DateTime64(9, 'UTC'), updated_at DateTime64(9, 'UTC')))` | `[Tuple('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '11111111-2222-4333-9444-555555555555', 'Checkout timeouts', 1, 'ffffffff-0000-4111-8222-333333333333', 42, '2021-01-01 00:00:00', '2021-01-02 00:00:00')]` |
+| `agent_versions` | `Array(Tuple(agent_hash String, version_hash String, model String))` | `[Tuple('3f9c2a', '8b1e07', 'gpt-5.6-terra')]` |
+| `release` | `String` | `"4f2a9c1"` |
+
+`id`, trace kimliğidir; span'lere `spans.trace_id = traces.id` ile join yapın.
+
+#### Etiketler ve trace_tags
+
+`tags`, trace içindeki herhangi bir span'e bağlı tüm etiketlerin birleşimidir (span düzeyindeki etiketlemeden miras alınır). `trace_tags`, doğrudan trace'in kendisine uygulanan ayrı bir etiket kümesidir (örneğin trace görünümü arayüzünden veya `updateTraceTags` ile). İki sütun bağımsızdır: bir trace, span düzeyinde hiç `tags` olmadan `trace_tags` taşıyabilir ve tersi de geçerlidir.
+
+#### Span adları
+
+`span_names`, trace'in herhangi bir yerinde üretilen span adlarının yinelenmeyen listesidir. Belirli bir işlemi içeren (veya içermeyen) trace'leri filtrelemek için kullanışlıdır: `has(span_names, 'tool.search')`.
+
+#### Ajan girdisi
+
+`agent_input`, trace için çıkarılmış ajan görevi / kullanıcı girdisidir. [Span girdisi/çıktısı](#girdi-ve-çıktı) ile aynı ayrıştırma kuralları geçerlidir: JSON olarak ayrıştırmayı deneyin, ham dizeye geri dönün. Nasıl çıkarıldığı ve görev başına hata oranı gibi örnek sorgular için [Görev çıkarma](/tr/tracing/task-extraction) sayfasına bakın.
+
+`traces` üzerinde eşleşen bir çıktı sütunu yoktur. Trace'in nihai ajan çıktısı [trace_outputs](#trace_outputs) içinde yaşar.
+
+#### Önbellek ve reasoning token'ları
+
+`cache_read_input_tokens` ve `cache_creation_input_tokens`, prompt önbelleği okuma ve yazmalarını sayar. `reasoning_tokens`, reasoning token'larını sayar. Üçü de `UInt64` türündedir ve sağlayıcı hiçbir şey bildirmediğinde `0` olur.
+
+#### Trace türü
+
+`trace_type` sütununun değerleri ve anlamları şunlardır:
+
+```
+DEFAULT
+EVALUATION
+PLAYGROUND
+```
+
+#### Süre
+
+Süre saniye cinsindendir ve `end_time - start_time` olarak hesaplanır.
+
+#### Durum
+
+Trace içindeki herhangi bir span'in durumu `error` ise durum `error` olur, aksi halde `success` olur.
+
+#### Meta veri
+
+Meta veri, JSON biçiminde bir dize olarak saklanır. Yani güvenle `JSON.parse` / `json.loads` yapabilirsiniz. Ayrıca sorguların içinde üzerinde JSON* ve simpleJSON* işlevlerini kullanabilirsiniz. Meta verinin geçerli bir JSON nesnesi olması garanti edilir.
+
+#### Trace'lerdeki sinyal olayları
+
+`signal_events`, trace üzerinde tetiklenen her [sinyal](/tr/signals/introduction) olayını tutar, böylece bir trace'ten sinyallerine join olmadan geçebilirsiniz. Her tuple şunları içerir:
+
+- `event_id` (UUID): [signal_events](#signal_events) içindeki eşleşen satır
+- `signal_id` (UUID): hangi Signal'ın tetiklendiği
+- `severity` (UInt8): `0` (INFO), `1` (WARNING), `2` (CRITICAL)
+- `payload` (String): JSON olarak olay yükü, `signal_events.payload` ile aynı içerik
+
+Hiçbir Signal'ın tetiklenmediği trace'lerde dizi boştur ve eski trace'ler kademeli olarak doldurulur, bu yüzden bir trace burada boş okunurken olayları [signal_events](#signal_events) tablosunda bulunabilir.
+
+Tuple bir zaman damgası veya Signal adı taşımaz. Bir olay, geldiği trace'in sonunda gerçekleşir, bu yüzden trace'in `end_time` değerini kullanın ve adı [signals](#signals) tablosuna `signals.id = e.signal_id` ile join yaparak alın.
+
+`ARRAY JOIN` olay başına bir satır verir:
+
+```sql
+-- Warning-and-above signal events on recent traces
+SELECT
+    id AS trace_id,
+    end_time,
+    e.signal_id,
+    e.severity,
+    substring(e.payload, 1, 2000) AS payload
+FROM traces
+ARRAY JOIN signal_events AS e
+WHERE start_time > now() - INTERVAL 1 DAY
+  AND e.severity >= 1
+ORDER BY end_time DESC
+LIMIT 100
+```
+
+Yükler satırdaki en büyük şeydir ve tuple'ın herhangi bir alanını okumak yükü de birlikte okur. `start_time` filtresini koruyun ve çok sayıda satır seçerken `substring(e.payload, 1, 2000)` ile kesin. Saymak buna kıyasla ucuzdur: `empty()` ve `notEmpty()` yalnızca dizi uzunluğunu okur.
+
+#### Trace'lerdeki kümeler
+
+`clusters`, bu trace'in sinyal olaylarının ait olduğu adlandırılmış [kümeleri](/tr/signals/clusters) tutar; adlar ve sayılar zaten çözülmüştür. Alanlar [clusters](#clusters) tablosuyla eşleşir: `id`, `signal_id`, `name`, `level`, `parent_id`, `num_signal_events`, `created_at`, `updated_at`. Trace'in olayları kümelenene kadar dizi boştur.
+
+Atalar iç içe değil ayrı öğelerdir: olayı, seviye-2 küme *Payment failures* altındaki seviye-1 küme *Checkout timeouts* içinde duran bir trace her ikisini de alır ve aralarında `parent_id` ile yürürsünüz. Bir ayrıntı düzeyi seçmek için `level` üzerinde filtreleyin; `level = 1` en ince adlandırılmış gruplamadır.
+
+```sql
+-- Traces in a named cluster, no unnesting needed
+SELECT id, start_time, total_cost
+FROM traces
+WHERE start_time > now() - INTERVAL 1 DAY
+  AND arrayExists(c -> c.name = 'Checkout timeouts', clusters)
+ORDER BY start_time DESC
+LIMIT 100
+```
+
+`num_signal_events`, bu trace'in katkısı değil, bütün kümenin boyutudur.
+
+#### Ajan sürümleri ve release
+
+`agent_versions`, trace içinde çalışan [ajan sürümlerini](/tr/tracing/agent-versions) tutar; ajan, sürüm ve model başına bir öğe. `v.model` veya `v.version_hash` ile gruplamak için `ARRAY JOIN agent_versions AS v` kullanın. `release`, SDK'nın trace'in span'lerine damgaladığı sürümdür, genellikle kısa git SHA'sı, ve hiç gönderilmediyse boştur.
+
+### trace_outputs
+
+Trace başına çıkarılmış nihai ajan çıktısı: trace'in ana ajan yolundaki son LLM çağrısının çıktı-ileti dizisi. Trace başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `trace_id` | `UUID` | `"01234567-1234-4def-8234-426614174000"` |
+| `start_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `agent_output` | `Array(String)` | `["{\"role\": \"assistant\", \"content\": \"Hi\"}"]` |
+
+Trace'lere `trace_outputs.trace_id = traces.id` ile join yapın.
+
+#### Ajan çıktısı
+
+`agent_output`, dizi öğesi başına bir dizeleştirilmiş JSON iletisi tutar. Her öğeyi ayrı ayrı ayrıştırın; dizinin kendisi JSON değildir.
+
+```sql
+-- Final agent output for recent traces
+SELECT t.id, o.agent_output
+FROM traces t
+JOIN trace_outputs o ON o.trace_id = t.id
+WHERE t.start_time > now() - INTERVAL 1 DAY
+LIMIT 10
+```
+
+### signal_events
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"01234567-89ab-4def-8234-426614174000"` |
+| `signal_id` | `UUID` | `"11111111-2222-4333-9444-555555555555"` |
+| `signal_name` | `String` | `"Checkout failures"` |
+| `trace_id` | `UUID` | `"01234567-1234-4def-a234-426614174000"` |
+| `run_id` | `UUID` | `"22222222-3333-4444-b555-666666666666"` |
+| `name` | `String` | `"Checkout failures"` |
+| `payload` | `String` | `"{\"error_type\": \"timeout\", \"count\": 3}"` |
+| `timestamp` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `severity` | `UInt8` | `2` |
+| `signal_version` | `UInt32` | `3` |
+| `clusters` | `Array(UUID)` | `["aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"]` |
+| `leaf_clusters` | `Array(UUID)` | `["aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"]` |
+| `cluster_details` | `Array(Tuple(UUID, String, UInt8))` | `[Tuple('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'Checkout timeouts', 1)]` |
+
+<Note>
+Geri istediğiniz satır bir olay değil bir trace ise, bunun yerine `traces` tablosundaki [sinyal olaylarını](#trace’lerdeki-sinyal-olayları) ve [kümeleri](#trace’lerdeki-kümeler) okuyun. Aynı soruları join olmadan yanıtlarlar.
+</Note>
+
+#### Signal adı
+
+`signal_name`, Signal'ın geçerli adıdır, bu yüzden bir Signal'ı yeniden adlandırmak geçmiş olaylarını da yeniden adlandırır (yaklaşık bir dakika içinde). `name` aynı değeri döndürür ve eski sorguların çalışmaya devam etmesi için tutulur; yenilerinde `signal_name` kullanın.
+
+`signal_name` üzerinde filtrelemek, projedeki her Signal'dan olay okur. Signal'ı bildiğinizde bunun yerine `signal_id` üzerinde filtreleyin; bu yalnızca o Signal'ın olaylarını okur.
+
+#### Payload
+
+`payload` sütunu JSON biçiminde bir dize olarak saklanır. Yani güvenle `JSON.parse` / `json.loads` yapabilirsiniz. Ayrıca sorguların içinde üzerinde JSON* ve simpleJSON* işlevlerini kullanabilirsiniz. Payload'ın geçerli bir JSON nesnesi olması garanti edilir.
+
+Payload'lar büyük olabilir. Çok sayıda satır seçerken bütün sütunu çekmek yerine `substring(payload, 1, 2000)` ile kesin.
+
+#### Önem derecesi
+
+`severity`, uyarı eşikleriyle eşleşen sayısal bir düzeydir: `0` (INFO), `1` (WARNING), `2` (CRITICAL).
+
+#### Sinyal sürümü
+
+`signal_version`, olayı hangi Signal revizyonunun ürettiğini izler. Signal'ın tanımı değiştiğinde artar: talimatı, çıktı şeması, tetikleyicisi, filtreleri veya başka herhangi bir ayarı. Eski bir tanım altında çıkarılan olayları güncel olanlardan ayırmak için kullanın. Sürümlemeden önceki olaylar için `0` olur.
+
+#### Küme sütunları
+
+Üç sütun küme üyeliğini tanımlar (bkz. [Kümeler](/tr/signals/clusters)). Üçü de L0 kümelerini dışlar ve henüz kümelenmemiş olaylar için boştur.
+
+| Sütun | İçerik |
+|--------|----------|
+| `clusters` | Olayın ait olduğu her adlandırılmış küme: en ince kümesi artı o kümenin ataları |
+| `leaf_clusters` | Yalnızca en ince adlandırılmış kümeler (seviye 1), atalar olmadan |
+| `cluster_details` | `clusters` ile aynı kümeler, `name` ve `level` çözülmüş halde, böylece join yapmanız gerekmez |
+
+`cluster_details`, `(id, name, level)` biçiminde adlandırılmamış bir tuple'dır, bu yüzden konumsal olarak okuyun:
+
+```sql
+SELECT
+    id,
+    severity,
+    arrayStringConcat(arrayMap(c -> c.2, cluster_details), ', ') AS cluster_names
+FROM signal_events
+WHERE timestamp > now() - INTERVAL 1 DAY
+  AND notEmpty(cluster_details)
+LIMIT 100
+```
+
+Her olayı tam olarak bir kez saymak için `leaf_clusters` dizisini açın. `clusters` dizisini açmak, bir olayı içinde bulunduğu hiyerarşinin her seviyesi için bir kez sayar; bu, bir toplama için istediğiniz şeydir, bir toplam için değil.
+
+
+### signal_events_all
+
+`signal_events` ile aynı sütunlar, ancak `clusters` ve `cluster_details` L0 küme üyeliğini de içerir. Bir L0 kümesine ait olayları çözmeniz veya listelemeniz gerektiğinde bunu kullanın; diğer her şey için `signal_events` kullanın.
+
+L0 kümeleri adlandırılmamıştır, bu yüzden `cluster_details` içinde boş bir `name` ve `0` düzeyinde `level` ile görünürler. `leaf_clusters` etkilenmez: her iki tabloda da seviye-1 kümeleri listeler.
+
+
+### signal_runs
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `signal_id` | `UUID` | `"11111111-2222-4333-8444-555555555555"` |
+| `job_id` | `UUID` | `"33333333-4444-4555-9666-777777777777"` |
+| `trigger_id` | `UUID` | `"44444444-5555-4666-a777-888888888888"` |
+| `run_id` | `UUID` | `"22222222-3333-4444-b555-666666666666"` |
+| `trace_id` | `UUID` | `"01234567-1234-4def-8234-426614174000"` |
+| `status` | `String` | `"COMPLETED"` |
+| `mode` | `String` | `"REALTIME"` |
+| `event_id` | `UUID` | `"55555555-6666-4777-8888-999999999999"` |
+| `error_message` | `String` | `"Timed out waiting for model response"` |
+| `updated_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `input_tokens` | `UInt32` | `4200` |
+| `cache_read_tokens` | `UInt32` | `3100` |
+| `output_tokens` | `UInt32` | `180` |
+
+#### Durum
+
+`status` şunlardan biridir: `"PENDING"` (ajanı bekliyor), `"PROCESSING"` (ajan çalışıyor), `"COMPLETED"`, `"FAILED"` veya `"UNKNOWN"`.
+
+#### Kip
+
+`mode` şunlardan biridir: `"BATCH"` (geçmişe dönük doldurma işi) veya `"REALTIME"` (yeni bir trace'e karşı canlı tetikleyici).
+
+#### Token'lar
+
+`input_tokens`, `cache_read_tokens` ve `output_tokens`, sinyal ajanının sinyali değerlendirirken harcadığını sayar. `cache_read_tokens`, `input_tokens` değerinin bir alt kümesidir, ona ek değildir.
+
+
+### clusters
+
+Kümeler, benzer sinyal olaylarını bir hiyerarşide gruplar (bkz. [Kümeler](/tr/signals/clusters)). Her satır bir kümedir. L0 (en düşük düzey) kümeler hariç tutulur.
+
+Bu tabloyu kümelerin kendileri hakkındaki sorular için kullanın: boyutları, adları, hiyerarşinin nasıl şekillendiği. *Bu kümede hangi trace'ler var* için bunun yerine [traces üzerindeki clusters sütununu](#trace’lerdeki-kümeler) okuyun.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"` |
+| `signal_id` | `UUID` | `"11111111-2222-4333-9444-555555555555"` |
+| `name` | `String` | `"Checkout timeouts"` |
+| `level` | `UInt8` | `1` |
+| `parent_id` | `UUID` | `"ffffffff-0000-4111-8222-333333333333"` |
+| `num_signal_events` | `UInt32` | `42` |
+| `num_children_clusters` | `UInt16` | `3` |
+| `created_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `updated_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+
+#### Seviye
+
+`level`, kümenin hiyerarşideki konumudur. Yaprak düzeyindeki (L0) kümeler bu tablodan hariç tutulur; `level` her zaman `0`'dan büyüktür.
+
+#### Olay sayıları
+
+`num_signal_events`, alt öğeleri dahil kümenin kendi boyutudur. Ayrı olayları değil küme atamalarını sayar: birden fazla davranışı tanımlayan bir olay, davranış başına bir kez kümelenir. Ayrı olay sayısı gerektiğinde `traces.clusters` veya `signal_events.clusters` dizisini açın.
+
+
+### event_clusters_all
+
+Tek tek sinyal olaylarını, L0 kümeleri dahil ait oldukları kümelere eşler. (olay, küme) çifti başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `event_id` | `UUID` | `"01234567-89ab-4def-8234-426614174000"` |
+| `cluster_id` | `UUID` | `"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"` |
+| `signal_id` | `UUID` | `"11111111-2222-4333-9444-555555555555"` |
+| `level` | `UInt8` | `0` |
+| `cluster_name` | `String` | `"Checkout timeouts"` |
+| `parent_id` | `UUID` | `"ffffffff-0000-4111-8222-333333333333"` |
+| `num_signal_events` | `UInt32` | `42` |
+| `num_children_clusters` | `UInt16` | `3` |
+| `created_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `updated_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+
+
+### logs
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `log_id` | `UUID` | `"01234567-89ab-4def-8234-426614174000"` |
+| `time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `observed_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:01"` |
+| `severity_number` | `UInt8` | `9` |
+| `severity_text` | `String` | `"INFO"` |
+| `body` | `String` | `"Processing iteration 1 of 5"` |
+| `attributes` | `String` | `"{\"stream\": \"stdout\", \"sandbox_id\": \"sbx_123\"}"` |
+| `trace_id` | `UUID` | `"01234567-1234-4def-9234-426614174000"` |
+| `span_id` | `UUID` | `"00000000-0000-0000-1234-426614174000"` |
+| `flags` | `UInt32` | `0` |
+| `event_name` | `String` | `"process.stdout"` |
+
+#### Öznitelikler
+
+`attributes` sütunu JSON biçiminde bir dize olarak saklanır. Yani güvenle `JSON.parse` / `json.loads` yapabilirsiniz. Ayrıca sorguların içinde üzerinde JSON* ve simpleJSON* işlevlerini kullanabilirsiniz. Özniteliklerin geçerli bir JSON nesnesi olması garanti edilir.
+
+### evaluation_trials
+
+[Deneme](/tr/evaluations/concepts#task’lar-ve-denemeler) başına bir satır: bir değerlendirme veri noktasının tek bir yürütülmesi. `evaluation_datapoints` bu tablonun bir takma adıdır, böylece mevcut sorgular çalışmaya devam eder.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"01234567-89ab-4def-8234-426614174000"` |
+| `evaluation_id` | `UUID` | `"98765432-1098-4654-9210-987654321098"` |
+| `evaluation_name` | `String` | `"prompt-v2"` |
+| `data` | `String` | `"{\"key\": \"value\"}"` |
+| `target` | `String` | `"{\"key\": \"value\"}"` |
+| `metadata` | `String` | `"{\"key\": \"value\"}"` |
+| `executor_output` | `String` | `"{\"key\": \"value\"}"` |
+| `index` | `UInt64` | `0` |
+| `task_id` | `String` | `"france"` |
+| `trace_id` | `UUID` | `"01234567-1234-4def-a234-426614174000"` |
+| `group_id` | `String` | `"group_a"` |
+| `scores` | `String` | `"{\"score1\": 0.85}"` |
+| `created_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `dataset_id` | `UUID` | `"00000000-0000-0000-0000-000000000000"` |
+| `dataset_datapoint_id` | `UUID` | `"00000000-0000-0000-0000-000000000000"` |
+| `dataset_datapoint_created_at` | `DateTime64(9, 'UTC')` | `"1970-01-01 00:00:00"` |
+| `duration` | `Decimal(18, 9)` | `1.23` |
+| `input_cost` | `Float64` | `0.5667` |
+| `output_cost` | `Float64` | `0.123` |
+| `total_cost` | `Float64` | `0.6897` |
+| `start_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `end_time` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `input_tokens` | `Int64` | `150` |
+| `output_tokens` | `Int64` | `100` |
+| `total_tokens` | `Int64` | `250` |
+| `trace_status` | `LowCardinality(String)` | `"success"` |
+| `trace_metadata` | `String` | `"{\"key\": \"value\"}"` |
+| `trace_tags` | `Array(String)` | `["production", "experiment-a"]` |
+| `trace_spans` | `Array(Tuple(name String, duration Float64, type String))` | `[Tuple('openai.chat', 1.23, 'LLM'), ...]` |
+| `top_span_id` | `UUID` | `"00000000-0000-0000-1234-426614174000"` |
+| `updated_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+
+`data`, `target`, `metadata`, `executor_output`, `scores` ve `trace_metadata`, dize olarak saklanan JSON'dur. `scores`, dize anahtarlardan sayısal değerlere bir JSON nesnesidir.
+
+`task_id`, Görevi (test vakası) tanımlar. Bir değerlendirme içinde aynı `task_id` değerini paylaşan satırlar, bir Görevin yinelenen denemeleridir ve değerlendirme karşılaştırması satırları çalıştırmalar arasında `task_id` üzerinde eşleştirir. Görev kimlikleri var olmadan önce yazılmış satırlar, `index` değerlerini görev kimliği olarak okur. `created_at`, bir denemenin ilk kaydedildiği zamandır; `updated_at` ise son yazıldığı zamandır (SDK her denemeyi çalışmadan önce bir kez, çıktısıyla birlikte bir kez daha kaydeder).
+
+`evaluation_name`, değerlendirmenin geçerli adıdır, bu yüzden yeniden adlandırılmış bir değerlendirme burada yaklaşık bir dakika içinde yeni adını gösterir.
+
+Veri noktası bir veri kümesinden gelmiyorsa `dataset_id` ve `dataset_datapoint_id` bir nil UUID (tümü sıfır) olur ve `dataset_datapoint_created_at` Unix epoch olur.
+
+Trace ile ilgili sütunlar (`duration`, `input_cost`, `output_cost`, `total_cost`, `start_time`, `end_time`, `input_tokens`, `output_tokens`, `total_tokens`, `trace_status`, `trace_metadata`, `trace_tags`, `trace_spans`, `top_span_id`) ilişkili trace'ten join edilir. Veri noktası için bir trace yoksa bu sütunlar nil/boş/sıfır olur.
+
+
+### dataset_datapoints
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"019c6634-0cb4-7f9d-8192-f36604488483"` |
+| `created_at` | `DateTime64(9, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `dataset_id` | `UUID` | `"11111111-2222-4333-a444-555555555555"` |
+| `dataset_name` | `String` | `"support-golden-set"` |
+| `data` | `String` | `"{\"query\": \"What is 2+2?\"}"` |
+| `target` | `String` | `"{\"answer\": \"4\"}"` |
+| `metadata` | `String` | `"{\"source\": \"prod\"}"` |
+| `task_id` | `String` | `"019c6634-0cb4-7f9d-8192-f36604488483"` |
+
+`data`, `target` ve `metadata`, dize olarak saklanan JSON'dur. `task_id`, değerlendirmelerin denemeleri grupladığı kimliktir; varsayılan olarak veri noktasının `id` değeridir ve veri kümesi içinde benzersizdir. `dataset_name`, veri kümesinin geçerli adıdır.
+
+
+### dataset_datapoint_versions
+
+`dataset_datapoints` ile aynı şema, ancak her veri noktası için tüm sürümleri ve geçmişi içerir.
+
+
+### labeling_queue_items
+
+Bir etiketleme kuyruğundaki öğe başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"01234567-89ab-4def-8234-426614174000"` |
+| `queue_id` | `UUID` | `"11111111-2222-4333-a444-555555555555"` |
+| `payload` | `String` | `"{\"data\": {...}, \"target\": {...}, \"metadata\": {...}}"` |
+| `metadata` | `String` | `"{\"source\": \"prod\"}"` |
+| `status` | `UInt8` | `0` |
+| `edit` | `String` | `"{\"answer\": \"4\"}"` |
+| `created_at` | `DateTime64(3, 'UTC')` | `"2021-01-01 00:00:00"` |
+| `updated_at` | `DateTime64(3, 'UTC')` | `"2021-01-01 00:00:00"` |
+
+`payload`, dizeleştirilmiş JSON olarak özgün tohumlanmış `{data, target, metadata}` değeridir. `edit`, dizeleştirilmiş JSON olarak geçerli kanonik hedeftir.
+
+`status`, `0` (etiketlenmemiş) veya `1` (onaylanmış) olur.
+
+Buradaki zaman damgalarının, diğer tabloların kullandığı `DateTime64(9, 'UTC')` değil, `DateTime64(3, 'UTC')` (milisaniye hassasiyeti) olduğuna dikkat edin.
+
+
+### signals
+
+Projedeki [Signal](/tr/signals/introduction) başına bir satır, geçerli tanımıyla.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"11111111-2222-4333-9444-555555555555"` |
+| `name` | `String` | `"Checkout failures"` |
+| `prompt` | `String` | `"Flag traces where the agent failed to complete checkout..."` |
+| `structured_output_schema` | `String` | `"{\"type\": \"object\", \"properties\": {...}}"` |
+| `metadata` | `String` | `"{\"disabled\": true}"` |
+| `llm_model` | `Nullable(String)` | `NULL` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+| `version` | `Int32` | `3` |
+
+`signal_events`, `signal_runs` veya `traces.signal_events` tablolarına `signals.id = signal_id` ile join yapın.
+
+`prompt`, Signal'ın talimatını tutar. `structured_output_schema` ve `metadata`, dize olarak saklanan JSON'dur. [Duraklatılmış](/tr/signals/quickstart#bir-sinyali-duraklatın-ve-sürdürün) bir Signal'ın `metadata` içinde `"disabled": true` vardır.
+
+`version`, Signal'ın geçerli tanım sürümüdür. Eski bir tanım altında üretilmiş olayları bulmak için bunu [`signal_events.signal_version`](#sinyal-sürümü) ile karşılaştırın.
+
+`llm_model`, kendi sunucunda barındırılan bir Signal'ın üzerinde çalıştığı, [LLM profilinden](/tr/platform/llm-profiles) seçilen modeldir. Signals'ın Laminar'ın kendi modeli üzerinde çalıştığı Laminar Cloud'da ve LLM profillerinden önce oluşturulmuş, hâlâ `LLM_PROVIDER` yapılandırması üzerinde çalışan kendi sunucunda barındırılan Signals için `NULL` olur.
+
+
+### evaluations
+
+[Değerlendirme](/tr/evaluations/introduction) çalıştırması başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"98765432-1098-4654-9210-987654321098"` |
+| `name` | `String` | `"prompt-v2"` |
+| `group_id` | `String` | `"group_a"` |
+| `metadata` | `Nullable(String)` | `"{\"model\": \"gpt-5.6-terra\"}"` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+
+`evaluation_trials` tablosuna `evaluations.id = evaluation_id` ile join yapın. `metadata`, dize olarak saklanan JSON'dur.
+
+
+### datasets
+
+[Veri kümesi](/tr/datasets/introduction) başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"11111111-2222-4333-a444-555555555555"` |
+| `name` | `String` | `"support-golden-set"` |
+| `indexed_on` | `Nullable(String)` | `NULL` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+
+`dataset_datapoints` tablosuna `datasets.id = dataset_id` ile join yapın. `indexed_on` eski bir ayardır ve genellikle `NULL` olur.
+
+### dashboards
+
+[Dashboard](/tr/platform/dashboards) başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"22222222-3333-4444-a555-666666666666"` |
+| `name` | `String` | `"Agent health"` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+
+`dashboard_charts` tablosuna `dashboards.id = dashboard_id` ile join yapın.
+
+### dashboard_charts
+
+Bir [dashboard](/tr/platform/dashboards) üzerindeki grafik başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"33333333-4444-4555-a666-777777777777"` |
+| `dashboard_id` | `UUID` | `"22222222-3333-4444-a555-666666666666"` |
+| `name` | `String` | `"Traces by status"` |
+| `query` | `String` | `"SELECT toStartOfInterval(start_time, toInterval(1, {interval_unit:String})) AS time, count() AS traces FROM traces WHERE start_time >= {start_time:DateTime64} AND start_time <= {end_time:DateTime64} GROUP BY time ORDER BY time"` |
+| `settings` | `String` | `"{\"config\": {\"type\": \"line\", ...}, \"layout\": {\"x\": 0, \"y\": 0, \"w\": 6, \"h\": 6}}"` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+
+`query`, grafiğin çalıştırdığı SQL'dir; dashboard'un zaman aralığından doldurduğu `{start_time:DateTime64}`, `{end_time:DateTime64}` ve `{interval_unit:String}` parametreleriyle. `settings`, dize olarak saklanan JSON'dur. Bir grafiğin konumu, 12 sütunluk bir ızgarada `settings.layout` (`x`, `y`, `w`, `h`) olur, bu yüzden `JSONExtract` ile okuyun:
+
+```sql
+-- Charts on each dashboard, top to bottom
+SELECT d.name AS dashboard, c.name AS chart,
+       JSONExtractInt(c.settings, 'layout', 'y') AS grid_row,
+       JSONExtractInt(c.settings, 'layout', 'x') AS grid_col
+FROM dashboard_charts c
+JOIN dashboards d ON d.id = c.dashboard_id
+ORDER BY dashboard, grid_row, grid_col
+```
+
+### table_views
+
+Kaydedilmiş [tablo görünümü](/tr/platform/table-views) başına bir satır.
+
+| Sütun | Tür | Örnek değer |
+|--------|------|---------------|
+| `id` | `UUID` | `"44444444-5555-4666-a777-888888888888"` |
+| `resource` | `String` | `"traces"` |
+| `name` | `String` | `"High-cost traces"` |
+| `config` | `String` | `"{\"sortBy\": \"cost\", \"isDefault\": true, \"sortDirection\": \"desc\", \"columnVisibility\": {\"id\": true, ...}}"` |
+| `created_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+| `updated_at` | `DateTime64(6)` | `"2021-01-01 00:00:00.000000"` |
+
+`resource`, görünümün ait olduğu tablodur: `traces`, `spans`, `sessions`, `evaluations`, `evaluation-v1.1` (bir değerlendirmenin veri noktaları), `datasets`, `dataset` (bir veri kümesinin veri noktaları), `queues`, `playgrounds`, `debugger-sessions`, `signal-runs` veya bir Signal'ın olay tablosu için `signal-events:<signal id>`.
+
+`config`, dize olarak saklanan JSON'dur. Anahtarları `columnOrder`, `columnVisibility`, `columnSizing`, `customColumns`, `filters`, `search`, `sortBy` ve `sortDirection` ile birlikte, her tablonun [proje varsayılan görünümünde](/tr/platform/table-views#proje-varsayılan-görünümünü-ayarlama) `true` olan `isDefault` değeridir:
+
+```sql
+-- The project default view of each table
+SELECT resource, name, updated_at
+FROM table_views
+WHERE JSONExtractBool(config, 'isDefault')
+ORDER BY resource
+```
+
+## Örnek sorgular
+
+**Modele göre maliyet dökümü:**
+```sql
+SELECT
+    model,
+    sum(total_cost) AS total_cost,
+    count(*) AS call_count
+FROM spans
+WHERE span_type = 'LLM' AND start_time > now() - INTERVAL 7 DAY
+GROUP BY model
+ORDER BY total_cost DESC
+```
+
+**En yavaş işlemler:**
+```sql
+SELECT name, avg(end_time - start_time) AS avg_duration_ms
+FROM spans
+WHERE start_time > now() - INTERVAL 1 DAY
+GROUP BY name
+ORDER BY avg_duration_ms DESC
+LIMIT 10
+```
+
+**Span türüne göre hata oranı:**
+```sql
+SELECT
+    name,
+    countIf(status = 'error') AS errors,
+    count(*) AS total,
+    round(errors / total * 100, 2) AS error_rate
+FROM spans
+WHERE start_time > now() - INTERVAL 1 DAY
+GROUP BY name
+HAVING total > 10
+ORDER BY error_rate DESC
+```
+
+**Belirli etiketlere sahip span'leri bulun:**
+```sql
+SELECT 
+    span_id, 
+    name, 
+    tags, 
+    start_time
+FROM spans
+WHERE has(tags, 'needs-review')
+  AND start_time > now() - INTERVAL 7 DAY
+ORDER BY start_time DESC
+LIMIT 100
+```
+
+**Türe göre olayları sayın:**
+```sql
+SELECT 
+    tupleElement(event, 'name') as event_name,
+    count(*) as event_count
+FROM spans
+ARRAY JOIN events as event
+WHERE start_time > now() - INTERVAL 1 DAY
+GROUP BY event_name
+ORDER BY event_count DESC
+```
+
+**Olaylardan önbellek isabet oranını bulun:**
+```sql
+SELECT 
+    countIf(arrayExists(e -> tupleElement(e, 'name') = 'cache_hit', events)) as cache_hits,
+    count(*) as total_spans,
+    round(cache_hits / total_spans * 100, 2) as cache_hit_rate
+FROM spans
+WHERE span_type = 'LLM'
+  AND start_time > now() - INTERVAL 1 DAY
+```
+
+**Signal başına önem derecesi karışımı:**
+```sql
+SELECT
+    e.signal_id AS signal_id,
+    countIf(e.severity = 2) AS critical,
+    countIf(e.severity = 1) AS warning,
+    countIf(e.severity = 0) AS info
+FROM traces
+ARRAY JOIN signal_events AS e
+WHERE start_time > now() - INTERVAL 7 DAY
+GROUP BY signal_id
+ORDER BY critical DESC
+```
+
+**Bir Signal tetikleyen ama henüz kümelenmemiş trace'ler:**
+```sql
+SELECT count() AS traces
+FROM traces
+WHERE start_time > now() - INTERVAL 1 DAY
+  AND notEmpty(signal_events)
+  AND empty(clusters)
+```
+
+**Ada göre Signal başına olaylar:**
+```sql
+SELECT
+    signal_name,
+    count() AS events,
+    countIf(severity = 2) AS critical
+FROM signal_events
+WHERE timestamp > now() - INTERVAL 7 DAY
+GROUP BY signal_name
+ORDER BY events DESC
+```
+
+**Bir gruptaki değerlendirme başına ortalama puan:**
+```sql
+SELECT
+    evaluation_id,
+    evaluation_name,
+    min(created_at) AS started,
+    avg(simpleJSONExtractFloat(scores, 'accuracy')) AS avg_accuracy,
+    count() AS datapoints
+FROM evaluation_trials
+WHERE group_id = {group_id:String}
+GROUP BY evaluation_id, evaluation_name
+ORDER BY started
+```
+
+**Denemeleri genelinde görev başına ortalama puan:**
+```sql
+SELECT
+    task_id,
+    count() AS trials,
+    avg(simpleJSONExtractFloat(scores, 'accuracy')) AS avg_accuracy
+FROM evaluation_trials
+WHERE evaluation_id = {evaluation_id:UUID}
+GROUP BY task_id
+ORDER BY avg_accuracy
+```
+
+**Değerlendirme veri noktası başına ortalama maliyet:**
+```sql
+SELECT 
+    evaluation_id,
+    avg(total_cost) as avg_cost,
+    avg(duration) as avg_duration_seconds,
+    count(*) as datapoint_count
+FROM evaluation_trials
+WHERE evaluation_id = {evaluation_id:UUID}
+GROUP BY evaluation_id
+```
+
+**Belirli span türlerine sahip değerlendirme veri noktalarını bulun:**
+```sql
+SELECT 
+    id,
+    group_id,
+    scores,
+    trace_spans
+FROM evaluation_trials
+WHERE arrayExists(s -> tupleElement(s, 'type') = 'LLM', trace_spans)
+  AND evaluation_id = {evaluation_id:UUID}
+LIMIT 100
+```
+
+**Değerlendirme veri noktaları genelinde span türlerini sayın:**
+```sql
+SELECT 
+    tupleElement(span, 'type') as span_type,
+    count(*) as span_count,
+    avg(tupleElement(span, 'duration')) as avg_duration
+FROM evaluation_trials
+ARRAY JOIN trace_spans as span
+WHERE evaluation_id = {evaluation_id:UUID}
+GROUP BY span_type
+ORDER BY span_count DESC
+```
+
+## Sonuçları dışa aktarma
+
+Sonuçları seçin ve "Export to Dataset." öğesine tıklayın. Sütunları veri kümesi alanlarına (`data`, `target`, `metadata`) eşleyin. Bunu, sorgu sonuçlarından değerlendirme veri kümeleri oluşturmak için kullanın.
+
+## SQL API
+
+Aynı sorguları HTTP üzerinden `POST /v1/sql/query` ile çalıştırın. Laminar verisini not defterlerine, zamanlanmış işlere veya kendi dashboard'larınıza çekmek için kullanın.
+
+```
+POST https://api.lmnr.ai/v1/sql/query
+```
+
+Bir proje API anahtarıyla Bearer jetonu olarak kimlik doğrulayın (`Authorization: Bearer <PROJECT_API_KEY>`). Anahtar projeyi tanımlar, bu yüzden sorgular asla bir proje kimliğine başvurmaz.
+
+<Note>
+Kendi sunucunda barındırma: temel URL'yi, port dahil app-server HTTP kaynağınızla değiştirin. Örneğin `http://localhost:8000/v1/sql/query`.
+</Note>
+
+### İstek
+
+| Alan | Tür | Zorunlu | Açıklama |
+|-------|------|----------|-------------|
+| `query` | string | Evet | Tek bir `SELECT` ifadesi, düzenleyiciyle aynı sözdizimi |
+| `parameters` | object | Hayır | `query` içindeki `{name:Type}` yer tutucularının değerleri. Varsayılan `{}` |
+
+```bash
+curl -X POST https://api.lmnr.ai/v1/sql/query \
+  -H "Authorization: Bearer $LMNR_PROJECT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "SELECT name, span_type, start_time FROM spans WHERE start_time > now() - INTERVAL 1 DAY ORDER BY start_time DESC LIMIT 3"
+  }'
+```
+
+Satırlar bir `data` dizisinde döner, satır başına bir nesne, seçtiğiniz sütunlara (veya takma adlara) göre anahtarlanmış:
+
+```json
+{
+  "data": [
+    {
+      "name": "openai.chat",
+      "span_type": "LLM",
+      "start_time": "2026-09-02 21:14:07.925746000"
+    }
+  ]
+}
+```
+
+64 bit tamsayılar dize olarak değil JSON sayısı olarak döndürülür.
+
+### Parametre geçirme
+
+Sorgu dizelerini elle oluşturmayın. SQL içinde `{name:Type}` yer tutucuları yazın ve değerleri `parameters` içinde gönderin; burada `Type`, değerin ClickHouse türüdür:
+
+```bash
+curl -X POST https://api.lmnr.ai/v1/sql/query \
+  -H "Authorization: Bearer $LMNR_PROJECT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "SELECT name, start_time FROM spans WHERE span_type = {span_type:String} AND start_time > {since:DateTime} ORDER BY start_time DESC LIMIT 100",
+    "parameters": { "span_type": "LLM", "since": "2026-09-01 00:00:00" }
+  }'
+```
+
+Türler, [Tablo şemaları](#tablo-şemaları) içindeki sütun türleriyle eşleşir: `String`, `UUID`, `Int64`, `Float64`, `DateTime`, `Array(String)` vb.
+
+### SDK'lardan
+
+Her iki SDK da uç noktayı sarar ve `data` dizisini doğrudan döndürür.
+
+<Tabs>
+  <Tab title="TypeScript">
+    ```typescript
+    import { LaminarClient } from '@lmnr-ai/lmnr';
+
+    const client = new LaminarClient({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    });
+
+    const rows = await client.sql.query(
+      `SELECT count(*) AS spans
+       FROM spans
+       WHERE span_type = {span_type:String}
+         AND start_time > now() - INTERVAL 1 DAY`,
+      { span_type: 'LLM' },
+    );
+
+    console.log(rows[0].spans);
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    import os
+    from lmnr import LaminarClient
+
+    client = LaminarClient(project_api_key=os.environ["LMNR_PROJECT_API_KEY"])
+
+    rows = client.sql.query(
+        """
+        SELECT count(*) AS spans
+        FROM spans
+        WHERE span_type = {span_type:String}
+          AND start_time > now() - INTERVAL 1 DAY
+        """,
+        {"span_type": "LLM"},
+    )
+
+    print(rows[0]["spans"])
+    ```
+  </Tab>
+</Tabs>
+
+### Limitler
+
+- Yalnızca [Neleri sorgulayabilirsiniz](#neleri-sorgulayabilirsiniz) içinde listelenen tablolara karşı `SELECT` sorguları kabul edilir. Diğer her şey veritabanına ulaşmadan reddedilir.
+- Sorgular `project_id` değerine başvuramaz. API anahtarı sonuçları zaten tek bir projeye sınırlar.
+- Sorgunuzdaki `SETTINGS` yan tümceleri yok sayılır. Her sorgu sunucu tarafı yürütme süresi, bellek ve sonuç boyutu limitleri altında çalışır, bu yüzden büyük taramalar için zaman aralığını daraltın ve bir `LIMIT` ekleyin.
+- Sorgular proje başına hız sınırına tabidir.
+
+### Hatalar
+
+Hatalar, tek bir `error` alanı olan bir JSON gövdesi döndürür:
+
+```json
+{ "error": "Query validation failed: Only SELECT statements are allowed" }
+```
+
+| Durum | Anlamı |
+|--------|---------|
+| 400 | Sorgu doğrulamadan geçemedi veya veritabanı reddetti (hatalı sözdizimi, bilinmeyen sütun, eksik parametre) |
+| 401 | Eksik veya geçersiz proje API anahtarı |
+| 429 | Proje hız limiti aşıldı. Geri çekilmeyle yeniden deneyin |
+
+## Tam referans
+
+Eksiksiz ClickHouse SQL sözdizimi için [ClickHouse belgelerine](https://clickhouse.com/docs/en/sql-reference) bakın.

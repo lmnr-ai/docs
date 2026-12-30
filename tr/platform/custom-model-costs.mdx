@@ -1,0 +1,104 @@
+---
+title: Kendi sunucunda barındırılan ve ince ayarlı modeller için özel model maliyetleri
+sidebarTitle: Özel model maliyetleri
+---
+
+Laminar, her LLM span'ini büyük sağlayıcıları kapsayan yerleşik bir tablodan fiyatlandırır. **Özel model maliyetleri, bu tablonun bilmediği modeller için proje bazında kendi fiyatlandırmanızı tanımlamanızı sağlar**: ince ayarlı dağıtımlar, kendi sunucunuzda barındırılan açık ağırlıklı modeller, özel çıkarım uç noktaları veya liste fiyatından farklı, pazarlık edilmiş bir tarife. Proje ayarlarında bir kez fiyat belirleyin; o andan itibaren alınan eşleşen her span bu fiyatla maliyetlendirilir.
+
+<Frame caption="Proje ayarları: iki özel fiyat, biri bir sağlayıcıya bağlı, diğeri sağlayıcı taşımayan span'lerle eşleşiyor">
+  <img src="/images/platform/custom-model-costs-table.png" alt="Girdi, önbellek okuma ve çıktı fiyatlarıyla iki özel model maliyeti kaydını listeleyen Model costs ayarları sayfası" />
+</Frame>
+
+Özel fiyatlar **proje bazındadır** ve yerleşik tablodan önceliklidir. Alım sırasında uygulanırlar; bir fiyat değişikliği o andan sonra alınan span'leri etkiler, zaten saklanmış span'leri etkilemez.
+
+## Özel fiyat ekleme
+
+<Steps>
+  <Step title="Model costs'u açın">
+    Proje kenar çubuğunda, **Project settings** altında **Settings > Model costs**'a gidin.
+  </Step>
+  <Step title="Kaydı oluşturun">
+    **Model cost**'a tıklayın ve formu doldurun.
+
+    <Frame caption="Ekleme iletişim kutusu: fiyatlar milyon token başına dolar olarak girilir">
+      <img src="/images/platform/custom-model-cost-dialog.png" alt="Sağlayıcı, model ile girdi, önbellek okuma ve çıktı fiyat alanları olan özel model maliyeti ekleme iletişim kutusu" />
+    </Frame>
+
+    | Alan | Notlar |
+    |---|---|
+    | **Provider** | İsteğe bağlı. Span'lerinizdeki `gen_ai.system` ile eşleşmelidir. Sağlayıcı taşımayan span'lerle eşleşmesi için boş bırakın. |
+    | **Model** | Zorunlu. Span'lerinizdeki model adıyla birebir eşleşmelidir. |
+    | **Input** | Girdi (prompt) token'larının fiyatı. |
+    | **Cache read** | Bir prompt önbelleğinden okunan token'ların fiyatı. Genellikle girdi fiyatının bir kesridir. |
+    | **Output** | Çıktı (completion) token'larının fiyatı. |
+
+    Her fiyatı, sağlayıcıların tarifelerini yayımladığı biçimle uyumlu olarak **milyon token başına dolar** cinsinden girin. Laminar içeride token başına orana dönüştürür. **Input** veya **Output**'tan en az biri zorunludur; bir alanı boş bırakırsanız o token sınıfı ücretlendirilmez.
+  </Step>
+  <Step title="Bir span üzerinde doğrulayın">
+    Model üzerinden bir istek gönderin, trace'i açın ve LLM span'indeki maliyeti kontrol edin. `$0` görünüyorsa sağlayıcı veya model dizesi eşleşmiyordur: aşağıdaki [Özel fiyatım neden uygulanmıyor?](#özel-fiyatım-neden-uygulanmıyor) bölümüne bakın.
+  </Step>
+</Steps>
+
+Düzenleme ve silme, her satırdaki kalem ve çöp kutusu simgeleridir. İkisi de bir sonraki alınan span'de geçerli olur.
+
+## Adlar span özniteliklerinizle birebir eşleşmelidir
+
+Özel bir fiyatın sessizce uygulanmamasına yol açan tek şey budur. **Girdiğiniz model ve sağlayıcı, span'lerinizdeki değerlerle birebir eşleştirilir**; büyük/küçük harf duyarsızlığı dışında normalleştirme yoktur:
+
+- **Model**, `gen_ai.response.model` ile eşleştirilir; yanıt modeli yoksa `gen_ai.request.model`'e düşer. Tarih veya sürüm soneki adın parçasıdır: `acme-llm-v1` için bir kayıt, `acme-llm-v1-2026-01-01` bildiren bir span ile eşleşmez. Dağıtılan her varyant için ayrı bir kayıt ekleyin.
+- **Provider**, ilk noktadan sonrasını kırptıktan sonra `gen_ai.system` ile eşleştirilir (`anthropic.messages` bildiren bir span, `anthropic` kaydıyla eşleşir). `anthropic.messages` değil, `anthropic` girin.
+- **Boş Provider, "herhangi biri" değil, boş demektir**. Sağlayıcısı olmayan bir kayıt yalnızca hiç `gen_ai.system` taşımayan span'lerle eşleşir. Span'leriniz bir sağlayıcı ayarlıyorsa kayıt da aynı sağlayıcıyı ayarlamalıdır.
+
+Büyük/küçük harf önemli değildir: eşleştirmeden önce her iki taraf da küçük harfe çevrilir. Span'lerinizin taşıdığı tam dizeleri okumak için sorgulayın:
+
+```sql
+SELECT DISTINCT provider, model
+FROM spans
+WHERE span_type = 'LLM'
+```
+
+Bunu [SQL editor](/tr/platform/sql-editor) içinde çalıştırın ve değerleri doğrudan forma kopyalayın. Laminar'ın okuduğu özniteliklerin tam listesi için [span öznitelik başvurusuna](/tr/tracing/structure/span-attribute-reference) bakın.
+
+## Laminar bir fiyatı nasıl seçer
+
+Her LLM span'i için, sırayla:
+
+1. **Span üzerindeki açık maliyet öznitelikleri.** Bir span `gen_ai.usage.input_cost`, `output_cost` veya `cost` ayarlıyorsa Laminar bu sayıları kullanır ve hiçbir fiyat tablosuna bakmaz. Maliyeti kendiniz hesapladığınızda bu kaçış yoludur: bkz. [LLM maliyet izleme](/tr/tracing/cost-tracking).
+2. **Projenizin özel fiyatları**, yukarıda anlatıldığı gibi birebir eşleştirilir.
+3. **Yerleşik fiyat tablosu**, normalleştirme yapar: tarih anlık görüntülerini kırpar ve sağlayıcı önekli varyantları dener; böylece `gpt-5-mini-2026-04-01` yine `gpt-5-mini` fiyatlandırmasına çözülür.
+
+Hiçbiri eşleşmezse span'in maliyeti `0` olur.
+
+## Fiyatları başka bir projeye kopyalama
+
+Bir projede en az bir özel fiyat olduğunda **Copy to project** düğmesi görünür. Aynı çalışma alanında bir hedef proje seçin; Laminar her kaydı kopyalar. Birkaç proje aynı kendi sunucusunda barındırılan modelleri paylaştığında bu hızlı yoldur.
+
+<Warning>
+  Kopyalama, hedef projedeki tüm özel model maliyetlerinin **yerine geçer**. Orada var olan kayıtlar önce silinir, birleştirilmez.
+</Warning>
+
+## Özel fiyatım neden uygulanmıyor?
+
+Bunları sırayla kontrol edin:
+
+- **Span maliyeti `$0`.** Sağlayıcı veya model eşleşmiyor. Yukarıdaki SQL sorgusunu çalıştırın ve karakter karakter karşılaştırın; tarih soneklerine ve beklemediğiniz bir sağlayıcıya dikkat edin.
+- **Span'de yapılandırmadığınız bir maliyet var.** Ya enstrümantasyonunuz açık maliyet öznitelikleri ayarlıyor (bunlar doğrudan kazanır) ya da model yerleşik tabloya göre çözülmüştür. Kodunuzun `gen_ai.usage.*_cost` ayarlayıp ayarlamadığını kontrol edin.
+- **Yalnızca eski span'ler yanlış.** Fiyatlar alım sırasında uygulanır. Fiyatı eklemeden önce saklanan span'ler özgün maliyetlerini korur.
+- **Token sayıları eksik.** Herhangi bir fiyatın çarpılacak token sayılarına ihtiyacı vardır. `input_tokens` ve `output_tokens` `0` ise önce enstrümantasyonu düzeltin: [LLM maliyet izleme](/tr/tracing/cost-tracking) ayarlanacak öznitelikleri kapsar.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="LLM maliyet izleme" href="/tr/tracing/cost-tracking">
+    Özel bir sağlayıcıyı elle enstrümante edin ve token sayılarını veya açık maliyetleri ayarlayın.
+  </Card>
+  <Card title="Span öznitelik başvurusu" href="/tr/tracing/structure/span-attribute-reference">
+    Laminar'ın okuduğu her öznitelik, model ve sağlayıcı anahtarları dahil.
+  </Card>
+  <Card title="SQL editor" href="/tr/platform/sql-editor">
+    Trace'ler ve span'ler genelinde maliyet ve token toplamlarını sorgulayın.
+  </Card>
+  <Card title="Dashboards" href="/tr/platform/dashboards">
+    Harcamayı zamana göre, modele veya sağlayıcıya göre gruplayarak grafikleyin.
+  </Card>
+</CardGroup>

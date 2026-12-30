@@ -1,0 +1,141 @@
+---
+title: SDK yaşam döngüsü
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-laminar-flush">Laminar.flush()</Heading>
+
+    Bekleyen span'leri arka uca flush eder.
+
+    ```typescript
+    // At end of script or Lambda handler
+    await Laminar.flush();
+    ```
+
+    **Dönüş:** `Promise<void>`
+
+    **Ne zaman kullanılır:**
+    - CLI betiklerinin sonunda
+    - Sunucusuz işlev işleyicilerinin sonunda
+    - Süreç çıkışından önce
+
+    **Ne zaman KULLANILMAZ:**
+    - Web sunucusu istek işleyicilerinde (performansı düşürür)
+
+    ---
+
+    <Heading level={2} id="ts-laminar-shutdown">Laminar.shutdown()</Heading>
+
+    Span'leri flush eder ve izlemeyi kapatır.
+
+    ```typescript
+    await Laminar.shutdown();
+    // Can call Laminar.initialize() again if needed
+    ```
+
+    **Dönüş:** `Promise<void>`
+
+    **Not:** Zorla flush eder, yapılandırmayı/bağlamı temizler, kaynakları serbest bırakır. Sonrasında yeniden başlatılabilir.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-get-http-url">Laminar.getHttpUrl()</Heading>
+
+    Yapılandırılmış HTTP URL'sini döndürür.
+
+    **Dönüş:** `string`
+
+    ---
+
+    <Heading level={2} id="ts-laminar-get-project-api-key">Laminar.getProjectApiKey()</Heading>
+
+    Yapılandırılmış proje API anahtarını döndürür.
+
+    **Dönüş:** `string`
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-laminar-flush">Laminar.flush()</Heading>
+
+    Bekleyen span'leri arka uca flush eder.
+
+    ```python
+    # At end of script
+    Laminar.flush()
+    ```
+
+    **Dönüş:** `bool`: Başarı durumu (Laminar başlatılmamışsa `False`)
+
+    **Ne zaman kullanılır:**
+    - CLI betiklerinin sonunda
+    - Web sunucularının düzgün kapatılmasında
+
+    **Ne zaman KULLANILMAZ:**
+    - Web sunucusu istek işleyicilerinde (performansı düşürür)
+
+    ---
+
+    <Heading level={2} id="py-laminar-force-flush">Laminar.force_flush()</Heading>
+
+    Span'leri zorla flush eder ve tamamlanana kadar bekler. Bağlamı sıfırlar.
+
+    ```python
+    # In AWS Lambda handler
+    def handler(event, context):
+        Laminar.initialize()
+        result = process(event)
+        Laminar.force_flush()  # Blocks until spans exported
+        return result
+    ```
+
+    **Dönüş:** `None`
+
+    **Kullanım:** Arka plan iş parçacıklarının öldürülebileceği AWS Lambda ve sunucusuz ortamlar.
+
+    **Davranış:** Span işlemcisini içeride kapatır ve yeniden başlatır. Yalıtılmış bağlamı temizler; sonraki span'ler yeni trace'ler başlatır.
+
+    ---
+
+    <Heading level={2} id="py-laminar-shutdown">Laminar.shutdown()</Heading>
+
+    Span'leri flush eder ve izlemeyi kapatır.
+
+    ```python
+    Laminar.shutdown()
+    # Cannot re-initialize in same process
+    ```
+
+    **Dönüş:** `None`
+
+    **Not:** JavaScript SDK'nın aksine Python SDK, kapatmadan sonra yeniden başlatılamaz.
+
+    ---
+
+    <Heading level={2} id="py-edge-cases">Uç durumlar</Heading>
+
+    - **Girdi/çıktı boyutu:** 10 MB'dan büyük değerler, sonda `...[Laminar: truncated]` işaretiyle 10 MB limitine kısaltılır. Kaydedilen değer artık geçerli JSON değildir, ancak yükün başı korunur.
+    - **Başlatılmamış:** `Laminar.initialize()` çağrılmadıysa:
+      - `@observe()` özgün işlevi değiştirmeden döndürür
+      - Elle span yöntemleri `NonRecordingSpan` döndürür
+    - **Üreteçler:** `@observe()`, çıktı kaydı için yield edilen tüm değerleri toplar
+    - **Span yaşam döngüsü:** `start_span`/`start_active_span` LIFO sırasıyla bitmelidir. İhlal, bağlam hiyerarşisini bozabilir.
+    - **Bağlam yalıtımı:** Varsayılan olarak `@observe()` yalıtılmış bağlam kullanır. Mevcut OTEL trace'lerini sürdürmek için `preserve_global_context=True` ayarlayın.
+    - **force_flush:** Yalıtılmış bağlamı temizler. Sonraki span'ler yeni trace'ler başlatır.
+
+    ---
+
+    <Heading level={2} id="py-laminar-get-http-url">Laminar.get_base_http_url()</Heading>
+
+    Yapılandırılmış OTLP HTTP URL'sini döndürür.
+
+    **Dönüş:** `str | None`
+
+    ---
+
+    <Heading level={2} id="py-laminar-get-project-api-key">Laminar.get_project_api_key()</Heading>
+
+    Yapılandırılmış proje API anahtarını döndürür.
+
+    **Dönüş:** `str | None`
+  </Tab>
+</Tabs>

@@ -1,0 +1,148 @@
+---
+title: "Sinyaller"
+sidebarTitle: "Giriş"
+---
+
+Yapay zeka ajanları çoğu zaman bir hata fırlatmadan başarısız olur. Yanlış belgeyi alıntılar, yanlış düğmeye tıklar veya desteklenmeyen bir iddiayı olgu gibi sunarlar. Bu hatalar, olasılıksal modellere dayanmanın doğasında olan bir risktir; yine de bir çalıştırma geleneksel gözlemlenebilirlik sistemlerine sağlıklı görünebilir: her araç çağrısı başarılı olur, gecikme normal kalır ve hiçbir hata günlüğe yazılmaz. Bu metriklere dayanan bir uyarı, bir hukuk ajanının yanlış belgeyi alıntıladığını size söyleyemez.
+
+Bu hataları tespit etmek, ajandan ne yapmasının istendiğini ve bunu nasıl yaptığını anlamayı gerektirir. Bu kanıt trace'inde yaşar: çalıştırmanın nasıl geliştiğini gösteren girdiler, kaydedilmiş akıl yürütme, araç çağrıları ve çıktılar. **Laminar'ın Sinyalleri, hataları belirlemek ve bunları izleyip uyarı alabileceğiniz yapılandırılmış olaylara dönüştürmek için ajan trace'lerini analiz eder.**
+
+## Trace'lerden yapılandırılmış olaylara
+
+Sinyaller, trace analiz ajanımız tarafından çalıştırılır. **Sinyaller ajanı** üç girdi alır:
+
+- **Trace**: analiz edilecek ajan çalıştırması.
+- **Talimat**: ne aranacağı, düz dilde.
+- **JSON şeması**: bir eşleşme bulunduğunda ne kaydedileceği.
+
+<Frame caption="Bir kodlama ajanının raporu kendi test çıktısıyla çelişir ve Sinyaller ajanı bunu yapılandırılmış bir olay olarak kaydeder.">
+  <img
+    src="/images/signals/signal-intro.svg"
+    alt="Bir trace ile bir Sinyalin talimatı ve şeması Sinyaller ajanına girer; ajan bir sinyal olayı çıkarır. Trace'te bir kodlama ajanı test çalıştırır: bir test eksik bir işlev yüzünden başarısız olur, uçtan uca test farklı bir hatada başarısız olur ve birim testleri geçer. Son raporu her iki başarısızlığı da aynı eksik işleve bağlar. Talimat, ajanın son raporunun kendi araç çıktılarının çeliştiği bir sonuç belirtip belirtmediğini sorar; şema claim, evidence ve claim_type alanlarından oluşur. Sinyaller ajanı bir olay çıkarır: claim_type root_cause, evidence 'e2e test: different error', severity critical."
+  />
+</Frame>
+
+Bir talimat ve bir şema birlikte bir **Sinyal** tanımlar. Sinyaller ajanı her trace'teki ilgili adımları okur ve şema alanlarınız ile kanıtına bağlantılar içeren bir **sinyal olayı** döndürür. Eşleşme bulamazsa olay döndürmez.
+
+<Frame caption="Bitmiş her trace, Sinyalin tetikleyicisi ve filtrelerine karşı denetlenir, ardından Sinyaller ajanı tarafından okunur. Eşleşen bir trace, bir kümeye gruplanan, SQL için saklanan ve uyarılarınıza karşı denetlenen bir olay üretir.">
+  <img
+    src="/images/signals/signal-lifecycle.svg"
+    alt="Bir Sinyal çalıştırmasının yaşam döngüsü. Bir trace biter ve Sinyalin tetikleyicisi, örnekleme oranı ve filtrelerine karşı denetlenir; bunları geçemeyen bir trace atlanır ve çalıştırma kaydedilmez. Geçen bir trace Sinyaller ajanına gider; eşleşme bulmazsa çalıştırma olaysız tamamlanır. Eşleşme bulursa trace_id, claim_type root_cause ve severity critical içeren bir sinyal olayı döndürür. Olay bir kümeye katılır, SQL için signal_events tablosunda saklanır ve uyarı kurallarına karşı denetlenir; canlı çalıştırmalarda Slack veya e-posta bildirimi gider."
+  />
+</Frame>
+
+Sinyaller ajanının trace'inizi işlemeye ne zaman başlayacağını ayarlamak için **tetikleyiciler ve trace filtreleri** yapılandırabilir veya geçmiş trace'leri analiz etmek için bir **geriye dönük çalıştırma** kullanabilirsiniz.
+
+Bir sinyal olayı oluşturulduktan sonra yapılandırılmış alanları **[SQL'de sorgulanabilir](/tr/platform/sql-editor)**. Olayları filtreleyebilir, bir davranışın ne sıklıkla olduğunu sayabilir ve sonuçları trace'ler arasında karşılaştırabilirsiniz.
+
+Laminar, benzer olayları bulgularının anlamına göre otomatik olarak **[kümelere](/tr/signals/clusters)** gruplar. Kümeler, binlerce olay arasında kalıpları fark etmenize, hangi sorunların tekrarlandığını görmenize ve ne kadar yaygın olduklarını anlamanıza yardımcı olur. Laminar Agent her yeni küme için örnek trace'ler ve önerilen bir düzeltme içeren bir rapor yazar; siz de kümeleri, bir izleyicideki sorunlar gibi, üzerinde çalıştıkça çözer veya arşivlersiniz.
+
+Bunun üzerine, yeni bir sinyal olayı koşullarınızla eşleştiğinde veya yeni bir küme oluştuğunda Slack veya e-posta ile sizi bilgilendirmek için **[uyarılar](/tr/signals/alerts)** yapılandırabilirsiniz.
+
+## Örnek: kendi kanıtıyla çelişen bir raporu yakalayın
+
+Yukarıdaki trace'te bir kodlama ajanı, iki başarısız teste rağmen işini tamamlanmış olarak bildirir. Her iki başarısızlığı da aynı önceden var olan soruna bağlar, ancak bir test günlüğü farklı bir hata gösterir.
+
+Her araç çağrısı başarılı oldu. Hata ajanın akıl yürütmesindedir ve raporuna güvenirseniz yanlış hatayı ararsınız.
+
+Ajanın kendi kanıtıyla çelişen raporları bulmak için şu talimatla bir Sinyal oluşturduk:
+
+> Ajanın son raporu, kendi araç çıktılarının çeliştiği bir sonuç belirtiyor mu? İddiayı ve ona karşı kanıtı kaydedin.
+
+Şema üç alan tanımlar:
+
+- `claim`: son rapordaki ifade.
+- `evidence`: onunla çelişen araç çıktısı.
+- `claim_type`: `root_cause`, `completion`, `verification` veya `other` değerlerinden biri.
+
+Bu trace için olay şöyle görünür:
+
+```json
+{
+  "claim": "Both test failures come from the same pre-existing missing function.",
+  "evidence": "The end-to-end test failed on a different missing import.",
+  "claim_type": "root_cause"
+}
+```
+
+Artık ajanımızın en sık hangi tür iddiaları yanlış yaptığını görmek için trace'ler arasında `claim_type` kullanabiliriz.
+
+## Her trace'te maliyet etkin ve güvenilir analiz
+
+Bir ajanı üretimde izlemek için trace analizinin **güvenilecek kadar doğru** ve **her trace'te çalıştırılacak kadar ucuz** olması gerekir. Örnekleme hataları görünmez bırakır; gürültülü sonuçlar ise uyarılara göre hareket etmeyi zorlaştırır. Hazır modeller çoğu zaman bir ödünleşmeye zorlar: daha ucuz modeller hataları kaçırır veya kanıtın desteklemediği sorunları işaretler; daha yetenekli modeller ise her trace'i analiz etmeyi üretim ölçeğinde fazla pahalı kılar.
+
+Her iki gereksinimi karşılamak için **flow-1** modelini özellikle ajan trace analizi için pekiştirmeli öğrenmeyle eğittik:
+
+- **Kalite**: [karşılaştırmamızda](https://laminar.sh/blog/flow-1) hata tespit kalitesinde GPT-6-sol ile eşleşir ve **23 kat** daha ucuzdur.
+- **Maliyet**: **Her biri 100 bin token olan 1 bin trace'i işlemek ortalama yalnızca 3,5 $ tutar**. Sinyaller fiyatlandırması hakkında daha fazla bilgi için [buraya](https://laminar.sh/pricing) bakın ve harcamanızı [kullanım uyarıları ve kesin sınırlarla](/tr/platform/usage-limits) sınırlayın.
+
+<Frame caption="1 $ karşılığında analiz edilen her trace için bir nokta.">
+  <img
+    src="/images/signals/signal-flow-1.svg"
+    alt="flow-1, 1 $ başına 23 kat daha fazla trace işleyerek GPT-6-sol düzeyinde trace analizi sunar. 1 $ karşılığında analiz edilen her trace için bir nokta: GPT-6-sol 38 trace analiz eder, flow-1 888 trace analiz eder."
+  />
+</Frame>
+
+Bu, ince hataları yakalamak için gereken kaliteyle her üretim trace'ini analiz etmeyi pratik hale getirir.
+
+## Kendi trace analizinizi tanımlayın
+
+Sinyaller, trace'leri analiz etmenin genel bir yoludur. Ne aranacağına ve ne kaydedileceğine siz karar verirsiniz. Bir talimat geniş bir soru sorabilir, birkaç koşulu birleştirebilir veya farklı adımlardaki kanıtı karşılaştırabilir. Çıktı şeması, sonuçtaki alanlar ve kategoriler üzerinde size denetim verir.
+
+Örneğin bir Sinyalden şunları isteyebilirsiniz:
+
+- **Belirli bir davranışı tespit etmek**: _Ajan, iade aracını çağırmadan bir iade sözü verdi mi?_ Sözü ve eksik eylemi kaydedin.
+- **Bir konuşmayı sınıflandırmak**: _Kullanıcı neyi başarmaya çalışıyordu ve çözüldü mü?_ Bir niyet ve bir sonuç döndürün.
+- **Bilgi çıkarmak**: _Kullanıcı hangi entegrasyonları istedi?_ Entegrasyon adlarını ve yaptıkları istekleri toplayın.
+- **Kanıtı karşılaştırmak**: _Sözleşmedeki tutarlar eşlik eden notla uyuşuyor mu?_ Uyuşmazlıkları ve nerede göründüklerini kaydedin.
+
+## Talimatı yazın
+
+Talimat tam bir LLM prompt'u değildir. Sinyaller ajanı zaten bir trace analiz ettiğini, trace'in nasıl düzenlendiğini, bir bulgunun arkasındaki span'lere nasıl atıf yapılacağını ve sizin şemanızda bir olayın nasıl döndürüleceğini veya hiçbir şey eşleşmediğinde olay döndürülmeyeceğini bilir. **Talimatınız yalnızca ne aranacağını söyler.**
+
+Genel bir açıklama genellikle yeterlidir. Bunlar tam talimatlardır:
+
+> Ajanın kullanıcının isteğini tamamlamadan vazgeçtiği çalıştırmaları bulun.
+
+> Ajan, iade aracını çağırmadan bir iade sözü verdi mi?
+
+> Kullanıcı neyi başarmaya çalışıyordu? Birincil niyeti sınıflandırın.
+
+Sinyaller ajanının zaten hallettiği şeyleri dışarıda bırakın:
+
+- **Bir rol veya persona.** _Yapay zeka ajanlarını değerlendiren uzman bir yargıçsınız_ diye başlamayın. Ajanın rolü sabittir.
+- **Trace'in nasıl okunacağı.** Trace biçimi, span türleri ve uzun girdiler ile çıktılar sizin yerinize işlenir.
+- **Çıktı biçimi.** JSON istemeyin veya yanıt şeklini tarif etmeyin. İstediğiniz alanları çıktı şemasına koyun ve her alanın açıklamasını, içine ne gireceğini söylemek için kullanın.
+- **Ne zaman sessiz kalınacağı.** Eşleşmesi olmayan bir trace zaten olay döndürmez.
+
+Ayrıntıyı yalnızca sonuçlar gerektirdiğinde ekleyin. Olaylar eşleşme saymadığınız vakalar içeriyorsa neyin sayılıp neyin sayılmadığını söyleyin; örneğin _Geçersiz argümanlı araç çağrılarını bildirin. Bir ağ hatası yüzünden başarısız olan araç çağrılarını bildirmeyin._ Create Signal çekmecesindeki **Issues** şablonu daha uzun bir örnektir: neyin bildirilebilir olduğunu ve neyin olmadığını açıkça yazar ve yine de rolü ile çıktı biçimini Sinyaller ajanına bırakır. [Kümeler](/tr/signals/clusters#kümeler-ne-zaman-işe-yarar), bir talimatın fazla geniş olduğu yeri size gösterir.
+
+## Sinyaller nasıl faturalandırılır
+
+Laminar Cloud üzerinde Sinyaller Laminar'ın kendi modelinde çalışır; bu yüzden bir model API anahtarı getirmeniz gerekmez. Her Sinyal çalıştırması, Sinyaller ajanının trace'i okumak ve sonucunu yazmak için kullandığı token'lara göre faturalandırılır (girdi, önbelleğe alınmış girdi ve çıktı token'ları).
+
+- **Ne sayılır**: canlı tetikleyicilerden ve [geriye dönük çalıştırmalardan](/tr/signals/quickstart) gelen her çalıştırma. Sinyalin tetikleyicisini, filtrelerini veya örnekleme oranını geçmeyen bir trace atlanır ve hiçbir maliyeti yoktur.
+- **Dahil kullanım**: Scale, her faturalama döngüsünde 50 $ Sinyaller kullanımı içerir ve bunun ötesindeki kullanımı token başına faturalandırır. Pro her çalıştırmayı token başına faturalandırır. Sinyaller Free planda yoktur ve 14 günlük Pro denemesi sırasında ücretsizdir.
+- **Tarifeler**: her planın token başına fiyatları [fiyatlandırma sayfasındadır](https://laminar.sh/pricing).
+- **Harcamayı denetleme**: filtreler ve örnekleme oranı, her Sinyalin kaç trace analiz edeceğini belirler. Harcamayı **Settings > Usage** içinde izleyin ve [kullanım uyarıları ve kesin sınırlarla](/tr/platform/usage-limits) sınırlayın.
+
+## Başlayın
+
+Laminar'da yeniyseniz [ajanınızın trace'lerini göndererek](/tr/getting-started) başlayın. Yeni projeler, katılım sırasında seçtiğiniz Sinyallerle başlar: ajanınızın yaptığı hataları kaydeden **Issues** ve isteğe bağlı olarak **Intent** ile **Friction**. Proje kenar çubuğunda **Signals** bölümünü genişletin ve bulgularını incelemek için birini açın.
+
+Kendi Sinyalinizi oluşturduğunuzda, uyarılarına güvenmeden önce bulgularını temsili trace'ler üzerinde gözden geçirin. Sonuçlar model yargılarıdır ve bağlı kanıt bunları denetlemenizi sağlar.
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" icon="play" href="/tr/signals/quickstart">
+    İlk Sinyalinizi oluşturun ve olaylarını inceleyin.
+  </Card>
+  <Card title="CLI" icon="terminal" href="/tr/signals/cli">
+    Sinyalleri terminalinizden tanımlayın ve yönetin.
+  </Card>
+  <Card title="Kümeler" icon="boxes" href="/tr/signals/clusters">
+    Tekrarlayan sorunları ajanın yazdığı raporlarla ayıklayın.
+  </Card>
+  <Card title="Uyarılar" icon="bell" href="/tr/signals/alerts">
+    Bir Sinyal bir sorun bulduğunda veya yeni bir olay kümesi oluştuğunda bildirim alın.
+  </Card>
+</CardGroup>

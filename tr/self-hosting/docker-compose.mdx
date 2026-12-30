@@ -1,0 +1,114 @@
+---
+title: Laminar'ı Docker Compose ile kendi sunucunda barındırma
+sidebarTitle: Docker Compose
+---
+
+Docker Compose, tek bir makinede hafif, tek düğümlü bir Laminar çalıştırır: frontend, uygulama sunucusu, PostgreSQL, ClickHouse ve tam metin arama için Quickwit. Yerel geliştirme ve küçük kurulumlar için kendi sunucunda barındırmanın en hızlı yoludur. Tam üretim yığını için (RabbitMQ, Redis ve ayrı bir işleme tüketicisi ile) Kubernetes üzerinde [Helm chart](/tr/self-hosting/kubernetes) kullanın.
+
+## Kurulum
+
+```bash
+git clone https://github.com/lmnr-ai/lmnr
+cd lmnr
+docker compose up -d
+```
+
+Dashboard `http://localhost:5667/` adresinde kullanılabilir. Onboarding akışıyla bir proje oluşturun, ardından proje API anahtarınızı proje ayarlarından alın.
+
+<Note>
+`docker compose up -d` hafif yığını ayağa kaldırır. Üretime daha yakın, daha ağır bir tek düğümlü kurulum için depo ayrıca `docker-compose-full.yml` dosyasını da içerir (`docker compose -f docker-compose-full.yml up -d`); bu dosya kuyruklu span işleme için RabbitMQ ekler.
+</Note>
+
+## SDK'yı örneğinize yönlendirin
+
+SDK'yı yerel uygulama sunucusunun ana bilgisayarı ve portlarıyla başlatın. `baseUrl` / `base_url` yalnızca şema ve ana bilgisayardır; portlar `httpPort` / `grpcPort` içine gider.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: "<YOUR_PROJECT_API_KEY>",
+      baseUrl: "http://localhost",
+      httpPort: 8000,
+      grpcPort: 8001,
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize(
+        project_api_key="<YOUR_PROJECT_API_KEY>",
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+    )
+    ```
+  </Tab>
+</Tabs>
+
+## Erişim denetimi
+
+<Warning>
+Oturum açma sağlayıcısı olmadan, örneğinizi açabilen herkes herhangi bir kullanıcının e-posta adresini girerek o kullanıcı olarak oturum açabilir. Parola seçeneği yoktur. Kimlerin oturum açabileceğini denetlemek için GitHub gibi bir oturum açma sağlayıcısı kurun.
+</Warning>
+
+GitHub ile oturum açmayı kurmak için geri çağırma URL'si `http://localhost:5667/api/auth/callback/github` olan bir [GitHub OAuth uygulaması](https://github.com/settings/developers) oluşturun. İstemci kimliğini ve gizli anahtarını depo kökündeki `.env` dosyasına ekleyin:
+
+```bash
+AUTH_GITHUB_ID=your_github_oauth_app_id
+AUTH_GITHUB_SECRET=your_github_oauth_app_secret
+```
+
+Ardından frontend konteynerini yeniden oluşturun:
+
+```bash
+docker compose up -d --force-recreate frontend
+```
+
+Google, Microsoft (Entra ID), Okta ve Keycloak aynı şekilde kurulur; değişkenler [Oturum açma sağlayıcıları](/tr/self-hosting/configuration#oturum-açma-sağlayıcıları) bölümünde listelenir. Okta SCIM sağlama için [Okta SSO ve SCIM](/tr/self-hosting/okta-scim) sayfasına bakın.
+
+## Yapay zeka özellikleri
+
+SQL-with-AI gibi yapay zeka özellikleri bir LLM sağlayıcısı ister. Yığını ayağa kaldırmadan önce sağlayıcıyı ve anahtarı ortamınızda ayarlayın:
+
+```bash
+LLM_PROVIDER=gemini       # gemini (default), openai, or bedrock
+LLM_API_KEY=your-llm-key
+```
+
+Helm chart aynı değişkenleri, ayrıca katman başına model geçersiz kılmalarını ve OpenAI uyumlu ağ geçitlerini sunar. Tam küme için [yapılandırma referansına](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı) bakın.
+
+<Note>
+Docker Compose, kurumsal özellikleri içermeyen açık kaynak imajları çalıştırır: [Sinyaller](/tr/signals/introduction), sinyal olay kümeleri, uyarılar, Slack entegrasyonu ve trace ile sohbet dahil [Laminar Agent](/tr/platform/laminar-agent). [Helm chart](/tr/self-hosting/kubernetes) Enterprise Edition imajlarını çalıştırır. Bkz. [Lisanslama ve imajlar](/tr/self-hosting/overview#lisanslama-ve-imajlar).
+</Note>
+
+## Kullanım nabzı
+
+Kendi sunucunda barındırılan Laminar, her 6 saatte bir Laminar'a bir kullanım nabzı gönderir. Bu nabız satır sayılarını, hangi özelliklerin açık olduğunu, lisans durumunu ve örneğin kullanıcılarının en fazla 20 e-posta alan adını içerir (örneğin `example.com`, tam adresler değil). Trace içeriği içermez ve hiçbir IP adresi saklanmaz. Kapatmak için depo kökündeki `.env` dosyasında `LAMINAR_TELEMETRY_DISABLED=true` ayarlayın, ardından frontend konteynerini yeniden oluşturun:
+
+```bash
+docker compose up -d --force-recreate frontend
+```
+
+[Giden bağlantılar](/tr/self-hosting/outbound-connections) sayfası, nabzın gönderdiği her şeyi ve kendi sunucunda barındırılan bir kurulumun yaptığı diğer tüm bağlantıları listeler.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Kubernetes (Helm)" icon="server" href="/tr/self-hosting/kubernetes">
+    Tek bir düğümü aştığınızda üretim Kubernetes kurulumuna geçin.
+  </Card>
+  <Card title="Yapılandırma referansı" icon="sliders" href="/tr/self-hosting/configuration">
+    Yapay zeka özellikleri, Sinyaller, Slack, oturum açma, depolama ve TLS.
+  </Card>
+  <Card title="İzlemeye başlayın" icon="play" href="/tr/tracing/introduction">
+    İlk trace'lerinizi yerel örneğe gönderin.
+  </Card>
+  <Card title="Trace'leri görüntüleyin" icon="eye" href="/tr/platform/viewing-traces">
+    Span adlarından oluşan bir ağaç yerine Transcript görünümünü okuyun.
+  </Card>
+</CardGroup>

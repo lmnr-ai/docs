@@ -1,0 +1,111 @@
+---
+title: "Ajan değerlendirme kavramları: veri kümeleri, vakalar, runner'lar ve denemeler"
+sidebarTitle: Kavramlar
+---
+
+Bir [ajan değerlendirmesi](/tr/agent-evaluations/introduction) veri kümesi, `agent/eval.py` ve her vaka için bir klasör içeren bir klasördür. `agent/eval.py` vakaların nasıl çalıştırılacağını tarif eder. Her vaka klasörü o vakanın verisini tutar.
+
+Bu sayfa her parçayı tanımlar ve bir denemeyi adım adım anlatır. Ayrıca [veri kümesini çalıştırdıktan](/tr/agent-evaluations/running-evals) sonra her parçanın Laminar'da nerede göründüğünü gösterir.
+
+<Frame caption="Her deneme, imajınızdan taze bir konteyner alır. Vakanın fixture'ları servisleri seed eder ve run() uygulamanızı çağırır. verify() sonucu makinenizde notlar. Konteynere ctx.container üzerinden ulaşır. Ayrıca konteynere hiç girmeyen referans yanıtı da okur.">
+  <img
+    src="/images/agent-evaluations/trial.svg"
+    alt="Bir ajan değerlendirme denemesi. Vaka klasörünün tests/fixtures/ dosyaları, denemenin konteynerindeki servisleri seed eder. Konteyner ayrıca mock sunucusunu ve run() çağırdığı uygulamanızı çalıştırır. verify() makinenizde çalışır. ctx.container üzerinden konteynerde sorgular, komutlar ve dosya okumaları yapar. Ayrıca konteyneri atlayan ve ona hiç girmeyen vakanın tests/expected.json dosyasını okur. verify() ödülleri döndürür; bunlar Laminar'da denemenin skorları olur."
+  />
+</Frame>
+
+## Bir veri kümesi nelerden oluşur
+
+- **Veri kümesi**: `evals/` içinde `agent/eval.py` ve vakaların `tasks/` klasörünü içeren bir klasör. `tasks/dataset.toml` onu adlandırır. Çoğu projede bir veri kümesi vardır.
+- **Vaka**: ajanınızın ele alacağı bir senaryo, örneğin bir müşterinin sorusu. `tasks/` içinde senaryonun verisini tutan bir klasördür: servisler için seed verisi ve beklenen yanıtlar. Bir veri kümesindeki tüm vakalar aynı imajı, servisleri ve `eval.py` dosyasını paylaşır. Yalnızca veri farklıdır. Veriyi siz yazarsınız, klasörün geri kalanını `lmnr-cli` yazar. Bkz. [Ne yazarsınız ve lmnr-cli ne yazar](#ne-yazarsınız-ve-lmnr-cli-ne-yazar).
+- **Runner**: `eval.py` içindeki `EvalRunner` alt sınıfı. Öznitelikleri imajı, servisleri, mock'ları, modeli ve sırları bildirir. Metotları ajanı çalıştırır ve sonucu notlar.
+- **İmaj**: her denemenin konteynerinin başladığı şey. Geçerli kaynak ağacınızdan oluşturulan uygulamanızı ve bağımlılıklarını tutar. `lmnr-cli` onu çalıştırmadan önce oluşturur ve servisleri ona ekler.
+- **Servisler**: uygulamanızın konuştuğu veritabanları, önbellekler ve simüle edilmiş SaaS API'leri; örneğin Postgres, ClickHouse, Valkey veya bir Slack çalışma alanı. Denemenin konteyneri içinde çalışırlar. Her vaka onları kendi verisiyle seed eder.
+- **Mock'lar**: konteynerde çalışamayan bağımlılıklar için yanıtlar, örneğin dahili bir servis. Bir mock, bir HTTP API'sinin veya uygulamanızın Laminar ile gözlemlediği bir fonksiyonun yerini alır.
+- **Deneme**: bir vakanın bir denemesi. Varyansı ölçmek için bir vakayı `--n-attempts` ile birkaç kez çalıştırın.
+- **Vaka sürümü**: bir vakanın dosyalarının içerik hash'i. [Veri kümeleri](/tr/datasets/overview) tüm sürümleri Laminar'da saklar. `dataset.toml`, veri kümesinin kullandığı sürümü sabitler.
+- **Yörünge**: deneme sırasında uygulamanın LLM çağrıları ve araç çağrıları; denemenin trace'inde gösterilir.
+
+`lmnr-cli` her veri kümesini, ajanları konteynerlerde değerlendirmek için açık kaynak bir çerçeve olan [Harbor](https://www.harborframework.com) ile çalıştırır. Bu yüzden bir vaka klasörü Harbor'ın görev düzenini kullanır. Laminar'ın bazı yerlerde vakalara "tasks" demesinin nedeni de budur; örneğin `task.toml` içindeki `[task] name` ve `--task` bayrağı.
+
+## Ne yazarsınız ve lmnr-cli ne yazar
+
+Harness'ı veri kümesi başına bir kez, veriyi vaka başına bir kez yazarsınız. Geri kalanını `lmnr-cli` üretir. Dockerfile, Harbor yapılandırması veya bir vakanın kalıp dosyalarını yazmazsınız.
+
+| Dosya | Kim yazar |
+| --- | --- |
+| `evals/<dataset>/agent/eval.py` | Siz, veya Laminar skill'i ile kodlama ajanınız. Veri kümesi başına bir tane. |
+| `evals/<dataset>/tasks/dataset.toml` | `[dataset] name` değerini siz yazarsınız. `lmnr-cli eval dataset push` her vaka için sabitlenmiş bir sürüm ekler. |
+| Bir vakanın `tests/expected.json`, `tests/fixtures/`, `environment/` dosyaları | Siz. Bu, vakanın verisidir: referans yanıt, ajanın görmemesi gereken veri ve uygulamanın okuduğu dosyalar. Her biri isteğe bağlıdır. `eval.py` dosyanızın okuduklarına ihtiyacınız vardır. |
+| Bir vakanın `task.toml` dosyası | Vakanın yoksa `lmnr-cli`: adı, imajı ve runner'ın `new_task_toml` değeri. Sonradan elle düzenleyin. |
+| Bir vakanın `instruction.md` dosyası | `lmnr-cli` tek satırlık bir taslak yazar. Bunu `run()` gönderdiği girdiyle veya vakanın kısa bir açıklamasıyla değiştirin. |
+| Bir vakanın `tests/test.sh` dosyası | `lmnr-cli` bir taslak yazar, çünkü vakayı `verify()` notlar. Bunu yalnızca `grade_with_test_sh = True` ayarlarsanız yazarsınız. |
+| İmajın Dockerfile'ı | Kendi Dockerfile'ınızdan `Image.from_dockerfile` ile başlamadığınız sürece, `lmnr-cli` onu runner'ın `image` değerinden üretir. |
+| `evals/pyproject.toml`, `evals/_shared/`, `harbor.yaml` | Yalnızca ihtiyacınız varsa siz. `eval.py` için Python paketlerini, birkaç veri kümesinin paylaştığı kodu ve iş ayarlarını tutarlar. |
+| `.env` | `lmnr-cli setup` `LMNR_PROJECT_API_KEY` yazar. `eval.py` dosyanızın bildirdiği sırları siz eklersiniz. |
+| `evals/.gitignore` | İlk seferde `lmnr-cli eval dataset push`. |
+| `evals/<dataset>/jobs/` | Her yerel çalıştırmanın çıktısı. Bunu `.gitignore` dosyasına ekleyin. |
+
+`lmnr-cli eval task new <dataset> <name>` vaka dosyalarını oluşturur. `eval run` ve `eval dataset push` bunları, eksik oldukları herhangi bir vaka klasörüne de yazar. Var olan dosyaların üzerine yazmazlar, bu yüzden runner'ın `new_task_toml` değeri yalnızca yeni vakalara ulaşır. Mevcut vakaların ayarlarını, örneğin zaman aşımları veya kaynakları değiştirmek için onların `task.toml` dosyasını düzenleyin. [evals klasörü](/tr/agent-evaluations/evals-folder) her dosyayı tarif eder.
+
+## Kod nerede çalışır
+
+`eval.py` host üzerinde çalışır. Yerel bir çalıştırma için host makinenizdir. Bir `--remote` çalıştırma için Laminar'ın orkestratörüdür. Host'tan konteynere `ctx.container` üzerinden ulaşırsınız:
+
+- `ctx.container.sh` içinde bir komut çalıştırır.
+- `ctx.container.read_text` ve `read_json`, çalıştırmanın yazdığı dosyaları okur.
+- `self.service(Postgres).query(ctx, sql)` gibi servis yardımcıları, içindeki veritabanlarını sorgular.
+
+Yani `verify()`, kendi Python'u dışında çalışsa da çalıştırmanın konteynerde bıraktığı her şeyi görür.
+
+Bu ayrım neyin nereye gideceğini belirler:
+
+- `eval.py` dosyasının import ettiği Python paketleri, örneğin bir yargıç için LLM SDK'sı, `evals/pyproject.toml` içine gider. `lmnr-cli` onları host'a kurar.
+- Uygulamanın çalışma zamanında ihtiyaç duyduğu her şey imaja gider.
+- `verify()` vakanın referans yanıtını okuyabilir ve API anahtarlarını kullanabilir. Bunlar konteynerin dışında kalır, böylece ajan onları okuyamaz.
+- Bir denemenin okuduğu host dosyaları, örneğin `ctx.container.run_file` için bir betik, `evals/` klasörünün içinde olmalıdır. Bir `--remote` host Laminar'ın orkestratörüdür ve yalnızca `lmnr-cli` tarafından yüklenen `evals/` klasörüne sahiptir. Uygulamanızın dosyaları konteynere imaj üzerinden ulaşır. Servisler migration'larını da imaja kopyalar.
+
+## Bir denemenin yaşamı
+
+Her deneme bu adımları sırayla çalıştırır:
+
+1. **Konteyneri başlatın**: veri kümesinin imajından. Vakanın `environment/` dosyalarını çalışma dizinine yükleyin; varsayılan `/case`.
+2. **Servisleri başlatın**, paralel olarak. Her servis migration'larını çalıştırır ve vakanın seed'ini `tests/fixtures/` içinden yükler. Ayrıca bağlantı dizesini, örneğin `DATABASE_URL`, sonraki tüm komutların env'ine ekler.
+3. **Mock sunucusunu başlatın**, runner mock bildiriyorsa.
+4. **`setup(ctx)`**: isteğe bağlı. Vakanın ihtiyaç duyduğu başka her şeyi yapın; örneğin uygulamanın API'si üzerinden seed etmek veya uygulamanın sunucusunu başlatmak.
+5. **`run(ctx)`**: uygulamanın giriş noktasını çağırın ve sonucu `ctx.set_result(...)` ile kaydedin.
+6. **`collect(ctx)`**: isteğe bağlı. Notlamak için başka her şeyi kaydedin; örneğin uygulamanın yazdığı bir dosya. `snapshot=` bildiren servisler durumlarını bu adımda da kaydeder.
+7. **`verify(ctx)`**: sonucu notlayın ve ödülleri döndürün; örneğin `{"credit": True, "reply": 0.5}`.
+
+Vakanın `task.toml` dosyasındaki `[agent] timeout_sec`, 2 ile 6 arasındaki adımları sınırlar. Herhangi bir adımdaki bir istisna, denemeyi skor olmadan başarısız kılar. Bu yüzden uygulamanızın kendi hatalarını sonuç olarak kaydedin ve yalnızca harness hatalarının raise etmesine izin verin. Metotlar ve `ctx` API'si için [eval.py yazın](/tr/agent-evaluations/eval-runner) sayfasına bakın.
+
+## Her parça Laminar'da nerede görünür
+
+| Kavram | Laminar |
+| --- | --- |
+| Veri kümesi | Değerlendirme [grubu](/tr/evaluations/comparing-runs#çalıştırmaları-karşılaştırmak-için-gruplayın). Veri kümesinin tüm çalıştırmaları, yerel ve uzak, birlikte grafiğe dökülür. Push ettikten sonra **Datasets** sayfasında da bir kaydı olur. |
+| Bir veri kümesinin bir `lmnr-cli eval run` çalıştırması | Değerlendirme |
+| Vaka sürümü | Veri kümesindeki görevin bir sürümü. Her deneme çalıştırdığı sürüme bağlanır. |
+| Deneme | Kendi trace'i olan veri noktası |
+| `verify()` ödülleri | Skorlar, ödül anahtarı başına bir tane |
+| Yörünge | Denemenin `agent` span'i altındaki `LLM` ve `TOOL` span'leri |
+| `verify()` komutları ve LLM çağrıları | Denemenin `verifier` span'i altındaki span'ler |
+
+Trace şekli [Harbor entegrasyonu](/tr/integrations/harbor#laminar’da-gördükleriniz) ile aynıdır. Yeniden denemelerin, çökmelerin ve iptallerin sayılma biçimi de öyledir.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" href="/tr/agent-evaluations/quickstart" icon="play">
+    Kodlama ajanınızın bir veri kümesi kurmasını sağlayın veya örneği çalıştırın.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/datasets/overview" icon="layers">
+    Vakaları Laminar'da saklayın ve sürümlerini git'te sabitleyin.
+  </Card>
+  <Card title="Çalıştırmaları karşılaştırın" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Bir veri kümesinin tüm çalıştırmaları grubunda grafiğe dökülür. Hangi vakaların gerilediğini görmek için iki çalıştırmayı yan yana karşılaştırın.
+  </Card>
+</CardGroup>

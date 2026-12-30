@@ -1,0 +1,122 @@
+---
+title: Span toplu gönderme ve dışa aktarma yük boyutu limitleri
+sidebarTitle: Toplu gönderme
+---
+
+Laminar'ın TypeScript ve Python SDK'ları, bitmiş span'leri OpenTelemetry'nin toplu span işlemcisinde tamponlar ve Laminar'a toplu olarak dışa aktarır. Bir toplu iş, hangisi önce gelirse o anda gönderilir: tamponun bir span sayısına ulaşması veya zamanlanmış bir gecikmenin dolması. Bu tetikleyicilerin hiçbiri bir toplu işin kaç *bayt* taşıdığını sınırlamaz; ajan span'leri ise tam prompt'ları, completion'ları ve araç yüklerini dize öznitelikleri olarak taşır. `flushBySize` (Python'da `flush_by_size`) üçüncü bir yarışan tetikleyici ekler: sonraki span tamponu bir bayt limitinin ötesine itecekse tamponu flush et.
+
+## Varsayılan toplu gönderme
+
+İki tetikleyici, hangisi önce ateşlenirse, artı ortaya çıkan isteğin aldığı zaman aşımı:
+
+| Ayar | TypeScript | Python |
+|---------|------------|--------|
+| Tamponlanan span'ler | `maxExportBatchSize`, varsayılan `512` | `max_export_batch_size`, varsayılan `64` |
+| Zamanlanmış gecikme | 5000 ms | 5000 ms |
+| Dışa aktarma zaman aşımı | `traceExportTimeoutMillis`, varsayılan `30000` | `export_timeout_seconds`, varsayılan `30` |
+
+Dışa aktarmalar çok büyük olduğunda span sayısını düşürmek genellikle ilk adımdır ve çoğu zaman yeterlidir. Yine de yükü sınırlayamaz: her biri 2 MB yük taşıyan 20 span, sayı ne kadar düşük ayarlanırsa ayarlansın 40 MB'lık bir dışa aktarmadır; sayı bunu düzeltecek kadar düşürülürse küçük span'ler istek başına birer birer dışa aktarılmaya başlar.
+
+## Yük boyutuna göre ne zaman flush edilir
+
+Bayt tetikleyicisi, span'ler büyük *ve* birçoğu aynı anda bittiğinde yerini hak eder. Tek başına bir ajan nadiren bu noktaya gelir: model çağrıları yavaştır, span'ler damla damla gelir ve tampon büyümeden çok önce zamanlanmış gecikme ateşlenir.
+
+Aynı işi paralel çalıştırmak bunu değiştirir. Olağan durum, kendi makinenizde görseller, PDF'ler veya uzun belgelerden oluşan bir veri kümesi üzerinde yapılan bir değerlendirmedir; onlarca eşzamanlı görev, aynı birkaç saniye içinde çok megabaytlık bir span'i bitirir. İki tetikleyiciden hangisi önce ateşlenirse, boyutu kimsenin bakmadığı bir tamponu dışa aktarıcıya verir.
+
+Zaten buna çarpıyorsanız belirtiler:
+
+- Dışa aktarmalar alım uç noktası tarafından çok büyük diye reddedilir, böylece o toplu işteki her span kaybolur. Taşıma başına tam hatalar için [Sorun giderme](/tr/tracing/troubleshooting) sayfasına bakın.
+- Dışa aktarmada `DEADLINE_EXCEEDED`, çünkü tek bir istek dışa aktarma zaman aşımını aşacak kadar büyüktür.
+
+Span'leriniz küçükse kapalı bırakın. Küçük span'lerde span sayısı ve zamanlanmış gecikme önce ateşlenir, bu yüzden bayt tetikleyicisi hiçbir şey yapmaz.
+
+## Etkinleştirme
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { Laminar } from '@lmnr-ai/lmnr';
+
+    Laminar.initialize({
+      projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      flushBySize: true,
+      maxExportBatchSizeBytes: 8 * 1024 * 1024, // optional, defaults to 32 MiB
+    });
+    ```
+
+    `@lmnr-ai/lmnr` 0.8.45 veya sonrası gerekir.
+  </Tab>
+  <Tab title="Python">
+    ```python
+    from lmnr import Laminar
+
+    Laminar.initialize(
+        flush_by_size=True,
+        max_export_batch_size_bytes=8 * 1024 * 1024,  # optional, defaults to 32 MiB
+    )
+    ```
+
+    `lmnr` 0.7.59 veya sonrası gerekir.
+  </Tab>
+</Tabs>
+
+Diğer iki tetikleyici çalışmaya devam eder. Bir toplu iş, span sayısına ulaştığında, zamanlanmış gecikme dolduğunda veya sonraki span onu bayt limitinin ötesine itecek olduğunda dışa aktarılır.
+
+## Seçenekler
+
+| TypeScript | Python | Varsayılan | Açıklama |
+|------------|--------|---------|-------------|
+| `flushBySize` | `flush_by_size` | `false` | Bayt boyutu flush tetikleyicisini etkinleştirir |
+| `maxExportBatchSizeBytes` | `max_export_batch_size_bytes` | 32 MiB | Bir toplu iş için yaklaşık bayt limiti |
+
+Bayt limiti tek başına hiçbir şey yapmaz. `flushBySize` olmadan `maxExportBatchSizeBytes` yok sayılır ve düz toplu işlemci kullanılır; birini diğeri olmadan açmak, sessiz bir davranış değişikliği değil, etkisiz bir işlemdir.
+
+`disableBatch`, `flushBySize`'ı geçersiz kılar. Toplu gönderme kapalıyken her span kendi başına dışa aktarılır ve sınırlanacak bir tampon yoktur.
+
+<Warning>
+`disableBatch` yerel bir hata ayıklama yardımcısıdır, üretim ayarı değildir. Her span bittiği anda span başına bir ağ isteği gönderir; Python'da istek span'i bitiren iş parçacığında çalışır, bu yüzden bir span her kapandığında uygulamanız dışa aktarmada bekler.
+</Warning>
+
+## Limit neyi ölçer
+
+Bir toplu işin boyutu, kodlanmış istekten hesaplanmaz, tahmin edilir. SDK; span adlarının, öznitelik anahtarlarının, dize öznitelik değerlerinin, olay ve bağlantı özniteliklerinin ve durum iletilerinin UTF-8 bayt uzunluklarını toplar. Sayılar ve boolean'lar düz 8 bayt sayılır; protobuf çerçeveleme, kimlikler ve zaman damgaları hiç sayılmaz.
+
+<Note>
+Limiti bir garanti değil, bir hedef olarak görün. Tahmin, gerçek kodlanmış boyutun altında kalır; Python'da flush bir arka plan iş parçacığına verilir, bu yüzden o çalışırken biten span'ler çıkış yolunda toplu işe katılır. Uç noktanızın kabul ettiği en büyük isteğin tam üzerinde değil, altında pay bırakan bir değer seçin.
+</Note>
+
+Yaklaşık 1 MiB'lık 12 span ile 4 MiB limite karşı ölçülen, hat üzerindeki etki:
+
+| Yapılandırma | Dışa aktarmalar | En büyük dışa aktarma |
+|---------------|---------|----------------|
+| Varsayılan toplu gönderme | 1 | 12 MiB |
+| 4 MiB limitli `flushBySize` | 4 | 3 MiB |
+
+Bayrak olmadan 12 span'in tümü span sayısı limitinin altında kalır, bu yüzden tek istekte çıkar. Bayrak açıkken, sonraki span 4 MiB'ı aşacak olduğunda tampon her seferinde flush edilir. Bu sayılar TypeScript SDK'dandır; Python aynı span'leri üç dışa aktarmaya böler, bunlardan biri limitin üzerindedir, çünkü flush'ı eşzamansızdır.
+
+## Çıkışta flush hâlâ sizin işiniz
+
+Bayt tetikleyicisi yalnızca bir toplu işin ne kadar büyüyebileceğini sınırlar. Süreciniz bittiğinde tamponu flush etmez; kısa ömürlü betikler, sunucusuz işleyiciler ve CLI araçları hâlâ açık bir flush gerektirir. Bkz. [Flush ve kapatma](/tr/tracing/structure/flushing-and-shutdown).
+
+## Kendi sunucunda barındırılan dağıtımlar
+
+Kendi sunucunuzda barındırıyorsanız alım limitini de toplu boyutu da siz kontrol edersiniz. Uygulama sunucusu `HTTP_PAYLOAD_LIMIT` (varsayılan 5 MiB) ve `GRPC_PAYLOAD_LIMIT` (varsayılan 25 MiB) değerlerini okur; ikisi de bayt cinsindendir. İki ayar birbirini tamamlar: sunucu limiti bir isteği reddeden şeydir, toplu boyut ise böyle bir isteği oluşturmamanızı sağlayan şeydir.
+
+Her iki sunucu varsayılanı da SDK'nın 32 MiB varsayılanının altındadır; kendi sunucunuzda barındırılan bir dağıtımda `maxExportBatchSizeBytes` değerini taşımanıza uygulanan limitin altına ayarlayın ( `forceHttp` geçmediğiniz sürece gRPC) veya sunucu limitini buna uyacak şekilde yükseltin.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Flush ve kapatma" icon="log-out" href="/tr/tracing/structure/flushing-and-shutdown">
+    Bir betik, Lambda veya worker çıkmadan önce bekleyen span'leri gönderin.
+  </Card>
+  <Card title="SDK yaşam döngüsü" icon="repeat" href="/tr/sdk/lifecycle">
+    Her iki SDK için `flush`, `force_flush` ve `shutdown` başvurusu.
+  </Card>
+  <Card title="TypeScript başlatma" icon="file-code" href="/tr/sdk/typescript/instrumentation">
+    TypeScript'te `Laminar.initialize()`'ın kabul ettiği her seçenek.
+  </Card>
+  <Card title="Python başlatma" icon="file-code" href="/tr/sdk/python/instrumentation">
+    Python'da `Laminar.initialize()`'ın kabul ettiği her seçenek.
+  </Card>
+</CardGroup>

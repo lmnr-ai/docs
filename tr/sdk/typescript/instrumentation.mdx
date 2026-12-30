@@ -1,0 +1,150 @@
+---
+title: TypeScript enstrümantasyonu
+---
+
+## Laminar.initialize(options?)
+
+Laminar izlemesini ve otomatik enstrümantasyonu başlatır.
+
+**Parametreler:**
+
+| Ad | Tür | Varsayılan | Açıklama |
+|------|------|---------|-------------|
+| `projectApiKey` | `string` | `LMNR_PROJECT_API_KEY` env | Proje API anahtarı |
+| `baseUrl` | `string` | `https://api.lmnr.ai` | Temel URL |
+| `baseHttpUrl` | `string` | `baseUrl` | OTLP HTTP temel URL'si |
+| `httpPort` | `number` | `443` | OTLP HTTP portu |
+| `grpcPort` | `number` | `8443` | OTLP gRPC portu |
+| `instrumentModules` | `Record<string, unknown>` | `undefined` | Otomatik enstrümante edilecek kitaplıklar |
+| `disableBatch` | `boolean` | `false` | Toplu span işlemcisini devre dışı bırakır |
+| `traceExportTimeoutMillis` | `number` | `30000` | Dışa aktarma zaman aşımı |
+| `maxExportBatchSize` | `number` | `512` | Dışa aktarma toplu işi başına en fazla span |
+| `flushBySize` | `boolean` | `false` | Yükü `maxExportBatchSizeBytes` değerini aşacak olduğunda bir toplu işi de flush eder. [Toplu gönderme](/tr/sdk/batching) sayfasına bakın |
+| `maxExportBatchSizeBytes` | `number` | `33554432` | Dışa aktarma toplu işi başına yaklaşık en fazla bayt. Yalnızca `flushBySize` true olduğunda kullanılır |
+| `forceHttp` | `boolean` | `false` | OTLP HTTP dışa aktarıcısını zorlar |
+| `logLevel` | `'error'` &#124; `'warn'` &#124; `'info'` &#124; `'debug'` | `'error'` | SDK günlük düzeyi |
+| `sessionRecordingOptions` | `SessionRecordingOptions` | - | Tarayıcı oturum kaydı seçenekleri |
+| `instrumentOptions` | `InstrumentOptions` | - | Entegrasyon adına göre anahtarlanmış, enstrümantasyon başına seçenekler. [LangChain ve LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın |
+| `metadata` | `Record<string, any>` | - | Span başına meta veriyle birleştirilen genel meta veri |
+| `inheritGlobalContext` | `boolean` | `false` | Laminar bağlamını zorlamak yerine mevcut OTEL bağlamını devralır |
+| `spanProcessor` | `SpanProcessor` | - | Özel bir OTEL span işlemcisi sağlar |
+| `release` | `string` | - | Her span'e damgalanan release, genellikle git commit SHA. Ayarlanmadığında `LMNR_RELEASE` değerinden, ardından dağıtım platformu değişkenlerinden, ardından `.git` içinden okunur. [Ajan sürümleri](/tr/tracing/agent-versions#bir-release-ekleme) sayfasına bakın |
+
+**Dönüş:** `void`
+
+## instrumentModules
+
+`initialize()` içinde otomatik enstrümante edilecek modülleri geçirin.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+import OpenAI from 'openai';
+import Anthropic from '@anthropic-ai/sdk';
+
+Laminar.initialize({
+  projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+  instrumentModules: {
+    OpenAI: OpenAI,
+    anthropic: Anthropic,
+  },
+});
+```
+
+**Desteklenen modül anahtarları:**
+
+| Anahtar | Paket |
+|-----|---------|
+| `OpenAI` | `openai` |
+| `anthropic` | `@anthropic-ai/sdk` |
+| `azureOpenAI` | Azure OpenAI |
+| `cohere` | `cohere-ai` |
+| `bedrock` | AWS Bedrock |
+| `google_vertexai` | Vertex AI |
+| `google_aiplatform` | AI Platform |
+| `pinecone` | `@pinecone-database/pinecone` |
+| `langchain` | `@langchain/core` ve `@langchain/langgraph` modüllerinden oluşan bir nesne: `callbackManagerModule`, `singletonsModule`, `chatModelsModule`, `llmsModule`, `langgraphModule`. [LangChain ve LangGraph](/tr/integrations/langchain#başlarken) sayfasına bakın |
+| `llamaIndex` | `llamaindex` |
+| `chromadb` | `chromadb` |
+| `qdrant` | `@qdrant/js-client-rest` |
+| `together` | `together-ai` |
+| `playwright` | `playwright` |
+| `puppeteer` | `puppeteer` |
+| `stagehand` | `@browserbasehq/stagehand` |
+| `kernel` | Microsoft Kernel |
+| `claudeAgentSDK` | `@anthropic-ai/claude-agent-sdk` |
+
+**Özel durumlar:**
+- `undefined` geçirin: desteklenenlerin tümünü otomatik enstrümante eder
+- `{}` geçirin: tüm otomatik enstrümantasyonu kapatır
+- `openAI` (küçük harf) kullanımdan kaldırılmıştır. Başlatma hatalarından kaçınmak için `OpenAI` kullanın.
+
+---
+
+## instrumentOptions
+
+Tek tek entegrasyonların kaydettiği şeyi, entegrasyon adına göre değiştirir. Her seçeneğin ayrıca bir `LMNR_<INTEGRATION>_<OPTION>` ortam değişkeni vardır. Kullanılabilir seçenekler için [LangChain ve LangGraph](/tr/integrations/langchain) ve [Temporal](/tr/integrations/temporal) kılavuzlarına bakın.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+
+Laminar.initialize({
+  instrumentOptions: {
+    langchain: { recordMetadata: true },
+    langgraph: { recordGraph: false },
+    temporal: { recordActivityArgs: false },
+  },
+});
+```
+
+`instrumentModules`'un aksine, `instrumentOptions` geçirmek diğer kitaplıkların otomatik enstrümantasyonunu kapatmaz.
+
+---
+
+## Laminar.patch(modules)
+
+Başlatmadan sonra modülleri elle enstrümante eder.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+import OpenAI from 'openai';
+
+Laminar.initialize({ projectApiKey: '...' });
+
+// Later (e.g., in Next.js server components)
+Laminar.patch({ OpenAI: OpenAI });
+```
+
+**Parametreler:**
+
+| Ad | Tür | Varsayılan | Açıklama |
+|------|------|---------|-------------|
+| `modules` | `InitializeOptions['instrumentModules']` | - | Enstrümante edilecek modüller |
+
+**Dönüş:** `void`
+
+**Not:** `modules` boşsa hata fırlatır. Laminar başlatılmadıysa uyarır.
+
+---
+
+## Laminar.wrapClaudeAgentQuery(originalQuery)
+
+Claude Agent SDK sorgu işlevini enstrümante eder.
+
+```typescript
+import { Laminar } from '@lmnr-ai/lmnr';
+import { query } from '@anthropic-ai/claude-agent-sdk';
+
+const instrumentedQuery = Laminar.wrapClaudeAgentQuery(query);
+```
+
+**Ne zaman kullanılır:** Claude Agent SDK, `Laminar.initialize()` öncesinde veya ESM ortamlarında içe aktarıldığında.
+
+**Parametreler:**
+
+| Ad | Tür | Varsayılan | Açıklama |
+|------|------|---------|-------------|
+| `originalQuery` | `Function` | - | Özgün Claude Agent SDK sorgu işlevi |
+
+**Dönüş:** `Function` (`originalQuery` ile aynı tür)
+
+**Alternatif:** Üst düzey dışa aktarım `instrumentClaudeAgentQuery(originalQuery)` kullanın.

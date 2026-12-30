@@ -1,0 +1,457 @@
+---
+title: LangChain ve LangGraph gözlemlenebilirliği
+sidebarTitle: LangChain
+description: "TypeScript ve Python'da LangChain zincirlerini ve LangGraph ajanlarını izleyin: her graph düğümü, araç çağrısı ve LLM çağrısı; token kullanımı ve maliyetle birlikte, transcript olarak okunur."
+---
+
+## Genel bakış
+
+Laminar, yapay zeka ajanları için açık kaynaklı, OpenTelemetry-native bir gözlemlenebilirlik platformudur. TypeScript ve Python'da her [LangChain](https://www.langchain.com/) zincirini ve [LangGraph](https://www.langchain.com/langgraph) ajanını izleyin, ayıklayın ve izlemeye alın: her graph düğümü, araç çağrısı, retriever sorgusu ve LLM çağrısı girdileri, çıktıları, token kullanımı ve maliyetiyle kaydedilir. Helm ile kendi sunucunuzda barındırın veya yönetilen bulutu kullanın.
+
+LangChain ve LangGraph kodunuz olduğu gibi kalır. Laminar, çalıştırma ağacını LangChain'in kendi callback'lerinden kurar. OpenAI ve Anthropic modellerine yapılan çağrılar Laminar'ın [OpenAI](/tr/integrations/openai) ve [Anthropic](/tr/integrations/anthropic) entegrasyonlarıyla kaydedilir; böylece her çağrı, sağlayıcının tam isteği ve yanıtıyla birlikte tek bir LLM span'i olur.
+
+## Başlarken
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Steps>
+      <Step title="Laminar ve LangChain'i yükleyin">
+
+        ```bash
+        npm install @lmnr-ai/lmnr @langchain/core @langchain/langgraph @langchain/openai openai zod
+        ```
+
+        Bunun için `@lmnr-ai/lmnr` 0.8.53 veya daha yenisi gerekir. Model sağlayıcısının SDK'sını (`openai` burada, `@langchain/anthropic` kullanıyorsanız `@anthropic-ai/sdk`) doğrudan bağımlılık olarak yükleyin, çünkü 3. adımda bunu Laminar'a geçirirsiniz.
+      </Step>
+      <Step title="Ortam değişkenlerinizi ayarlayın">
+
+        ```bash .env
+        LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+        OPENAI_API_KEY=your-openai-api-key
+        ```
+
+        Bunları [dotenv](https://www.npmjs.com/package/dotenv) gibi bir paketle veya `node --env-file=.env` ile yükleyin.
+      </Step>
+      <Step title="Laminar'ı LangChain modüllerinizle başlatın">
+
+        Laminar, kodunuzun zaten içe aktardığı bir ES modülünü yamalayamaz; bu yüzden LangChain modüllerini ve çağırdığınız her model sağlayıcısının SDK'sını `instrumentModules`'a geçirin. Bunu bir kez, kendi dosyasında yapın:
+
+        ```typescript instrumentation.ts
+        import { Laminar } from '@lmnr-ai/lmnr';
+        import * as callbackManagerModule from '@langchain/core/callbacks/manager';
+        import * as chatModelsModule from '@langchain/core/language_models/chat_models';
+        import * as llmsModule from '@langchain/core/language_models/llms';
+        import * as singletonsModule from '@langchain/core/singletons';
+        import * as langgraphModule from '@langchain/langgraph';
+        import OpenAI from 'openai';
+
+        Laminar.initialize({
+          instrumentModules: {
+            OpenAI,
+            langchain: {
+              callbackManagerModule,
+              chatModelsModule,
+              llmsModule,
+              singletonsModule,
+              langgraphModule,
+            },
+          },
+        });
+        ```
+
+        Ardından giriş noktanızda, herhangi bir LangChain kodu çalışmadan önce bunu ilk olarak içe aktarın:
+
+        ```typescript index.ts
+        import './instrumentation.js';
+        ```
+
+        Her modül trace'in bir parçasını açar. LangChain modülleri `instrumentModules.langchain` altına, sağlayıcı SDK'ları ise üst düzeye gider:
+
+        | Anahtar | Olmadan kaybettikleriniz |
+        |---|---|
+        | `callbackManagerModule` | LangChain'den hiçbir şey kaydedilmez. |
+        | `singletonsModule` | Bir zincir adımı, araç veya graph düğümü içinde oluşturulan span'ler (`observe()`, doğrudan SDK çağrıları) onun altında iç içe yerleşmez. |
+        | `chatModelsModule`, `llmsModule` | OpenAI ve Anthropic çağrıları iki kez kaydedilir: bir kez LangChain, bir kez de sağlayıcı entegrasyonu tarafından. |
+        | `langgraphModule` | Graph'ın düğümleri ve kenarları kaydedilmez, bu yüzden trace'te [LangGraph görünümü](/tr/tracing/langgraph-visualization) olmaz. |
+        | `OpenAI` | OpenAI çağrıları, OpenAI entegrasyonunun span'i yerine LangChain tarafından bir `ChatOpenAI.chat` span'i olarak kaydedilir. |
+        | `anthropic` | Anthropic çağrıları, Anthropic entegrasyonunun span'i yerine LangChain tarafından bir `ChatAnthropic.chat` span'i olarak kaydedilir. Bunu `import * as anthropic from '@anthropic-ai/sdk'` olarak geçirin. |
+
+        <Warning>
+        LangChain paketinin yüklediği sağlayıcı SDK kopyasının aynısını geçirin. `@langchain/anthropic` ve `@langchain/openai` her biri sağlayıcısının SDK'sının belirli bir sürümüne bağlıdır; uygulamanız farklı bir ana sürüme bağlıysa npm iki kopya yükler ve Laminar, LangChain'in kullanmadığı kopyayı yamalar. `npm ls openai @anthropic-ai/sdk` çalıştırın ve her paketin tek bir sürüme çözümlendiğini kontrol edin. Kopyalar farklı olduğunda çağrılar yine bir kez, LangChain tarafındaki span olarak kaydedilir.
+        </Warning>
+
+        <Note>
+        CommonJS bir uygulamada, LangChain yüklenmeden önce `Laminar.initialize()` çağırmak onu `instrumentModules` olmadan enstrümante eder. Modülleri geçirmek her iki modül sisteminde de çalışır, bu yüzden önerdiğimiz kurulum budur.
+        </Note>
+      </Step>
+      <Step title="LangChain ve LangGraph'ı her zamanki gibi kullanın">
+
+        Bir zincir:
+
+        ```typescript chain.ts {1-2,17}
+        import './instrumentation.js';
+        import { Laminar } from '@lmnr-ai/lmnr';
+        import { StringOutputParser } from '@langchain/core/output_parsers';
+        import { ChatPromptTemplate } from '@langchain/core/prompts';
+        import { ChatOpenAI } from '@langchain/openai';
+
+        const prompt = ChatPromptTemplate.fromMessages([
+          ['system', 'You are a helpful assistant. Answer in one sentence.'],
+          ['human', '{question}'],
+        ]);
+        const chain = prompt
+          .pipe(new ChatOpenAI({ model: 'gpt-5.6-terra' }))
+          .pipe(new StringOutputParser());
+
+        console.log(await chain.invoke({ question: 'What is the capital of France?' }));
+
+        await Laminar.shutdown();
+        ```
+
+        Araçlı bir LangGraph ajanı:
+
+        ```typescript agent.ts {1-2,37}
+        import './instrumentation.js';
+        import { Laminar } from '@lmnr-ai/lmnr';
+        import { HumanMessage } from '@langchain/core/messages';
+        import { tool } from '@langchain/core/tools';
+        import { MemorySaver, MessagesAnnotation, START, StateGraph } from '@langchain/langgraph';
+        import { ToolNode, toolsCondition } from '@langchain/langgraph/prebuilt';
+        import { ChatOpenAI } from '@langchain/openai';
+        import { z } from 'zod';
+
+        const getWeather = tool(
+          async ({ city }) => `It is 18C and sunny in ${city}.`,
+          {
+            name: 'get_weather',
+            description: 'Get the current weather for a city.',
+            schema: z.object({ city: z.string() }),
+          },
+        );
+
+        const model = new ChatOpenAI({ model: 'gpt-5.6-terra' }).bindTools([getWeather]);
+
+        const agent = new StateGraph(MessagesAnnotation)
+          .addNode('agent', async (state) => ({
+            messages: [await model.invoke(state.messages)],
+          }))
+          .addNode('tools', new ToolNode([getWeather]))
+          .addEdge(START, 'agent')
+          .addConditionalEdges('agent', toolsCondition)
+          .addEdge('tools', 'agent')
+          .compile({ checkpointer: new MemorySaver() });
+
+        const result = await agent.invoke(
+          { messages: [new HumanMessage('What is the weather in Paris?')] },
+          { configurable: { thread_id: 'user-42' } },
+        );
+        console.log(result.messages.at(-1)?.text);
+
+        await Laminar.shutdown();
+        ```
+
+        `langchain` paketindeki `createAgent` ile oluşturulan ajanlar LangGraph üzerinde çalışır, bu yüzden aynı şekilde izlenir. `await Laminar.shutdown()` kısa ömürlü bir betik çıkmadan önce son span'leri gönderir; uzun süre çalışan bir sunucunun buna ihtiyacı yoktur.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Python">
+    <Steps>
+      <Step title="Laminar ve LangChain'i yükleyin">
+
+        <CodeGroup>
+        ```bash uv
+        uv add lmnr langchain-openai langgraph
+        ```
+        ```bash pip
+        pip install -U lmnr langchain-openai langgraph
+        ```
+        </CodeGroup>
+
+        Bunun için `lmnr` 0.8.2 veya daha yenisi gerekir.
+      </Step>
+      <Step title="Ortam değişkenlerinizi ayarlayın">
+
+        ```bash .env
+        LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+        OPENAI_API_KEY=your-openai-api-key
+        ```
+
+        Bunları [python-dotenv](https://pypi.org/project/python-dotenv/) ile yükleyin veya kabuğunuzda dışa aktarın.
+      </Step>
+      <Step title="Laminar'ı başlatın">
+
+        Başlangıçta, herhangi bir LangChain veya LangGraph kodu çalışmadan önce `Laminar.initialize()` çağrısını bir kez yapın. LangChain ve LangGraph otomatik olarak enstrümante edilir.
+
+        ```python
+        from lmnr import Laminar
+
+        Laminar.initialize()
+        ```
+      </Step>
+      <Step title="LangChain ve LangGraph'ı her zamanki gibi kullanın">
+
+        Bir zincir:
+
+        ```python chain.py {1,6,15}
+        from lmnr import Laminar
+        from langchain_core.output_parsers import StrOutputParser
+        from langchain_core.prompts import ChatPromptTemplate
+        from langchain_openai import ChatOpenAI
+
+        Laminar.initialize()
+
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", "You are a helpful assistant. Answer in one sentence."),
+            ("human", "{question}"),
+        ])
+        chain = prompt | ChatOpenAI(model="gpt-5.6-terra") | StrOutputParser()
+
+        print(chain.invoke({"question": "What is the capital of France?"}))
+        Laminar.flush()
+        ```
+
+        Araçlı bir LangGraph ajanı:
+
+        ```python agent.py {1,9,41}
+        from lmnr import Laminar
+        from langchain_core.messages import HumanMessage
+        from langchain_core.tools import tool
+        from langchain_openai import ChatOpenAI
+        from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.graph import START, MessagesState, StateGraph
+        from langgraph.prebuilt import ToolNode, tools_condition
+
+        Laminar.initialize()
+
+
+        @tool
+        def get_weather(city: str) -> str:
+            """Get the current weather for a city."""
+            return f"It is 18C and sunny in {city}."
+
+
+        model = ChatOpenAI(model="gpt-5.6-terra", use_responses_api=True).bind_tools([get_weather])
+
+
+        def call_model(state: MessagesState):
+            return {"messages": [model.invoke(state["messages"])]}
+
+
+        agent = (
+            StateGraph(MessagesState)
+            .add_node("agent", call_model)
+            .add_node("tools", ToolNode([get_weather]))
+            .add_edge(START, "agent")
+            .add_conditional_edges("agent", tools_condition)
+            .add_edge("tools", "agent")
+            .compile(checkpointer=MemorySaver())
+        )
+
+        result = agent.invoke(
+            {"messages": [HumanMessage("What is the weather in Paris?")]},
+            {"configurable": {"thread_id": "user-42"}},
+        )
+        print(result["messages"][-1].text)
+
+        Laminar.flush()
+        ```
+
+        `Laminar.flush()` kısa ömürlü bir betik çıkmadan önce son span'leri gönderir; uzun süre çalışan bir sunucunun buna ihtiyacı yoktur.
+      </Step>
+    </Steps>
+
+    <Note>
+    Laminar'ı bir FastAPI uygulamasının içinde görmek için [FastAPI kılavuzuna](/tr/guides/fastapi) bakın.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Laminar neleri kaydeder
+
+Bir zincirin veya graph'ın her çağrısı bir trace'tir:
+
+| Span | İçeriği |
+|---|---|
+| Çalıştırma; zincirin veya graph'ın adını taşır (`RunnableSequence`, `LangGraph` veya sizin ayarladığınız `runName`) | Geçirdiğiniz girdi ve nihai çıktı veya durum. Bir graph için ayrıca [LangGraph görünümünü](/tr/tracing/langgraph-visualization) sağlayan düğümleri ve kenarları. |
+| Her zincir adımı ve graph düğümü için `execute_task <name>` | Adımın girdisi ve çıktısı, çalıştırmanın altında iç içe. |
+| Aracın adını taşıyan bir araç span'i | Aracın argümanları, sonucu ve araç çağrısı kimliği. Araç span'leri transcript'te araç çağrıları olarak görünür. |
+| `vector_db_retrieve <name>` | Retriever'ın sorgusu ve döndürdüğü belgeler. |
+| Her model çağrısı için bir LLM span'i | Mesajlar, varsa araç çağrılarıyla birlikte yanıt, model, token kullanımı ve maliyet. |
+
+### LangChain ve LangGraph span'lerinin neleri kaydedeceğini seçin
+
+Bu seçenekler bu entegrasyonun neleri kaydettiğini değiştirir:
+
+- `langchain.recordMetadata` / `record_metadata` (varsayılan `false`): LangChain'in çalıştırma metadata'sını her span'de `langchain.metadata` özniteliği olarak kaydeder. Daha eski SDK sürümleri bunu her zaman kaydederdi.
+- `langgraph.recordGraph` / `record_graph` (varsayılan `true`): [LangGraph görünümü](/tr/tracing/langgraph-visualization) için graph'ın düğümlerini ve kenarlarını kaydeder. Graph'ı trace'lerinizin dışında tutmak için bunu `false` yapın.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    Laminar.initialize({
+      instrumentModules: { /* ... */ },
+      instrumentOptions: {
+        langchain: { recordMetadata: true },
+        langgraph: { recordGraph: false },
+      },
+    });
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    Laminar.initialize(
+        instrument_options={
+            "langchain": {"record_metadata": True},
+            "langgraph": {"record_graph": False},
+        },
+    )
+    ```
+  </Tab>
+</Tabs>
+
+Ortamda `LMNR_LANGCHAIN_RECORD_METADATA=true` veya `LMNR_LANGGRAPH_RECORD_GRAPH=false` da ayarlayabilirsiniz.
+
+### Her LLM çağrısını hangi entegrasyon kaydeder
+
+- **OpenAI (Azure OpenAI dahil) ve Anthropic sohbet modelleri**, Laminar'ın sağlayıcı entegrasyonları tarafından `openai.chat`, `openai.response` veya `anthropic.chat` span'leri olarak kaydedilir. Python'da Google GenAI (`langchain-google-genai` 4 veya daha yenisi) ve Groq modelleri aynı şekilde devredilir.
+- **Diğer her sohbet modeli** (TypeScript'te Gemini, Mistral, Amazon Bedrock, Ollama vb.) LangChain tarafından, `ChatGoogleGenerativeAI.chat` veya `ChatMistralAI.chat` gibi model sınıfının adını taşıyan bir LLM span'i olarak kaydedilir. Aynı mesajları, araç çağrılarını, modeli, token kullanımını ve maliyeti taşır. Altındaki herhangi bir sağlayıcı SDK enstrümantasyonu o çağrı için susturulur, böylece hiçbir şey iki kez kaydedilmez.
+
+### Oturumlar, kullanıcılar ve etiketler
+
+Bir graph'ın her çağrısı kendi trace'idir. Laminar, bir konuşmanın trace'lerini LangSmith'in thread'leri için kullandığı aynı anahtarlarla bir [oturumda](/tr/tracing/structure/sessions) gruplar:
+
+- **Oturum:** LangGraph'ın `thread_id` değeri veya çalıştırmanın `metadata` içindeki bir `session_id`, `thread_id` ya da `conversation_id` anahtarı (bu sırayla bulunan ilki). Çalıştırmanın her span'i oturuma katılır; buna Laminar'ın sağlayıcı entegrasyonlarının kaydettiği LLM span'leri ve düğümleriniz ile araçlarınızın içindeki herhangi bir `observe` span'i dahildir.
+- **Kullanıcı:** çalıştırmanın `metadata` içindeki bir `user_id` anahtarı, trace'in [kullanıcı kimliği](/tr/tracing/structure/user-id) olur.
+- **Etiketler:** bir çalıştırmaya geçirdiğiniz `tags`, span'lerinde [etiket](/tr/tracing/structure/tags) olur. `seq:step:1` veya `graph:step:2` gibi LangChain'in dahili adım etiketleri dışarıda bırakılır.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    const result = await agent.invoke(
+      { messages: [new HumanMessage('What is the weather in Paris?')] },
+      {
+        configurable: { thread_id: 'conversation-42' },
+        metadata: { user_id: 'user-7' },
+        tags: ['weather'],
+      },
+    );
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    result = agent.invoke(
+        {"messages": [HumanMessage("What is the weather in Paris?")]},
+        {
+            "configurable": {"thread_id": "conversation-42"},
+            "metadata": {"user_id": "user-7"},
+            "tags": ["weather"],
+        },
+    )
+    ```
+  </Tab>
+</Tabs>
+
+Kendiniz ayarladığınız bir oturum veya kullanıcı kimliği önceliklidir. Graph, `sessionId` / `session_id` ile `observe` içinde veya `Laminar.setTraceSessionId` / `Laminar.set_trace_session_id` sonrasında çalıştığında trace o oturumu korur.
+
+<Note>
+  Bunun için `lmnr` 0.9.5 veya `@lmnr-ai/lmnr` 0.9.10 ya da daha yenisi gerekir. Daha eski sürümlerde çağrıyı, thread kimliğini oturum kimliği olarak vererek `observe` ile sarmalayın.
+</Note>
+
+## Trace'te ne olduğunu görün
+
+Laminar'da bir trace açın; varsayılan görünüm transcript'tir: ajanın otomatik çıkarılan girdisi, yanıtının tek satırlık önizlemesiyle her LLM turu ve argümanları ile sonucuyla her araç çağrısı, çalıştıkları sırayla. Bir `execute_task` span ağacında tıklamak yerine konuşmayı okursunuz. Span span yapı için ağaç görünümüne geçin veya hangi düğümlerin çalıştığını görmek için [LangGraph görünümünü](/tr/tracing/langgraph-visualization) açın.
+
+Trace UX hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Signals](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan, ihtiyaç duyduğu aracı çağırmadan ne sıklıkla yanıt veriyor, bir graph aynı iki düğüm arasında ne zaman döngüye giriyor, hangi çalıştırmalar yanıt yerine bir özürle bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmiş boyunca geri doldurur (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Ardından her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts).
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. LangChain trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betiklerden ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u shell araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum (TypeScript)">
+    - LangChain modüllerini 3. adımda gösterildiği gibi `instrumentModules`'a geçirin. Bir ES modül uygulamasında, bunlar olmadan `Laminar.initialize()` LangChain'den hiçbir şey kaydetmez.
+    - `instrumentation` dosyanızı, LangChain kodu çalıştıran herhangi bir dosyadan önce içe aktarın.
+    - LangChain'i çalıştıran süreçte `LMNR_PROJECT_API_KEY` değerinin ayarlandığını doğrulayın.
+    - Kısa ömürlü bir betik çıkmadan önce `await Laminar.shutdown()` çağırın.
+  </Accordion>
+  <Accordion title="Her OpenAI veya Anthropic çağrısı iki kez görünüyor (TypeScript)">
+    `chatModelsModule` ve `llmsModule` değerlerini `instrumentModules.langchain`'e ekleyin. Bunlar olmadan LangChain çağrıyı sağlayıcı entegrasyonuna devredemez, bu yüzden ikisi de kaydeder. `chatModelsModule` eksik olduğunda Laminar başlangıçta bir uyarı günlüğe yazar.
+  </Accordion>
+  <Accordion title="Bir `openai.*` span'i yerine `ChatOpenAI.chat` görüyorum (TypeScript)">
+    OpenAI entegrasyonu çağrıyı kaydetmedi, bu yüzden LangChain kaydetti. `openai` paketinden `OpenAI` değerini `instrumentModules`'a geçirin ve `@langchain/openai` paketinin, sizin içe aktardığınız `openai` kopyasının aynısını kullandığını `npm ls openai` ile kontrol edin. Aynısı `ChatAnthropic.chat` ve `@anthropic-ai/sdk` için de geçerlidir.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken SDK'yı örneğinize yönlendirin. Yerel bir OSS dağıtımı için:
+
+    <Tabs items={['TypeScript', 'Python']}>
+      <Tab title="TypeScript">
+        ```typescript
+        Laminar.initialize({
+          baseUrl: 'http://localhost',
+          httpPort: 8000,
+          grpcPort: 8001,
+          instrumentModules: { /* as in step 3 */ },
+        });
+        ```
+      </Tab>
+      <Tab title="Python">
+        ```python
+        Laminar.initialize(base_url="http://localhost", http_port=8000, grpc_port=8001)
+        ```
+      </Tab>
+    </Tabs>
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/overview">
+    Oturumlar, kullanıcı kimlikleri, metadata ve etiketler.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="deepagents" href="/tr/integrations/deepagents">
+    deepagents çalıştırmalarını, alt ajanları ve araç çağrılarını izleyin.
+  </Card>
+  <Card title="Braintrust" href="/tr/integrations/braintrust">
+    Braintrust'ı kullanmaya devam edin ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="LangSmith" href="/tr/integrations/langsmith">
+    LangSmith'i kullanmaya devam edin ve aynı çalıştırmaları Laminar'a da kaydedin.
+  </Card>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    OpenAI SDK'yı TypeScript ve Python'da doğrudan izleyin.
+  </Card>
+  <Card title="Langfuse" href="/tr/integrations/langfuse">
+    Langfuse'u kullanmaya devam edin ve aynı span'leri Laminar'a da gönderin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

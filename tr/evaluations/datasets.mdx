@@ -1,0 +1,132 @@
+---
+title: Değerlendirmeler için veri kümeleri
+sidebarTitle: Veri kümeleri
+---
+
+Veri noktalarını değerlendirme dosyasına sabit kodlamak hızlı başlangıç için yeterlidir. Gerçekten yinelemeye başladığınızda veri kümesi Laminar'da yaşar ve değerlendirme dosyası yalnızca ona işaret eder. Böylece ekipteki herkes koda dokunmadan veri kümesini düzenleyebilir, üretim trace'lerinden eklenen yeni veri noktaları otomatik olarak akar ve veri kümesi sürümlemesi betikle değil veriyle birlikte yaşar.
+
+## `evaluate()` çağrısını bir Laminar veri kümesine yönlendirin
+
+Veri kümesi adını `LaminarDataset` içine sarın ve bunu `data` olarak geçirin.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import { evaluate, LaminarDataset } from '@lmnr-ai/lmnr';
+
+evaluate({
+  data: new LaminarDataset('capitals-of-the-world'),
+  executor: capitalOfCountry,
+  evaluators: { accuracy, lengthOk },
+  groupName: 'capitals',
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+from lmnr import evaluate, LaminarDataset
+
+evaluate(
+    data=LaminarDataset("capitals-of-the-world"),
+    executor=capital_of_country,
+    evaluators={"accuracy": accuracy, "length_ok": length_ok},
+    group_name="capitals",
+)
+```
+</Tab>
+</Tabs>
+
+Veri kümesi adı, Laminar'ın [Veri kümeleri](/tr/datasets/introduction) bölümünde gördüğünüz adla eşleşir. Her veri kümesi satırının `data`, `target` ve `metadata` alanları veri noktasının `data`, `target`, `metadata` alanları olur ve satırın `task_id` değeri onun [task id](/tr/evaluations/concepts#task’lar-ve-denemeler) değeri olur. Task id satırla birlikte taşındığı için, veri kümesinin `take` / `select` / `shuffle` alt kümesi üzerindeki bir çalıştırma yine de tam bir çalıştırmayla temiz biçimde karşılaştırılır.
+
+<Note>
+`LaminarDataset`, ağ gidiş dönüşü başına kaç veri noktasının çekileceğini denetleyen isteğe bağlı bir `fetchSize` / `fetch_size` parametresi alır (varsayılan `25`). Performans için bunu değerlendirme eşzamanlılığının / toplu iş boyutunun bir katına ayarlayın (varsayılan `5`).
+</Note>
+
+## Veri noktalarını veri kümesine almak
+
+Kabaca kullanım sıklığı sırasıyla üç yol:
+
+- **Bir trace'ten ekleyin**. Laminar'daki herhangi bir trace'te **Add to dataset** düğmesine tıklayın. Üretim hatalarını gerileme fikstürlerine böyle dönüştürürsünüz. [Veri ekleme](/tr/datasets/adding-data) sayfasına bakın.
+- **Bir CSV veya JSONL yükleyin**. Harici veriyle başlamak için kullanışlıdır.
+- **SDK ile gönderin**. `LaminarClient.datasets` için [istemci başvurusuna](/tr/sdk/client) bakın.
+
+## Özel veri kümesi kaynakları
+
+Veri, Laminar'ın sahip olmadığı bir yerdeyse (bir üretim veritabanı, bir S3 kovası, uzak bir API), `EvaluationDataset` sınıfını genişletin ve iki yöntemi uygulayın: `size` ve `get`.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import { EvaluationDataset, evaluate } from '@lmnr-ai/lmnr';
+
+class DatabaseDataset extends EvaluationDataset {
+  constructor(private rows: Array<{ country: string; capital: string }>) {
+    super();
+  }
+
+  async size() {
+    return this.rows.length;
+  }
+
+  async get(index: number) {
+    const row = this.rows[index];
+    return { data: { country: row.country }, target: row.capital };
+  }
+}
+
+evaluate({
+  data: new DatabaseDataset(await loadFromDb()),
+  executor: capitalOfCountry,
+  evaluators: { accuracy },
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+from lmnr import EvaluationDataset, Datapoint, evaluate
+
+
+class DatabaseDataset(EvaluationDataset):
+    def __init__(self, rows: list[dict]):
+        super().__init__()
+        self.rows = rows
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index: int) -> Datapoint:
+        row = self.rows[index]
+        return Datapoint(
+            data={"country": row["country"]},
+            target=row["capital"],
+        )
+
+
+evaluate(
+    data=DatabaseDataset(load_from_db()),
+    executor=capital_of_country,
+    evaluators={"accuracy": accuracy},
+)
+```
+</Tab>
+</Tabs>
+
+Sınıf, PyTorch'un `Dataset` sınıfına göre modellenmiştir. Laminar'ın değerlendirme çalıştırıcısı `size()` yöntemini bir kez, ardından her dizin için `get(i)` yöntemini çağırır ve yürütmeyi paralel olarak dağıtır.
+
+## Değerlendirici çıktılarını bir veri kümesine geri aktarın
+
+Bir değerlendirme tamamlandıktan sonra, satırlarının herhangi bir alt kümesini yeni bir veri kümesine dönüştürebilirsiniz. **[SQL editor](/tr/platform/sql-editor)** üzerinden `evaluation_trials` veya `spans` tablosuna karşı bir sorgu yazın, ardından **Export to Dataset** düğmesine tıklayın. Bu veri kümesi, prompt'un veya modelin bir sonraki yinelemesi için gerileme kümeniz olur.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Çalıştırmaları karşılaştırma" href="/tr/evaluations/comparing-runs" icon="chart-line">
+    Çalıştırmalar arasındaki karşılaştırmaların eşit koşullarda olması için veri kümesini sabit tutun.
+  </Card>
+  <Card title="Veri kümelerine genel bakış" href="/tr/datasets/introduction" icon="database">
+    Veri kümelerinin Laminar'da nasıl modellendiği ve nasıl doldurulacağı.
+  </Card>
+  <Card title="SDK başvurusu" href="/tr/sdk/evaluations" icon="code">
+    `evaluate`, `LaminarDataset` ve `EvaluationDataset` için tam parametreler.
+  </Card>
+</CardGroup>

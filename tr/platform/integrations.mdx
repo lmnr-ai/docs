@@ -1,0 +1,85 @@
+---
+title: "Slack entegrasyonu"
+sidebarTitle: "Slack entegrasyonu"
+---
+
+Sinyal uyarılarını kanallarınızda almak ve ekibinizin zaten çalıştığı yerde [Laminar Agent](/tr/platform/laminar-agent) ile konuşmak için Slack'i Laminar çalışma alanınıza bağlayın. Bağlandıktan sonra Slack, çalışma alanındaki her projede çalışır.
+
+## Slack'i bağlama
+
+1. **Settings** sayfasına gidin ve kenar çubuğunda *Workspace settings* altındaki **Integrations** öğesini seçin. Herhangi bir Signal'in **Overview > Alerts** bölümündeki **Slack** kartından da bağlanabilirsiniz (bkz. [Uyarılar](/tr/signals/alerts#slack)).
+2. **Slack** kartını bulun ve **Connect to Slack**'e tıklayın.
+3. Slack'in yetkilendirme sayfasına yönlendirilirsiniz. Bağlamak istediğiniz Slack çalışma alanını seçin ve **Allow**'a tıklayın.
+4. Yetkilendirmeden sonra Laminar'a geri yönlendirilirsiniz. Slack kartında **Connected** rozeti görünür.
+
+<Frame caption="Çalışma alanı ayarları: Integrations ve Slack kartı">
+  <img
+    src="/images/integrations/workspace-integrations.png"
+    alt="Slack bağlantı kartını gösteren çalışma alanı entegrasyonları sayfası"
+    style={{ width: "100%", height: "auto" }}
+  />
+</Frame>
+
+## Laminar Agent
+
+[Laminar Agent](/tr/platform/laminar-agent), projenizin verileri hakkında düz dille soruları yanıtlar ve Slack, bulunduğu yerlerden biridir. Bağlı bir kanalda `@Laminar` diye bahsedin; iş parçacığında yanıtlar:
+
+<Frame>
+  <img
+    src="/images/integrations/slack-agent-thread.png"
+    alt="Bir kullanıcının Laminar'a son olay kümelerini ve bunları nasıl düzelteceğini sorduğu, Laminar uygulamasının da en üst kümeler, sıradaki düzeltme ve dosya yolu çözümleme hataları için önerilen bir düzeltmeyle yanıt verdiği Slack iş parçacığı"
+    style={{ width: "100%", height: "auto" }}
+  />
+</Frame>
+
+Ajan, yanıtını temellendirmek için SQL çalıştırır ve trace bağlamını okur, ardından yanıtı iş parçacığına bir Slack iletisi olarak gönderir. Aynı iş parçacığındaki sonraki bahsetmeler konuşmayı sürdürür.
+
+[Laminar Agent](/tr/platform/laminar-agent) ile başka nasıl etkileşime geçebileceğinize bakın.
+
+### Daha fazla bağlam için bir uyarıya yanıt verme
+
+Bir uyarı bir Slack kanalına düştüğünde, o iş parçacığında yanıt verin ve ne olduğunu incelemek için `@Laminar` diye bahsedin. Ajan, uyarının sinyal olayını ve trace'ini iş parçacığından alır; böylece Slack'ten çıkmadan kök nedeni açıklamasını, tam trace'i getirmesini veya takip sorgusu çalıştırmasını isteyebilirsiniz:
+
+> @Laminar bu neden tetiklendi? Trace'i adım adım anlat.
+
+### Bir kanalı projeye bağlama
+
+Ajan kanal başına tek bir Laminar projesi hakkında yanıt verir; bu yüzden ajan verisini sorgulamadan önce her kanal bir projeye bağlanır. Bağlamanın iki yolu vardır:
+
+- **Slack'ten.** Henüz bağlı olmayan bir kanalda `@Laminar` diye bahsedin. Ajan, çalışma alanınıza açık projeleri listeleyen bir proje seçiciyle yanıt verir. Birini seçin, kanal bağlanır. Ajandan yeniden bahsedin; o projenin verilerinden yanıtlar.
+- **Laminar'dan.** Bir çalışma alanı yöneticisi, **Workspace → Integrations** üzerinden bir kanalı bir projeye bağlayabilir.
+
+<Frame caption="Workspace Integrations üzerinden Slack kanallarını projelere bağlama">
+  <img
+    src="/images/integrations/slack-channel-projects.png"
+    alt="Laminar projelerine bağlı Slack kanallarını gösteren çalışma alanı entegrasyonları sayfası"
+    style={{ width: "100%", height: "auto" }}
+  />
+</Frame>
+
+Her kanal tek bir projeye eşlenir; o kanaldaki kişilerin önemsediği trace'lerin bulunduğu projeyi seçin.
+
+## Uyarılar
+
+Bir sinyal olayı algılandığında seçtiğiniz bir Slack kanalına gönderilecek [uyarılar](/tr/signals/alerts) oluşturun. Her ileti sinyal adını, çıkarılan yük alanlarını ve trace'e bir bağlantıyı içerir; böylece önemsediğiniz bir şey olduğu anda haberdar olur ve doğrudan çalıştırmaya geçebilirsiniz.
+
+<Frame caption="Slack'te kritik bir sinyal olayı uyarısı, olay ayrıntıları ve trace bağlantısıyla">
+  <img
+    src="/images/integrations/slack-alert-notification.png"
+    alt="Kategori, açıklama ve öneri alanları ile Open trace, View similar events ve Manage alerts düğmelerini içeren kritik bir Failure Detector olayını gösteren Laminar Slack iletisi"
+    style={{ width: "100%", height: "auto" }}
+  />
+</Frame>
+
+Bir uyarının Slack kanallarını Signal'in **Overview > Alerts** bölümünde seçin. Bu bölümün kendi **Slack** kartı da vardır; çalışma alanı ayarlarını açmadan Slack'i oradan bağlayabilirsiniz. Her iki kart aynı çalışma alanı bağlantısını yönetir. [Raporlar](/tr/signals/reports) da zamanlanmış özetler için aynı şekilde Slack'e gönderilebilir.
+
+## Slack entegrasyonunu kaldırma
+
+1. **Settings** sayfasına gidin ve kenar çubuğunda *Workspace settings* altındaki **Integrations** öğesini seçin.
+2. Bağlı Slack kartında açılır menüye (üç nokta) tıklayın.
+3. **Remove**'u seçin.
+4. İletişim kutusunda kaldırmayı onaylayın.
+
+<Warning>
+  Entegrasyonu kaldırmak, o Slack çalışma alanına bağlı tüm uyarı aboneliklerini siler. Bu işlem geri alınamaz.
+</Warning>

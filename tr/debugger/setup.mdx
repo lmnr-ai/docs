@@ -1,0 +1,116 @@
+---
+title: Laminar Debugger kurulumu
+sidebarTitle: Kurulum
+---
+
+Debugger neredeyse tamamen ortam değişkenleriyle denetlenir. Ajanınız enstrümante edildikten sonra, çalıştırma komutunda değişkenler ayarlayarak hata ayıklama modunu açar ve bir yeniden oynatma sınırı seçersiniz. Çalıştırmalar otomatik olarak bir oturumda gruplanır: ilk çalıştırma `.lmnr/debug-session.json` yazar ve aynı dizindeki sonraki her çalıştırma buna yeniden katılır; böylece bir oturum kimliğini dolaştırmazsınız. Genel durumda kod değişikliği gerekmez.
+
+## Genel kurulum
+
+### 1. CLI'yi kurun
+
+```bash
+npm install -g lmnr-cli
+# or run on demand with: npx lmnr-cli@latest
+```
+
+### 2. Kurulumu çalıştırın
+
+```bash
+lmnr-cli setup
+```
+
+`setup` sizi oturum açtırır (hata ayıklama komutları oturum açmış kullanıcı olarak sizin kimliğinizle doğrulanır), dizini `.lmnr/project.json` üzerinden bir projeye bağlar, SDK'nın trace gönderebilmesi için `LMNR_PROJECT_API_KEY` değerini env dosyanıza yazar ve kodlama ajanınızın debugger'ı nasıl yürüteceğini bilmesi için [Laminar skill](https://github.com/lmnr-ai/lmnr-skills) öğesini projenize kurar. CLI'nin kendisi proje API anahtarını asla kullanmaz; o anahtar yalnızca ajanınızdaki SDK içindir. Ayrıntılar için [CLI sayfasına](/tr/platform/cli) bakın.
+
+### 3. Kodlama ajanınızdan ajanınızı enstrümante etmesini isteyin
+
+Debugger, olağan Laminar izlemesinin üzerinde çalışır. Skill kuruluyken kodlama ajanınızdan ajanınızı enstrümante etmesini isteyin; sizin için doğru [entegrasyonu](/tr/integrations) bağlar: [Başlarken](/tr/getting-started) karşılama prompt'u bunu devretmenin en hızlı yoludur. Önbellekleme belirli bir entegrasyon kümesiyle sınırlıdır (bkz. [önbellekleme nasıl çalışır](/tr/debugger/caching)), ancak kaydetme, inceleme ve yeniden oynatma döngüsü Laminar'ın izlediği her şeyle çalışır. AI SDK kullanıyorsanız bir ek sarmalayıcı için aşağıdaki [AI SDK önbellekleme notuna](#ai-sdk-önbellekleme) bakın.
+
+### 4. Kodlama ajanınızdan debugger'ı çalıştırmasını isteyin
+
+Ajanınız enstrümante edildikten sonra kodlama ajanınızdan tam debugger döngüsünü çalıştırmasını isteyin. Bir çalıştırmayı kaydeder, trace'i okur, kodunuzu düzenler ve bir kontrol noktasından yeniden oynatır; hepsini kendi başına. [Debugger süreci](/tr/debugger/process) sayfası çalıştırdığı her adımı anlatır.
+
+Bunun yerine kendiniz yürütmek için bir oturum kaydetmek üzere çalıştırma komutunuza `LMNR_DEBUG=true` ekleyin. Oradan birkaç ortam değişkeni yeniden oynatmayı denetler:
+
+| Değişken | Gerekli | Açıklama |
+|---|---|---|
+| `LMNR_DEBUG` | Evet | Hata ayıklama modunu etkinleştirmek için `true`, `1`, `yes` veya `on` olarak ayarlayın. |
+| `LMNR_DEBUG_REPLAY_TRACE_ID` | Yeniden oynatma için | Yeniden oynatılacak çalıştırmanın trace kimliği. |
+| `LMNR_DEBUG_CACHE_UNTIL` | Yeniden oynatma için | Yeniden oynatılacak son LLM çağrısının span kimliği (dahil); ondan sonraki çağrılar canlı çalışır. Tam bir UUID, son iki UUID grubu, 16 karakterlik OTel kimliği veya herhangi bir onaltılık sonek kabul eder. |
+| `LMNR_DEBUG_SESSION_ID` | İsteğe bağlı | Bir çalıştırmayı belirli bir oturuma sabitleyin. Buna nadiren ihtiyacınız olur: ilk çalıştırmadan sonra `.lmnr/debug-session.json` aynı oturuma otomatik olarak yeniden katılır. Dosyayı geçersiz kılmak veya başka yerde oluşturulmuş bir oturuma katılmak için ayarlayın. |
+
+İlk `LMNR_DEBUG=true` çalıştırması bir oturum oluşturur, bunu Laminar'a kaydeder, `.lmnr/debug-session.json` yazar ve oturumu tarayıcınızda açar. Aynı dizindeki (veya herhangi bir alt dizindeki) sonraki çalıştırmalar o dosyayı okur ve oturuma sessizce yeniden katılır (ikinci bir tarayıcı sekmesi açılmaz). Bilerek temiz bir oturum başlatmak için dosyayı sıfırlayan [`lmnr-cli debug session new`](/tr/platform/cli#debug-session-new) komutunu çalıştırın.
+
+Aynı değişkenler [değerlendirmeler](/tr/evaluations/introduction) için de çalışır: değerlendirmenizi `LMNR_DEBUG=true` ile çalıştırın; geçerli oturuma bir değerlendirme kartı olarak katılır. Notlar bir ortam değişkeni yerine [`lmnr-cli debug session add-note`](/tr/platform/cli#debug-session-add-note) ile eklenir.
+
+[Debugger süreci](/tr/debugger/process) sayfası bu değişkenlerin uçtan uca kullanımını anlatır.
+
+## AI SDK önbellekleme
+
+[AI SDK](/tr/integrations/vercel-ai-sdk) (TypeScript) için önbellekleme, olağan telemetri entegrasyonunun üzerine bir ek adım gerektirir: her modeli `wrapLanguageModel` ile sarın. Span girdisini hash'leyen ve önbelleğe alınmış bir yanıt için Laminar arka ucuna danışan şey bu sarmalayıcıdır. Onsuz AI SDK çağrılarınız izlenir ve transkriptin parçası olarak yeniden oynatılabilir, ancak önbellekten sunulmaz. `wrapLanguageModel` adımı AI SDK sürümleri arasında aynıdır; yalnızca telemetri bağlama farklıdır.
+
+<Tabs>
+<Tab title="AI SDK v7">
+
+```typescript
+import { generateText, gateway, registerTelemetry } from 'ai';
+// or
+import { anthropic } from '@ai-sdk/anthropic';
+import { wrapLanguageModel, LaminarAiSdkTelemetry } from '@lmnr-ai/lmnr';
+
+registerTelemetry(new LaminarAiSdkTelemetry());
+
+await generateText({
+  // this line is what enables debugger caching
+  model: wrapLanguageModel(gateway('openai/gpt-5')),
+  // or
+  // model: wrapLanguageModel(anthropic('claude-opus-4-5')),
+  // ... other params. No per-call telemetry needed.
+});
+```
+
+</Tab>
+<Tab title="AI SDK v5 and v6">
+
+```typescript
+import { generateText, gateway } from 'ai';
+// or
+import { anthropic } from '@ai-sdk/anthropic';
+import { Laminar, wrapLanguageModel, getTracer } from '@lmnr-ai/lmnr';
+
+Laminar.initialize();
+
+await generateText({
+  // this line is what enables debugger caching
+  model: wrapLanguageModel(gateway('openai/gpt-5')),
+  // or
+  // model: wrapLanguageModel(anthropic('claude-opus-4-5')),
+  // ... other params
+
+  // general Laminar telemetry integration
+  experimental_telemetry: {
+    isEnabled: true,
+    tracer: getTracer(),
+  },
+});
+```
+
+</Tab>
+</Tabs>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Debugger süreci" href="/tr/debugger/process" icon="repeat">
+    Kodlama ajanınızın çalıştırdığı tam döngü: kaydetme, inceleme, yeniden oynatma ve değerlendirme.
+  </Card>
+  <Card title="Önbellekleme nasıl çalışır" href="/tr/debugger/caching" icon="database">
+    Nelerin önbelleğe alındığı, girdi hash'i ve hangi entegrasyonların bunu desteklediği.
+  </Card>
+  <Card title="Uçtan uca kılavuz" href="/tr/guides/debugger-end-to-end" icon="route">
+    Gerçek komutlar ve çıktılarla tüm döngüden geçirilen gerçek bir hata.
+  </Card>
+  <Card title="CLI başvurusu" href="/tr/platform/cli" icon="terminal">
+    `lmnr-cli debug session` komutlarının tam başvurusu.
+  </Card>
+</CardGroup>

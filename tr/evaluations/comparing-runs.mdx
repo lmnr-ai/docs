@@ -1,0 +1,131 @@
+---
+title: Değerlendirme çalıştırmalarını karşılaştırma
+sidebarTitle: Çalıştırmaları karşılaştırma
+---
+
+Tek başına bir değerlendirme size mevcut puanınızı söyler. Asıl bilmek istediğiniz, puanın değişip değişmediğidir. Gruplar, ilerleme grafiği ve yan yana karşılaştırma bunun içindir.
+
+## Çalıştırmaları karşılaştırmak için gruplayın
+
+`evaluate()` çağrısına `groupName` / `group_name` geçirin. Aynı grup adına sahip her çalıştırma, değerlendirmeler sayfasında birlikte görünür.
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+evaluate({
+  data,
+  executor,
+  evaluators,
+  name: 'Capitals v2 (harder countries)',
+  groupName: 'capitals',
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+evaluate(
+    data=data,
+    executor=executor,
+    evaluators=evaluators,
+    name="Capitals v2 (harder countries)",
+    group_name="capitals",
+)
+```
+</Tab>
+</Tabs>
+
+*Sürüm* başına değil, *test ettiğiniz şey* başına bir ad seçin. Modelleri, prompt'ları veya veri kümelerini değiştirseniz de capitals değerlendirmesi `capitals` grubunda kalır. Grup adını değiştirmek, Laminar'ın çalıştırmaları birlikte grafiğe dökemeyeceği anlamına gelir.
+
+## İlerleme grafiğini okuyun
+
+Değerlendirmeler sayfası her grubu kenar çubuğunda listeler; yanında çalıştırma sayısı ve son çalıştırmanın zamanı yer alır. Bir grup seçtiğinizde sağ tarafta o grubun ilerleme grafiği ve çalıştırma listesi, en yeniden eskiye doğru görünür.
+
+<Frame caption="capitals grubunda üç çalıştırma. accuracy her çalıştırmada 1.0 değerinde kalıyor; length_ok en son çalıştırmada 0.0 değerine düşüyor">
+  <img src="/images/evaluations/eval-list.png" alt="Kenar çubuğunda capitals grubu seçili değerlendirmeler sayfası ve accuracy değerinin 1.0 düzeyinde sabit kaldığını, length_ok değerinin 0.0 değerine düştüğünü gösteren ilerleme grafiği" />
+</Frame>
+
+Her puan boyutu için bir çizgi. Her nokta, o boyut için bir çalıştırmanın toplamıdır. Bir çizgideki ani düşüş, o boyutta bir gerileme anlamına gelir.
+
+Bilmeye değer birkaç denetim:
+
+- Grup adının yanındaki **toplama açılır menüsü**. Varsayılan Average'dır; Sum, Min, Max, Median, p90, p95 veya p99 değerine geçin. Birkaç felaket satır sağlıklı bir ortalamanın ardında gizlendiğinde yüzdelikler doğru seçimdir.
+- **Açıklama anahtarları**. O çizgiyi gizlemek veya göstermek için grafik açıklamasında bir puan adına tıklayın. Bir boyutun ölçeği diğerini gölgede bıraktığında işe yarar.
+- Çalıştırma satırlarındaki **göz simgeleri**. Bir çalıştırmayı grafikten çıkarmak için göze tıklayın; örneğin yarıda kalmış bir çalıştırma veya y eksenini bozan, kötü olduğu bilinen bir deney.
+
+Yukarıdaki ekran görüntüsünde `length_ok`, en son çalıştırmada 1.0 değerinden 0.0 değerine düştü; çünkü prompt, tek kelimelik bir yanıt yerine tek cümlelik eğlenceli bir bilgi istemek üzere değiştirildi. Artık her çıktı, değerlendiricinin denetlediği 50 karakterlik sınırı aşıyor.
+
+## Yan yana karşılaştırma
+
+Ayrıntı sayfasını açmak için herhangi bir çalıştırmaya tıklayın, ardından aynı gruptan bir temel çalıştırma seçmek için başlıktaki **Select compared evaluation** açılır menüsünü kullanın. Karşılaştırma URL'de yer alır (`?targetId=<evaluation-id>`), böylece bağlantıyı paylaşabilirsiniz. Temeli kaldırmak için **Reset** düğmesine tıklayın.
+
+Bir temel seçildiğinde:
+
+- Puan kartı `old → new` değerini renkli bir fark rozetiyle gösterir; örneğin `▼ 11.5%` ile birlikte `0.83 → 0.74`. Her boyutun farkını görmek için puan açılır menüsünü değiştirin.
+- Veri noktası tablosundaki her satır, puan sütunu başına kendi `old → new` farkını gösterir; böylece hangi veri noktalarının değiştiğini tam olarak görürsünüz.
+
+Satırlar çalıştırmalar arasında konuma göre değil, [task id](/tr/evaluations/concepts#task’lar-ve-denemeler) değerine göre eşleştirilir. Veri kümesinin yalnızca bir alt kümesini çalıştıran bir çalıştırma yine de tam bir çalıştırmayla hizalanır ve birden fazla deneme içeren bir Task, ortalamasını temel Task'ın ortalamasıyla karşılaştırır.
+
+<Note>
+Task id'ler var olmadan önce kaydedilen çalıştırmalar, satırın dizinini task id olarak kullanır. Bunlar hâlâ birbirleriyle karşılaştırılır, ancak task id'leri bir veri kümesinden gelen veya açıkça ayarlanan daha yeni çalıştırmalarla karşılaştırılmaz.
+</Note>
+
+<Frame caption="Stil kılavuzu olmayan bir text-to-SQL çalıştırmasını, stil kılavuzu olan temelle karşılaştırma. token_f1 0.83 değerinden 0.74 değerine düşüyor (-11.5%); satır başına farklar hangi soruların gerilediğini gösteriyor">
+  <img src="/images/evaluations/eval-compare.png" alt="Puan kartında 0.83 değerinden 0.74 değerine geçişi ve satır başına puan farklarını içeren veri noktaları tablosunu gösteren karşılaştırma görünümü" />
+</Frame>
+
+Puan kartı size yönü söyler. Satır başına farklar, hangi veri noktalarının değiştiğini tam olarak söyler. Sağdaki trace paneli *nedenini* gösterir: gerileyen bir satıra tıklayın ve modelin gerçekte ne ürettiğini okuyun.
+
+## Bir görselleştirme şablonuyla puanın neden değiştiğini görün
+
+Satır başına farklar gerileyen veri noktalarını işaret eder, ancak "aslında ne değişti" sorusunun yanıtı executor çıktısının içinde gömülüdür. Çıktının hedefle karşılaştırılabildiği değerlendirmelerde (SQL üretimi, yapılandırılmış çıkarım, çeviri), bir [trace görselleştirme şablonu](/tr/platform/render-templates#trace-şablonları) trace panelini amaca yönelik bir fark görünümüne dönüştürür.
+
+Aşağıdaki örnek bir text-to-SQL değerlendirmesidir. Şablon, soruyu executor girdisinden, üretilen SQL'i çıktısından ve hedef SQL'i değerlendirici girdisinden alır, ardından kelime düzeyinde bir fark görselleştirir:
+
+<Frame caption="Bir değerlendirme trace'inde trace görselleştirme şablonu: soru, her iki puan ve modelin SQL'i ile hedef arasındaki kelime farkı. Kırmızı token'lar yalnızca çıktıda, yeşiller yalnızca hedefte bulunur">
+  <img src="/images/evaluations/eval-custom-renderer.png" alt="Model çıktısını ve hedefi yan yana, farklı token'ları vurgulanmış olarak gösteren özel bir SQL fark şablonuyla görselleştirilmiş değerlendirme trace'i" />
+</Frame>
+
+Bu görünümü birkaç satır boyunca okumak gerilemeyi saniyeler içinde yanıtlar: stil kılavuzu olmadan model tablolara takma ad vermeyi bıraktı ve birleştirme stratejisini değiştirdi, bu yüzden SQL anlamsal olarak doğru olsa bile `token_f1` düştü.
+
+Bir tane oluşturmak için herhangi bir veri noktasının trace'ini açın, görünüm açılır menüsüne tıklayın (**Transcript** ve **Tree** burada yer alır), **+ New template** seçeneğini seçin ve görünümü tarif edin: Laminar hem span filtresini (burada `span_type IN ('EXECUTOR', 'EVALUATOR')`) hem de JSX'i trace'in gerçek span'lerinden üretir. Oluşturulduktan sonra şablon, projedeki her trace için aynı açılır menüde görünür ve panel seçiminizi hatırlar; böylece veri noktaları arasında tıklarken fark görünümü açık kalır.
+
+Tam anlatım, şablon kaynağı ve span yükünün biçimi [Özel görselleştirme](/tr/evaluations/custom-rendering) sayfasındadır.
+
+## Listede gruba göre filtreleyin
+
+Değerlendirmeler sayfası çalıştırmaları varsayılan olarak gruplar. Kenar çubuğunda bir gruba tıklayın veya doğrudan `/evaluations?groupId=<group-name>` adresini ziyaret edin. İlerleme grafiği ve çalıştırma listesi seçilen gruba göre kapsamlanır.
+
+## Karşılaştırmaları dışa aktarın
+
+Veri noktalarını, puanları ve executor çıktılarını CSV olarak dışa aktarmak için değerlendirme ayrıntı sayfasında **Download** düğmesine tıklayın. Harici analiz için veya başarısız satırlardan gerileme test paketleri oluşturmak için kullanışlıdır.
+
+CSV'nin ötesindeki her şey için alttaki tabloyu SQL ile sorgulayın:
+
+```sql
+SELECT
+    evaluation_id,
+    AVG(scores['accuracy']) AS avg_accuracy,
+    AVG(scores['length_ok']) AS avg_length_ok
+FROM evaluation_trials
+GROUP BY evaluation_id
+ORDER BY avg_accuracy DESC
+```
+
+SQL editor `evaluation_trials` tablosunu sunar (deneme başına bir satır; `task_id`, `scores`, `target`, `executor_output` ve birleştirilmiş trace ile; `evaluation_datapoints` bir takma addır). Her satır `evaluation_name` taşır ve `evaluations` tablosu her çalıştırmanın grubunu ve metadata'sını tutar. Bir Task'ın denemelerinin ortalamasını almak için bir değerlendirme içinde `task_id` ile gruplayın. Daha fazlası için [SQL editor](/tr/platform/sql-editor) sayfasına bakın.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Görselleştirme şablonları" href="/tr/platform/render-templates" icon="paintbrush">
+    Yukarıdaki SQL farkı gibi özel trace görünümleri oluşturun.
+  </Card>
+  <Card title="Veri kümeleri" href="/tr/evaluations/datasets" icon="database">
+    Karşılaştırmaların eşit koşullarda olması için veri kümesini çalıştırmalar arasında sabit tutun.
+  </Card>
+  <Card title="SQL editor" href="/tr/platform/sql-editor" icon="code">
+    Özel karşılaştırmalar ve dashboard'lar için `evaluation_trials` tablosunu sorgulayın.
+  </Card>
+  <Card title="SDK başvurusu" href="/tr/sdk/evaluations" icon="code">
+    `evaluate`, `LaminarDataset` ve `EvaluationDataset` için tam parametreler.
+  </Card>
+</CardGroup>

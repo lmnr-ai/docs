@@ -1,0 +1,442 @@
+---
+title: Langfuse gözlemlenebilirliği
+sidebarTitle: Langfuse
+description: "Langfuse enstrümantasyonunuzu koruyun ve aynı span'leri Laminar'a da gönderin, ardından geçiş yapmadan önce ikisini yan yana karşılaştırın."
+---
+
+## Genel bakış
+
+Laminar, AI ajanları için açık kaynaklı, OpenTelemetry tabanlı bir gözlemlenebilirlik platformudur. Ajanınızı zaten Langfuse ile izliyorsanız, Laminar Langfuse köprüsü aynı trace'leri `Laminar.initialize()` üzerindeki tek bir seçenekle Laminar'a da gönderir. Böylece herhangi bir karar vermeden önce iki aracı kendi çalıştırmalarınızda karşılaştırabilirsiniz:
+
+- **Kod değişikliği yok.** `observe` fonksiyonlarınız, Langfuse OpenAI sarmalayıcıları ve LangChain callback handler'ları olduğu gibi kalır.
+- **Langfuse etkilenmez.** Langfuse, daha önce aldığı span'lerin ve özniteliklerin aynısını alır. Laminar her span'in kendi kopyası üzerinde çalışır.
+- **Geri alınabilir.** Seçeneği kaldırdığınızda Laminar trace'leri almayı bırakır.
+
+[Langfuse](https://langfuse.com), güncel SDK'ları OpenTelemetry üzerine kurulu bir LLM gözlemlenebilirlik platformudur. Köprü, Langfuse SDK'nın dışa aktardığı her span'i alır ve Laminar'ın kurallarına çevirir:
+
+- Her Langfuse gözlemi: `observe` fonksiyonları, manuel span'ler ve generation'lar, OpenAI sarmalayıcısı ve LangChain callback handler.
+- Prompt'lar, yanıtlar, araç tanımları, araç çağrıları, model, token sayıları ve maliyet içeren LLM çağrıları. Bunlar Laminar'ın mesaj biçiminde kaydedilir, böylece transcript görünümünde görünür.
+- Araç gözlemleri araç span'leri olarak, başarısız gözlemler hata olarak.
+- Oturum kimliği, kullanıcı kimliği, etiketler ve trace metadata'sı Laminar trace'ine eşlenir.
+- Laminar span'leri ile Langfuse span'leri birbirini çağırdığında doğru iç içe geçme.
+
+<Note>
+Desteklenen sürümler: `lmnr` 0.9.0 veya üzeri ile Python `langfuse` 3.x, 4.x ve 5.x; `@lmnr-ai/lmnr` 0.9.1 veya üzeri ile TypeScript `@langfuse/*` paketleri 4.x, 5.x ve 6.x. Eski `langfuse` npm paketi ve Python `langfuse` 2.x OpenTelemetry tabanlı değildir ve desteklenmez.
+</Note>
+
+<Tip>
+**Vercel AI SDK'yı Langfuse ile mi izliyorsunuz?** Köprü, AI SDK çağrılarını iletmez. Bunun yerine Langfuse kurulumunuzun yanına [Laminar'ın AI SDK entegrasyonunu](/tr/integrations/vercel-ai-sdk) ekleyin. Aşağıdaki [Vercel AI SDK](#vercel-ai-sdk-typescript) bölümünde gösterildiği gibi.
+</Tip>
+
+## Başlarken
+
+<Tabs>
+<Tab title="TypeScript">
+
+<Steps>
+<Step title="Yükleyin">
+
+Langfuse paketleriniz ve `LangfuseSpanProcessor` ile bir OpenTelemetry kurulumunuz zaten var. Laminar'ı ekleyin:
+
+```bash
+npm install "@lmnr-ai/lmnr@>=0.9.1"
+```
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Langfuse anahtarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Langfuse credentials stay untouched.
+export LANGFUSE_PUBLIC_KEY=pk-lf-...
+export LANGFUSE_SECRET_KEY=sk-lf-...
+```
+
+</Step>
+<Step title="Laminar'ı Langfuse köprüsüyle başlatın">
+
+Mevcut OpenTelemetry kurulumunuz başladıktan sonra `Laminar.initialize()` çağrısını `bridges: ["langfuse"]` ile yapın:
+
+```typescript {3,9}
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { LangfuseSpanProcessor } from "@langfuse/otel";
+import { Laminar } from "@lmnr-ai/lmnr";
+
+// Your existing Langfuse setup, unchanged.
+const sdk = new NodeSDK({ spanProcessors: [new LangfuseSpanProcessor()] });
+sdk.start();
+
+Laminar.initialize({ bridges: ["langfuse"] });
+```
+
+`Laminar.initialize()` çağrısını `sdk.start()` öncesinde yapmak da çalışır, ancak OpenTelemetry bu durumda zararsız bir `Attempted duplicate registration of API: context` hatası günlüğe yazar.
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Langfuse ile enstrümante edilmiş kodunuz Langfuse'a rapor vermeye devam eder ve aynı trace'ler artık Laminar'a da düşer:
+
+```typescript
+import { observe } from "@langfuse/tracing";
+import { observeOpenAI } from "@langfuse/openai";
+import OpenAI from "openai";
+
+const client = observeOpenAI(new OpenAI());
+
+const agent = observe(
+  async (question: string) => {
+    const response = await client.chat.completions.create({
+      model: "gpt-5-mini",
+      messages: [{ role: "user", content: question }],
+    });
+    return response.choices[0].message.content;
+  },
+  { name: "agent" },
+);
+
+console.log(await agent("What's the capital of France?"));
+```
+
+</Step>
+<Step title="Betiğiniz çıkmadan önce Laminar'ı flush edin">
+
+Laminar span'leri arka planda toplu gönderir, bu yüzden uzun süre çalışan bir sunucunun ek bir şey yapması gerekmez. Ajan bittikten hemen sonra çıkan bir betik, CLI veya serverless fonksiyon önce Laminar'ı flush etmelidir. `sdk.shutdown()` yalnızca Langfuse'a dışa aktaran OpenTelemetry kurulumunuzu flush eder. Laminar'ın kendi dışa aktarıcısı vardır.
+
+```typescript {2}
+// At the end of your script:
+await Laminar.shutdown();
+await sdk.shutdown();
+```
+
+Süreç bu noktadan sonra çalışmaya devam ediyorsa, örneğin serverless çağrıları arasında, bunun yerine `await Laminar.flush()` çağırın: bekleyen span'leri gönderir ve Laminar'ı çalışır durumda tutar.
+
+</Step>
+</Steps>
+
+</Tab>
+<Tab title="Python">
+
+<Steps>
+<Step title="Yükleyin">
+
+Projenizde `langfuse` zaten var. Yanına `lmnr` ekleyin:
+
+<CodeGroup>
+```bash uv
+uv add "lmnr>=0.9.0"
+```
+```bash pip
+pip install -U "lmnr>=0.9.0"
+```
+</CodeGroup>
+
+</Step>
+<Step title="Ortam değişkenlerini ayarlayın">
+
+Langfuse anahtarlarınızı olduğu gibi bırakın ve Laminar proje API anahtarınızı ekleyin:
+
+```bash
+export LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+
+# Your existing Langfuse credentials stay untouched.
+export LANGFUSE_PUBLIC_KEY=pk-lf-...
+export LANGFUSE_SECRET_KEY=sk-lf-...
+```
+
+</Step>
+<Step title="Laminar'ı Langfuse köprüsüyle başlatın">
+
+`Laminar.initialize()` çağrısını `bridges=["langfuse"]` ile yapın. Langfuse istemcisi bu çağrıdan önce veya sonra oluşturulsa da çalışır:
+
+```python {1,3}
+from lmnr import Laminar
+
+Laminar.initialize(bridges=["langfuse"])
+
+from langfuse import observe
+from langfuse.openai import OpenAI
+
+client = OpenAI()
+```
+
+</Step>
+<Step title="Ajanınızı her zamanki gibi çalıştırın">
+
+Langfuse ile enstrümante edilmiş ajanınız Langfuse'a rapor vermeye devam eder ve aynı trace'ler artık Laminar'a da düşer.
+
+```python
+import json
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+                "type": "object",
+                "properties": {"city": {"type": "string"}},
+                "required": ["city"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "convert_currency",
+            "description": "Convert an amount of USD to another currency.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": "number"},
+                    "to": {"type": "string"},
+                },
+                "required": ["amount", "to"],
+            },
+        },
+    },
+]
+
+
+@observe(as_type="tool")
+def get_weather(city: str) -> str:
+    return {"Tokyo": "75F, clear", "Paris": "59F, rain"}.get(city, "unknown")
+
+
+@observe(as_type="tool")
+def convert_currency(amount: float, to: str) -> str:
+    rates = {"EUR": 0.92, "JPY": 158.0, "GBP": 0.79}
+    return f"{amount * rates.get(to, 1.0):.2f} {to}"
+
+
+DISPATCH = {"get_weather": get_weather, "convert_currency": convert_currency}
+
+
+@observe()
+def agent(question: str) -> str:
+    messages = [
+        {"role": "system", "content": "You are a concise travel assistant. Use tools when needed."},
+        {"role": "user", "content": question},
+    ]
+
+    for _ in range(4):
+        response = client.chat.completions.create(
+            model="gpt-5-mini",
+            messages=messages,
+            tools=TOOLS,
+        )
+        msg = response.choices[0].message
+        messages.append(msg)
+
+        if not msg.tool_calls:
+            return msg.content
+
+        for call in msg.tool_calls:
+            args = json.loads(call.function.arguments)
+            result = DISPATCH[call.function.name](**args)
+            messages.append(
+                {"role": "tool", "tool_call_id": call.id, "content": str(result)}
+            )
+
+    return "stopped"
+
+
+print(agent("What's the weather in Tokyo, and how much is 100 USD in JPY?"))
+```
+
+</Step>
+</Steps>
+
+</Tab>
+</Tabs>
+
+### `bridges` seçeneğinin Laminar'da değiştirdikleri
+
+- **Laminar'ın kendi LLM enstrümantasyonları kapatılır**, böylece Langfuse'un zaten kaydettiği bir çağrı ikinci kez kaydedilmez. Langfuse'un kapsamadığı enstrümantasyonlar açık kalır, örneğin Claude Agent SDK ve tarayıcı oturumu kaydı. Açık bir `instruments` (Python) veya `instrumentModules` (TypeScript) geçirirseniz Laminar tam olarak listelediğiniz şeyi kullanır ve köprüyle örtüşen her şey için bir uyarı günlüğe yazar.
+- **Laminar span'leri Langfuse span'lerinin altında iç içe geçer.** Langfuse ile gözlemlenen bir fonksiyonun içinde Laminar'ın kendi `observe` çağrısıyla izlediğiniz kod, Laminar'da o fonksiyonun çocuğu olarak görünür. Bir Laminar `observe` içindeki Langfuse span'leri de onun altında görünür.
+- **Python'da Laminar, tracer provider'ını Langfuse'unkinden ayrı tutar**, böylece Langfuse OpenTelemetry kurulumunu Laminar yokmuş gibi kurar.
+
+## Vercel AI SDK (TypeScript)
+
+Köprü, Langfuse SDK'nın oluşturduğu span'leri iletir: `observe`, `startActiveObservation`, OpenAI sarmalayıcısı ve LangChain callback handler. Vercel AI SDK, Langfuse'a kendi OpenTelemetry telemetrisi üzerinden rapor verir, bu yüzden köprü bu çağrıları görmez. AI SDK çağrılarını Laminar'a almak için Langfuse kurulumunuzun yanına [Laminar'ın AI SDK entegrasyonunu](/tr/integrations/vercel-ai-sdk) ekleyin.
+
+Langfuse ile yalnızca AI SDK'yı izliyorsanız `bridges` seçeneğine ihtiyacınız yoktur. Langfuse SDK'yı da kullanıyorsanız, örneğin ajanınızın etrafında `observe`, ikisini birlikte kullanabilirsiniz: köprü Langfuse span'lerini iletir ve AI SDK çağrıları Laminar'da onların altında iç içe geçer.
+
+<Tabs>
+<Tab title="AI SDK v7">
+
+Laminar'ın telemetrisini Langfuse'unkinin yanına kaydedin. AI SDK kayıtlı her entegrasyonu çağırır, böylece her çağrı hem Langfuse'a hem Laminar'a ulaşır:
+
+```typescript {4,12}
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { LangfuseSpanProcessor } from "@langfuse/otel";
+import { LangfuseVercelAiSdkIntegration } from "@langfuse/vercel-ai-sdk";
+import { LaminarAiSdkTelemetry } from "@lmnr-ai/lmnr";
+import { registerTelemetry } from "ai";
+
+// Your existing Langfuse setup, unchanged.
+const sdk = new NodeSDK({ spanProcessors: [new LangfuseSpanProcessor()] });
+sdk.start();
+registerTelemetry(new LangfuseVercelAiSdkIntegration());
+
+registerTelemetry(new LaminarAiSdkTelemetry());
+```
+
+`generateText` ve `streamText` çağrılarınız olduğu gibi kalır. `LaminarAiSdkTelemetry` Laminar'ı sizin yerinize başlatır. Langfuse SDK span'lerini de köprülemek için ondan önce `Laminar.initialize({ bridges: ["langfuse"] })` çağırın.
+
+Ajan bittikten hemen sonra çıkan bir betik, [yukarıdaki kurulumda](#başlarken) olduğu gibi `sdk.shutdown()` öncesinde hâlâ `await Laminar.shutdown()` gerektirir.
+
+</Tab>
+<Tab title="AI SDK v5 and v6">
+
+v5 ve v6'da her çağrı span'lerini tek bir tracer'a gönderir. Langfuse ile bu, global tracer'dır (`experimental_telemetry: { isEnabled: true }`). Laminar'ın span processor'ını aynı OpenTelemetry kurulumuna ekleyin, böylece bu span'ler hem Langfuse'a hem Laminar'a gider:
+
+```typescript {3,8}
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { LangfuseSpanProcessor } from "@langfuse/otel";
+import { LaminarSpanProcessor } from "@lmnr-ai/lmnr";
+
+const sdk = new NodeSDK({
+  spanProcessors: [
+    new LangfuseSpanProcessor(),
+    new LaminarSpanProcessor(),
+  ],
+});
+sdk.start();
+```
+
+Çağrılarınızda `experimental_telemetry: { isEnabled: true }` değerini koruyun. `LaminarSpanProcessor`, `LMNR_PROJECT_API_KEY` değerini ortamdan okur ve `sdk.shutdown()` onu Langfuse'un processor'ı ile birlikte flush eder.
+
+Bu kurulumun iki yan etkisi vardır:
+
+- Laminar'ın processor'ı bu provider üzerindeki her span'i alır. Buna Langfuse SDK'nın kendi gözlemleri de dahildir ve bunlar köprünün çevirisi olmadan gelir. Buraya `bridges: ["langfuse"]` eklemeyin, aksi halde bu gözlemler Laminar'a iki kez ulaşır.
+- Her span'in Langfuse kopyası, Laminar'ın processor'ının eklediği birkaç ek `lmnr.span.*` özniteliği taşır.
+
+AI SDK v7'de her backend'in kendi entegrasyonu vardır ve bu yan etkilerin hiçbiri geçerli değildir.
+
+</Tab>
+</Tabs>
+
+## Trace'te ne olduğunu görün
+
+Köprülenmiş bir çalıştırmayı Laminar'da açtığınızda transcript görünümüne düşersiniz: üstte kullanıcı prompt'u, her model turu bir konuşma satırı olarak ve her araç çağrısı argümanları ve sonucuyla satır içinde. Köprü, Langfuse gözlemlerini Laminar'ın mesaj biçimine yeniden yazar, böylece araç çağrıları olan bir LLM turu ham bir öznitelik yığını yerine bir konuşma gibi okunur. Span ağacı çalıştırmanın şeklini söyler; transcript gerçekte ne olduğunu söyler.
+
+<Frame caption="Laminar'a köprülenen, Langfuse ile enstrümante edilmiş bir ajanın transcript görünümü: `agent` çalıştırması, iki `gpt-5-mini` turu ve Langfuse gözlemlerinden çevrilen `get_weather` ile `convert_currency` araç çağrıları.">
+<img src="/images/traces/langfuse-transcript.png" alt="Laminar'da Langfuse köprülü ajan trace'i, araç çağrılarıyla transcript görünümü" />
+</Frame>
+
+Trace deneyimi hakkında daha fazlası: [Trace'leri görüntüleme](/tr/platform/viewing-traces).
+
+## Yalnızca Laminar kullanmaya hazır olduğunuzda
+
+Köprü, baştan bağlanmadan Laminar'ı değerlendirmenizi sağlar. Yalnızca Laminar kullanmaya karar verdiğinizde Langfuse'a özgü kodu kendi hızınızda kaldırın:
+
+1. `bridges` seçeneğini kaldırın. Laminar'ın kendi enstrümantasyonları yeniden açılır, böylece yukarıdaki örnekler için varsayılanlarla `Laminar.initialize()` OpenAI SDK'yı izler.
+2. Langfuse OpenAI sarmalayıcısını düz OpenAI istemcisiyle değiştirin ve Langfuse'un `observe` çağrısını [Laminar'ın kendi `observe` çağrısıyla](/tr/tracing/structure/observe-decorator) değiştirin.
+3. Langfuse istemcisini, span processor'ı ve kimlik bilgilerini kaldırın.
+
+O zamana kadar Langfuse kurulumunuz değişmeden çalışmaya devam eder.
+
+## Sonuçları sinyallerle izleyin
+
+Trace'ler *bu çalıştırmada ne olduğunu* yanıtlar. **[Sinyaller](/tr/signals/introduction) trace'ler arası soruyu yanıtlar**: *ajan çağırması gereken bir aracı ne sıklıkla atlıyor, ne zaman döngüye giriyor, hangi çalıştırmalar kullanıcıya yanıt vermeden bitiyor*. Bir sinyal, düz dilde bir talimatı bir JSON çıktı şemasıyla eşler. Laminar bunu yeni trace'lerde canlı çalıştırır (Triggers) veya geçmişe geriye dönük uygular (Jobs) ve her eşleşmede yapılandırılmış bir olay kaydeder. Oradan her trace'teki olayları [sorgulayabilir](/tr/platform/sql-editor), [kümeleyebilir](/tr/signals/clusters) ve [uyarı verebilirsiniz](/tr/signals/alerts). Bu, Langfuse'ta olmayan bir katmandır ve değerlendirme sırasında köprülenen trace'lerin akmaya devam etmesi için iyi bir nedendir.
+
+<Note>
+Her yeni proje, 1000 token üzerindeki herhangi bir trace'te ajanınızın yaptığı hataları kaydeden bir **Issues** sinyaliyle gelir. Köprülenen trace'leriniz gelir gelmez kümelerini görmek için kenar çubuğundaki Signals bölümünden açın.
+</Note>
+
+## Trace'ler arasında sorgulama
+
+- Trace'ler, span'ler, sinyaller ve değerlendirmeler arasında geçici sorgular için **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- Betikler ve pipeline'lardan programatik erişim için **SQL API**.
+- Terminalden sorgular ve JSON'u kabuk araçlarına veya kodlama ajanlarına aktarmak için **[CLI](/tr/platform/cli)** (`lmnr-cli sql query`).
+- Laminar'ı doğrudan Claude Code, Cursor veya Codex'ten sorgulamak için **[MCP sunucusu](/tr/platform/mcp)**.
+
+## Sorun giderme
+
+<AccordionGroup>
+  <Accordion title="Laminar'da hiç trace görmüyorum">
+    - `LMNR_PROJECT_API_KEY` değerinin ajanı çalıştıran süreçte ayarlı olduğunu doğrulayın.
+    - Köprü isteğe bağlıdır. `langfuse` yüklemek onu açmaz: `Laminar.initialize()` çağrısına `bridges=["langfuse"]` (Python) veya `bridges: ["langfuse"]` (TypeScript) geçirin.
+    - Bu sayfanın üstündeki notta desteklenen sürümleri kontrol edin. Python'da yüklü Langfuse SDK köprü için çok eskiyse Laminar bir uyarı günlüğe yazar.
+    - TypeScript'te Langfuse, yalnızca bir OpenTelemetry tracer provider kurulduğunda span kaydeder, örneğin yukarıdaki `LangfuseSpanProcessor` ile `NodeSDK`.
+    - TypeScript'te ajan bittikten hemen sonra çıkan bir betik önce Laminar'ı flush etmelidir. Sonraki maddeye bakın.
+  </Accordion>
+  <Accordion title="Kısa bir betikten gelen trace'ler Laminar'a hiç ulaşmıyor (TypeScript)">
+    Laminar span'leri arka planda toplu dışa aktarır ve `sdk.shutdown()` yalnızca Langfuse'a dışa aktaran OpenTelemetry kurulumunuzu flush eder. Süreç, Laminar'ın sonraki toplu gönderiminden önce çıkarsa bu span'ler kaybolur, Langfuse çalıştırmayı gösterse bile. Betiğin sonuna şunu ekleyin:
+
+    ```typescript
+    await Laminar.shutdown();
+    await sdk.shutdown();
+    ```
+
+    Süreç çalışmaya devam ettiğinde, örneğin her serverless çağrısının sonunda, bunun yerine `await Laminar.flush()` kullanın.
+  </Accordion>
+  <Accordion title="Attempted duplicate registration of API: context (TypeScript)">
+    OpenTelemetry bu hatayı `Laminar.initialize()` `sdk.start()` öncesinde çalıştığında günlüğe yazar: ikisi de bir context manager kaydeder ve ilki kalır. Bu, iki dışa aktarımı da durdurmaz. İletiyi önlemek için `Laminar.initialize()` çağrısını `sdk.start()` sonrasında yapın.
+  </Accordion>
+  <Accordion title="Aynı çağrı Laminar'da iki kez görünüyor">
+    Köprü, Laminar'ın örtüşen enstrümantasyonlarını yalnızca `instruments` (Python) veya `instrumentModules` (TypeScript) geçirmediğinizde kapatır. Bunları geçiriyorsanız, Langfuse sarmalayıcıları üzerinden çağırdığınız sağlayıcıları kaldırın.
+  </Accordion>
+  <Accordion title="AI SDK çağrıları Laminar'da görünmüyor (TypeScript)">
+    Köprü, Langfuse SDK üzerinden oluşturulan span'leri iletir. AI SDK, Langfuse'a kendi telemetrisi üzerinden rapor verir, bu yüzden köprü bu çağrıları görmez. Langfuse kurulumunuzun yanına Laminar'ın AI SDK entegrasyonunu ekleyin. [Vercel AI SDK](#vercel-ai-sdk-typescript) bölümünde gösterildiği gibi.
+  </Accordion>
+  <Accordion title="LLM girdileri ve çıktıları konuşma değil, ham JSON gibi görünüyor">
+    Köprü, Langfuse generation'larını Laminar'ın mesaj biçimine çevirir. Bir span hâlâ ham bir yığın gösteriyorsa, büyük olasılıkla ham girdi ve çıktısını koruyan bir LLM dışı gözlemdir. LLM çağrılarının Langfuse OpenAI sarmalayıcısı, LangChain callback handler veya bir generation gözlemi üzerinden gittiğinden emin olun.
+  </Accordion>
+  <Accordion title="Laminar'ı kendi sunucunuzda barındırma">
+    Başlatırken `base_url` değerini ve örneğinizin portlarını ayarlayın. Yerel bir OSS dağıtımı için:
+
+    ```python
+    Laminar.initialize(
+        base_url="http://localhost",
+        http_port=8000,
+        grpc_port=8001,
+        bridges=["langfuse"],
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" href="/tr/platform/viewing-traces">
+    Transcript görünümünü okuyun, filtreleyin ve trace'ler arasında arama yapın.
+  </Card>
+  <Card title="Sinyaller" href="/tr/signals/introduction">
+    Her çalıştırmadaki davranışları ve hataları tespit edin, ardından bunları sorgulayın, kümeleyin ve uyarı verin.
+  </Card>
+  <Card title="SQL düzenleyici ve MCP sunucusu" href="/tr/platform/sql-editor">
+    Trace'leri UI, API veya IDE'nizden programatik olarak sorgulayın.
+  </Card>
+  <Card title="İzleme yapısı" href="/tr/tracing/structure/observe-decorator">
+    Langfuse'tan geçiş yaptıktan sonra Laminar'ın kendi `observe` çağrısını, oturumları, metadata'yı ve etiketleri kullanın.
+  </Card>
+</CardGroup>
+
+## İlgili entegrasyonlar
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" href="/tr/integrations/openai">
+    Langfuse'u bırakın ve OpenAI SDK'yı Laminar'ın yerel enstrümantörüyle izleyin.
+  </Card>
+  <Card title="Arize / OpenInference" href="/tr/integrations/arize">
+    Phoenix veya Arize AX'i koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="LangChain / LangGraph" href="/tr/integrations/langchain">
+    LangChain zincirlerini ve LangGraph graflarını izleyin.
+  </Card>
+  <Card title="Braintrust" href="/tr/integrations/braintrust">
+    Braintrust'ı koruyun ve aynı span'leri Laminar'a da kaydedin.
+  </Card>
+  <Card title="LangSmith" href="/tr/integrations/langsmith">
+    LangSmith'i koruyun ve aynı çalıştırmaları Laminar'a da kaydedin.
+  </Card>
+  <Card title="Tüm entegrasyonlar" href="/tr/integrations">
+    Laminar'ın desteklediği her sağlayıcı, framework, kodlama ajanı ve tarayıcı entegrasyonuna göz atın.
+  </Card>
+</CardGroup>

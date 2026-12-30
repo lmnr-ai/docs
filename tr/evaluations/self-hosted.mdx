@@ -1,0 +1,94 @@
+---
+title: Kendi sunucunda barındırılan değerlendirmeler
+sidebarTitle: Kendi sunucunda barındırma
+---
+
+Kendi sunucunuzda barındırılan bir Laminar örneği çalıştırıyorsanız, `evaluate()` çağrısına `baseUrl`, `httpPort` ve `grpcPort` geçirerek SDK'yı ona yönlendirin. Değerlendirmeler Laminar ile iki kanal üzerinden konuşur: değerlendirme metadata'sı, veri noktaları ve puanlar için HTTP; OpenTelemetry trace'leri için gRPC.
+
+## Yapılandırma
+
+<Tabs>
+<Tab title="TypeScript">
+```typescript
+import { evaluate } from '@lmnr-ai/lmnr';
+
+evaluate({
+  data: evaluationData,
+  executor: runExecutor,
+  evaluators: { accuracy },
+  config: {
+    projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+    baseUrl: 'http://localhost',
+    httpPort: 8000,
+    grpcPort: 8001,
+  },
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+from lmnr import evaluate
+
+evaluate(
+    data=data,
+    executor=run_executor,
+    evaluators={"accuracy": accuracy},
+    project_api_key=os.environ["LMNR_PROJECT_API_KEY"],
+    base_url="http://localhost",
+    http_port=8000,
+    grpc_port=8001,
+)
+```
+</Tab>
+</Tabs>
+
+<Note>
+`baseUrl` / `base_url` yalnızca şema + ana bilgisayardır. İçine bir port eklemeyin; portlar `httpPort` / `grpcPort` içine gider.
+</Note>
+
+## `evaluate` parametreleri
+
+| Parametre | Açıklama | Varsayılan |
+|-----------|-------------|---------|
+| `data` | Veri noktaları listesi veya bir `LaminarDataset` örneği. | zorunlu |
+| `executor` | `data` alan ve puanlanacak çıktıyı döndüren (isteğe bağlı olarak eşzamansız) fonksiyon. | zorunlu |
+| `evaluators` | Ad → puanlama fonksiyonu eşlemesi. Her fonksiyon bir sayı veya sayılardan oluşan bir eşleme döndürür. | zorunlu |
+| `name` | UI'da gösterilen değerlendirme adı. | rastgele |
+| `groupName` / `group_name` | Grup tanımlayıcısı. Yalnızca aynı grup adını paylaşan çalıştırmalar karşılaştırılabilir. | `default` |
+| `metadata` | Filtreleme için değerlendirme satırındaki rastgele JSON. | yok |
+| `projectApiKey` / `project_api_key` | `LMNR_PROJECT_API_KEY` değerini geçersiz kılar. | env |
+| `baseUrl` / `base_url` | Laminar ana bilgisayarı (port yok). | `https://api.lmnr.ai` |
+| `httpPort` / `http_port` | Değerlendirme metadata'sı ve veri noktaları için HTTP portu. | `443` |
+| `grpcPort` / `grpc_port` | OTel trace'leri için gRPC portu. | `8443` |
+| `concurrencyLimit` / `batch_size` | Paralel executor çağrıları. | `5` |
+| `instrumentModules` / `instrument_modules` | Enstrümante edilecek istemci modülleri (ör. `OpenAI`, `Anthropic`). | yok |
+
+Tam TypeScript ve Python imzaları için [SDK başvurusuna](/tr/sdk/evaluations) bakın.
+
+## Neden hem HTTP hem gRPC
+
+- **HTTP (`httpPort`)** kayıt tutmayı taşır: değerlendirme adı, grup, veri noktaları, puanlar, executor çıktıları.
+- **gRPC (`grpcPort`)** OpenTelemetry span'lerini taşır: her LLM çağrısı, araç çağrısı, değerlendirici ve bunları saran `EVALUATION` / `EXECUTOR` / `EVALUATOR` span'leri.
+
+Her ikisinin de değerlendirmeyi çalıştıran makineden erişilebilir olması gerekir. Yalnızca HTTP açıksa, değerlendirme çalıştırması veri noktaları ve puanlarla görünür, ancak trace olmaz.
+
+## Barındırma seçenekleri
+
+Kendi sunucunuzda barındırılan bir Laminar'ı gerçekte nasıl çalıştıracağınız için (tek düğüm için Docker Compose, Kubernetes için Helm) [Kendi sunucunda barındırma](/tr/self-hosting/overview) sayfasına bakın.
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" href="/tr/evaluations/quickstart" icon="play">
+    Kendi sunucunuzda barındırılan örneğinize karşı ilk değerlendirmenizi yazın.
+  </Card>
+  <Card title="Kendi sunucunda barındırma" href="/tr/self-hosting/overview" icon="server">
+    Docker Compose ve Helm dağıtım seçenekleri.
+  </Card>
+  <Card title="Manuel API" href="/tr/evaluations/manual-evaluation" icon="wrench">
+    Daha ince denetim için `LaminarClient.evals` kullanın; aynı temel URL + port yapılandırması geçerlidir.
+  </Card>
+  <Card title="SDK başvurusu" href="/tr/sdk/evaluations" icon="code">
+    `evaluate` ve ilgili SDK türleri için tam parametreler.
+  </Card>
+</CardGroup>

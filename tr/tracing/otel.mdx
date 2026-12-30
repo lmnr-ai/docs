@@ -1,0 +1,203 @@
+---
+title: OpenTelemetry
+---
+
+Laminar izleme için OpenTelemetry kullanır. Yani Laminar arka ucu OpenTelemetry ile uyumludur.
+Bu sayfa, Laminar SDK'sını kullanmasanız bile OpenTelemetry trace'lerinizi Laminar'a gönderme yöntemlerini ayrıntılı olarak anlatır.
+
+Laminar SDK'sını kullanıyorsanız başlamak için [izleme](/tr/tracing/introduction) sayfasına bakın.
+Yine de OpenTelemetry'nin iç işleyişini ve Laminar ile nasıl çalıştığını temel düzeyde anlamak için bu sayfayı okuyabilirsiniz.
+
+## Giriş
+
+OpenTelemetry, dağıtık sistemleri izlemek ve gözlemlemek için bir çerçevedir. OpenLLMetry,
+özellikle LLM izlemesi için tasarlanmış bir OpenTelemetry uzantısıdır. OpenLLMetry'de
+tanıtılan standartlar OpenTelemetry tarafından kademeli olarak benimsenmektedir.
+
+OpenTelemetry izleme, metrikler ve günlükleri kapsar. Laminar bugün izlemeye odaklanır; bazı SDK entegrasyonları için sınırlı günlük alımı
+vardır ve SQL Editor'da sorgulanabilir. Laminar'da izleme hakkında daha fazla ayrıntı
+ve temel kavramlara hızlı bir giriş için [İzleme](/tr/tracing/introduction) sayfasına bakın.
+
+OpenTelemetry trace'lerinin işlenmesi birçok kavram ve bileşen içerir: dışa aktarıcılar,
+işlemciler, yayıcılar, örnekleyiciler ve toplayıcılar.
+
+Bu sayfanın amaçları için dışa aktarıcılara odaklanacağız.
+
+### Dışa aktarıcılar
+
+Dışa aktarıcı, span'leri (ve dolayısıyla trace'leri) OpenTelemetry uyumlu bir arka uca gönderen istemci tarafı bileşendir.
+
+Yük biçiminden ve taşıma protokolünden sorumludur.
+Varsayılan protokol [OTLP](https://opentelemetry.io/docs/specs/otel/protocol/) olup
+üç kablo üzeri varyantı vardır:
+
+- gRPC üzerinden Protobuf (yaygın olarak OTLP/gRPC olarak bilinir)
+- HTTP üzerinden Protobuf (yaygın olarak OTLP/HTTP/proto olarak bilinir)
+- HTTP üzerinden JSON (yaygın olarak OTLP/HTTP/json olarak bilinir)
+
+Laminar arka ucu (hem bulut hem de kendi sunucunuzda barındırılan) üçünü de destekler. Performans ve güvenilirlik için OTLP/gRPC önerilir; OTLP/HTTP/json, tarayıcı kodu gibi protobuf kodlayıcı gönderemeyen çalışma zamanları için kullanışlıdır.
+
+Laminar'ın desteklediği biçimlerin hızlı bir karşılaştırması:
+
+|  | OTLP/gRPC | OTLP/HTTP/proto | OTLP/HTTP/json |
+| --- | --- | --- | --- |
+| Desteklenir | ✅ | ✅ | ✅ |
+| Önerilir | ✅ | ❌ | yalnızca proto bir seçenek değilse |
+| Altta yatan protokol | HTTP/2 üzerinden gRPC | HTTP/1.1 | HTTP/1.1 |
+| Kodlama biçimi | protobuf | protobuf | JSON |
+| `Content-Type` | yok | `application/x-protobuf` | `application/json` |
+| Laminar bulutu için temel URL | `https://api.lmnr.ai` | `https://api.lmnr.ai` | `https://api.lmnr.ai` |
+| Laminar bulutundaki bağlantı noktası | `8443` | `443` | `443` |
+| Kendi sunucunuzda barındırılan arka uç için varsayılan bağlantı noktası | `8001` | `8000` | `8000` |
+| Yol | `/v1/traces` [1] | `/v1/traces` [1] | `/v1/traces` [1] |
+
+[1] OpenTelemetry Node ve Python SDK'larında
+bu yol gRPC dışa aktarıcısında eklenir (açıkça belirtilmedikçe), ancak HTTP dışa aktarıcısında eklenmez.
+
+## Başlarken
+
+Genellikle diğer kütüphanelerdeki OpenTelemetry izlemesi, uygulamanın başında
+`initTracer()` gibi bir işlev çağrılarak bir kez başlatılır. Bu tür işlevler genellikle bir yapılandırma nesnesi
+veya dışa aktarıcı yapılandırması dahil bir dizi parametre kabul eder.
+
+Trace'leri Laminar'a göndermek için uç noktayı ve yetkilendirmeyi yapılandırmanız gerekir.
+
+### Örnek
+
+<Tabs>
+<Tab title="JavaScript/TypeScript">
+```javascript
+import { Metadata } from '@grpc/grpc-js';
+// it is important to import the OTLP exporter from the
+// `@opentelemetry/exporter-trace-otlp-grpc` package
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
+
+const metadata = new Metadata();
+metadata.set('authorization', `Bearer ${process.env.LMNR_PROJECT_API_KEY}`);
+const exporter = new OTLPTraceExporter({
+  url: "https://api.lmnr.ai:8443/v1/traces",
+  metadata,
+});
+
+functionThatInitiatesTracer({
+    exporter
+});
+```
+</Tab>
+<Tab title="Python">
+```python
+# it is important to import the OTLP exporter from the
+# `opentelemetry.exporter.otlp.proto.grpc.trace_exporter` package
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+    OTLPSpanExporter
+)
+import os
+
+exporter = OTLPSpanExporter(
+    endpoint="https://api.lmnr.ai:8443/v1/traces",
+    # important: `authorization` starts with a lowercase letter
+    headers={"authorization": f"Bearer {os.getenv('LMNR_PROJECT_API_KEY')}"},
+)
+
+function_that_initiates_tracer(
+    exporter=exporter,
+    # other parameters
+)
+```
+</Tab>
+</Tabs>
+
+### Uç nokta
+
+Uç noktanın varsayılan temel URL'si `https://api.lmnr.ai` olup
+gRPC trafiğini `8443` bağlantı noktasında dinler.
+
+Kendi sunucunuzda barındırılan arka uç için temel URL `http://<your-self-hosted-backend-url>`
+ve varsayılan bağlantı noktası, yapılandırmayı değiştirmediyseniz gRPC için `8001` veya HTTP için `8000` olur.
+
+`/v1/traces` yolu varsayılan OpenTelemetry trace uç noktasıdır ve Laminar
+bu yolu dinler. Hem JavaScript (OpenTelemetry Node SDK) hem de Python OpenTelemetry SDK'larında
+gRPC uygulaması, belirtmezseniz `/v1/traces` yolunu temel URL'ye ekler.
+Ancak HTTP dışa aktarıcısını kullanıyorsanız dikkatli olun; HTTP uygulaması bunu eklemez.
+
+### Yetkilendirme
+
+Trace'leri Laminar'a göndermek için yetkilendirme üst bilgisi gereklidir. Bearer kimlik doğrulaması kullanırız;
+bu yüzden üst bilgi `Bearer ` ile başlamalı ve jeton sizin
+[proje API anahtarınız](/tr/getting-started) olmalıdır.
+
+gRPC istekleri için üst bilgileri ayarlamanın doğru yolu metadata nesnesini kullanmaktır. gRPC
+HTTP/2 üzerinden gönderilse ve metadata HTTP üst bilgileri olarak gönderilse de bu,
+ham HTTP üst bilgilerinden farklıdır. Metadata hakkında daha fazla bilgi için [gRPC belgelerine](https://grpc.io/docs/guides/metadata/) bakın.
+
+<Warning>
+Bir gRPC isteği için ham HTTP üst bilgilerini belirtirseniz Laminar bunları işleyemez.
+Bu, hem `metadata` hem de `headers` parametrelerini kabul eden Node.js dışa aktarıcısı için özellikle geçerlidir.
+İkincisi Laminar arka ucu tarafından fiilen yok sayılır.
+</Warning>
+
+gRPC metadata'sının kısıtlı bir anahtar kümesi vardır; bu yüzden OpenTelemetry Python SDK'sı dahil
+birçok istemci uygulaması anahtarların geçerliliğini denetler
+ve fiilen büyük/küçük harf duyarlılığı dayatır. Yani `authorization`,
+küçük harf `a` ile başlamalıdır.
+
+<Warning>
+Yazım sırasında Python SDK, anahtar büyük `A` ile
+`Authorization` ise bir hata fırlatır. Anahtarı `Authorization` olarak belirtiyorsanız
+ve `TypeError: not all arguments converted during string formatting` hatasını görmüyorsanız
+büyük olasılıkla önerilmeyen HTTP dışa aktarıcısını kullanıyorsunuzdur.
+</Warning>
+
+### Sorun giderme
+
+Sorun yaşıyorsanız [OpenTelemetry sorun giderme](/tr/tracing/troubleshooting-opentelemetry) sayfasına bakın.
+
+## Span başvurusu
+
+Bu bölüm yalnızca bilgilendirme amaçlıdır.
+Laminar kullanıcısı olarak OpenTelemetry'nin iç işleyişiyle uğraşmanız gerekmez.
+
+Laminar'ın okuduğu öznitelik anahtarlarının tam listesi (span biçimi, trace ilişkilendirme, LLM telemetrisi, GenAI semconv) için [Span öznitelik başvurusuna](/tr/tracing/structure/span-attribute-reference) bakın.
+
+### Span nesnesi
+
+| Öznitelik | Açıklama | Tür | Laminar temsili (farklıysa) | Örnek |
+| --- | --- | --- | --- | --- |
+| trace_id | Trace için benzersiz tanımlayıcı | 16 bayt | UUID [1] | `01234567-89ab-4def-0123-456789abcdef` |
+| span_id | Span için benzersiz tanımlayıcı | 8 bayt | UUID [1] | `00000000-0000-0000-0123-456789abcdef` |
+| parent_span_id | Üst span için benzersiz tanımlayıcı | 8 bayt | UUID [1] | `00000000-0000-0000-0123-456789abcdef` |
+| name | Span adı | dize | | `my_function` |
+| events | Span ile ilişkili olaylar | Array\<Event\> | | |
+| attributes | Span ile ilişkili öznitelikler. `gen_ai` [anlamsal kurallarıyla](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/gen-ai/gen-ai-spans.md) tamamen uyumludur | Anahtar-değer çifti. Anahtar anlamsal kurallara uymalı, değer `AttributeType` türünde olmalıdır [2] | | `{"gen_ai.usage.output_tokens": 369}` |
+| start_time_unix_nano | Span'in nanosaniye cinsinden başlangıç zamanı [3] | sayı | UTC saat dilimli zaman damgası | `1630000000000000000` |
+| end_time_unix_nano | Span'in nanosaniye cinsinden bitiş zamanı [3] | sayı | UTC saat dilimli zaman damgası | `1630000000000000000` |
+
+[1] Onaltılık UUID'deki 13. basamak UUID sürümüne bağlıdır; bu yüzden teknik olarak [OTel/WC3'ün](https://www.w3.org/TR/trace-context/#trace-id) 16 baytlık ve özellikle 8 baytlık kimliklerini
+UUID'lere dönüştürmek tam olarak UUID değildir.
+
+[2] `AttributeType`, `string`, `number`, `boolean`, `Array<string>`, `Array<number>`, `Array<boolean>` birleşimidir
+
+[3] Çoğu OpenTelemetry istemci uygulamasında zaman damgasını nanosaniyeye elle dönüştürmeniz gerekmez;
+yalnızca `Date` / `datetime` nesnesini geçirebilirsiniz ve istemci bunu nanosaniyeye dönüştürür.
+
+### Span öznitelikleri
+
+Laminar'ın bazı işlevlerini dayandırdığı span öznitelik değerleri:
+
+| Öznitelik | Açıklama | Tür | Örnek |
+| --- | --- | --- | --- |
+| `lmnr.span.type` | Span türü | dize (`LLM` veya `DEFAULT`) | `LLM` |
+| `lmnr.span.path` | Span yolu | dize | `agent.generate.openai.chat` |
+| `gen_ai.system` | Model sağlayıcısı | dize | `openai` |
+| `gen_ai.usage.output_tokens` | LLM'nin ürettiği token sayısı | sayı | 369 |
+| `gen_ai.usage.input_tokens` | LLM girdisindeki token sayısı | sayı | 42 |
+| `llm.usage.total_tokens` | LLM girdi ve çıktısındaki toplam token sayısı. Belirtilmezse `input_tokens` ve `output_tokens` toplamı | sayı | 411 |
+| `gen_ai.usage.cost` | LLM çağrısının maliyeti. Belirtilmezse maliyeti Laminar tarafında arka planda tahmin etmek için `system`, `input_tokens` ve `output_tokens` kullanılır | sayı | 0.012 |
+| `gen_ai.usage.input_cost` | LLM çağrısının girdilerinin maliyeti. Belirtilmezse maliyeti Laminar tarafında arka planda tahmin etmek için `system` ve `input_tokens` kullanılır | sayı | 0.003 |
+| `gen_ai.usage.output_cost` | LLM çağrısının çıktılarının maliyeti. Belirtilmezse maliyeti Laminar tarafında arka planda tahmin etmek için `system` ve `output_tokens` kullanılır | sayı | 0.009 |
+| `gen_ai.usage.request_model` | İstekte belirtilen model adı | dize | `gpt-4o` |
+| `gen_ai.usage.response_model` | Yanıtta dönen model adı | dize | `gpt-4o-2024-08-06` |
+| `gen_ai.prompt.{i}.content` | i numaralı girdi mesajının içeriği (0'dan başlar) | dize | `write a poem about laminar flow` |
+| `gen_ai.prompt.{i}.role` | i numaralı girdi mesajının rolü (0'dan başlar) | dize | `user` |
+
+Bunlar _ve_ diğer tüm öznitelikler, span'in `attributes` alanında anahtar-değer çiftleri olarak saklanır.

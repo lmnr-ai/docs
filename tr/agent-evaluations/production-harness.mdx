@@ -1,0 +1,125 @@
+---
+title: Üretimle eşleşen ajan değerlendirmeleri tasarlayın
+sidebarTitle: Üretimle eşleştirin
+---
+
+Bir [ajan değerlendirmesi](/tr/agent-evaluations/introduction), yalnızca bir deneme ajanınızın üretim çalıştırması gibi davrandığında yararlıdır. Bu sayfa bunu belirleyen seçimleri kapsar:
+
+- neyin gerçekten çalıştığı;
+- runner'ın hangi giriş noktasını çağırdığı;
+- her tür verinin nereye gittiği;
+- harness'in başarısız olabildiğini nasıl kontrol edeceğiniz.
+
+Parçaların kendileri [eval.py yazın](/tr/agent-evaluations/eval-runner), [Servisler](/tr/agent-evaluations/services) ve [Mock'lar](/tr/agent-evaluations/mocks) sayfalarında anlatılır.
+
+## Yönergeler
+
+- **Gerçek kodu ve gerçek servisleri çalıştırın.** Onları mock'lamak yerine veriyle tohumlayın. Üçüncü taraf bir SaaS API'si için varsa bir [simülatör](/tr/agent-evaluations/services#rystic-ile-simüle-saas-api’leri) kullanın. Yalnızca bir konteynerde çalışamayanı [mock'layın](/tr/agent-evaluations/mocks). Neyi mock'ladığınızın bir listesini tutun, çünkü değerlendirme o kısımları ölçmez.
+- **Uygulamanın zaten sahip olduğu bir giriş noktasını çağırın**: bir rota, bir CLI komutu, bir kuyruk tüketicisi veya bir fonksiyon. Yalnızca değerlendirmeler için bir kod yolu eklerseniz o yolu test etmiş olursunuz. Bazen mevcut hiçbir giriş noktası istediğiniz davranışa ulaşmaz. O zaman bir tane eklemek sorun değildir, ama bunu bilinçli bir seçim yapın. Örneğin, bir yapılandırma bayrağı ayarlanmadıkça kapalı olan dahili bir uç nokta ekleyin.
+- **Her vakaya kendi ortamını verin.** Her deneme kendi servislerini kendi verisiyle başlatır. Vakalar arasında bir veritabanını, örneğin bir staging veritabanını, paylaşmaktan kaçının.
+- **Gerçek modeli kullanın.** Hazır veya kaydedilmiş bir yanıt yalnızca harness'i test eder. Uygulamayı normal yapılandırması üzerinden modele yönlendirin. API anahtarını runner'ın `env` alanında `secret()` ile geçirin. `--model` çalışsın diye uygulamaya `ctx.model` geçirin.
+- **Geçerli kaynak ağacından oluşturun**, migration'lar dahil. Böylece değerlendirmeler her zaman gönderdiğiniz kod ve şemayla eşleşir.
+
+## Uygulamayı başlatın
+
+Bildirilen servisler `setup()` öncesinde başlar. Uygulamanız bir sunucuysa onu `setup()` içinde `ctx.container.spawn` ile başlatın. Sunucu hazır olana kadar bekler. Örneğin uvicorn ile sunulan bir Python uygulaması için:
+
+```python Example
+from lmnr.evals import http
+
+async def setup(self, ctx):
+    await ctx.container.spawn(
+        "api",
+        "uvicorn --app-dir /srv/app app.main:app --port 8080",
+        ready=http("http://127.0.0.1:8080/health"),
+    )
+```
+
+Süreç ön planda kalmalıdır. Çıkan bir süreç çökmüş sayılır ve hata, `/logs/agent/api.log` dosyasındaki günlüğünün sonunu gösterir. Uygulamanın süreci runner'ın `env` değerini, servislerin URL'lerini ve Laminar'ın ayarladığı değişkenleri, örneğin `LMNR_TRAJECTORY_PATH`, alır. Uygulama `env -i` ve açık bir ortamla başlatılıyorsa bunların hepsini geçirin.
+
+Makinenize hiçbir port yayınlanmaz. Uygulamaya yapılan tüm çağrılar konteyner içinden, `ctx.container.sh` veya `ctx.container.run_file` ile çalıştırılan bir betik üzerinden gelir. Uygulamanız bir kütüphane veya fonksiyon ise `run()` onu küçük bir betikle `ctx.container.run_file` üzerinden çağırabilir.
+
+## Giriş noktasını çağırın
+
+`run()` giriş noktasını tetikler ve nihai bir durumu bekler:
+
+- **Senkron bir giriş noktası için**, örneğin sonucu döndüren bir HTTP çağrısı veya komut, onu bir zaman aşımıyla çağırın ve yanıtı kaydedin.
+- **Asenkron bir giriş noktası için**, örneğin bir kuyruktaki bir iş, uygulamanın yazdığı durumu nihai olana kadar `ctx.container.wait_for(...)` ve sert bir zaman aşımıyla yoklayın.
+
+Sonucu `verify()` fonksiyonunun notlayabileceği bir sonuca dönüştürün ve ayrıntıları `ctx.set_result(...)` ile kaydedin. `failed` ve `timeout` değerlerini ayrı sonuçlar olarak kullanın. Böylece bir çökme, modelden gelen yanlış bir yanıtla karıştırılmaz. Örneğin:
+
+```python Example
+from lmnr.evals import CommandTimeout
+
+async def run(self, ctx):
+    try:
+        r = await ctx.container.sh(
+            f"python -m app.cli handle /case/case.json --model {ctx.model}",
+            cwd="/srv/app", timeout=300, check=False,
+        )
+    except CommandTimeout:
+        ctx.set_result(outcome="timeout")
+        return
+    if r.return_code == 0:
+        ctx.set_result(outcome="completed", reply=r.stdout.strip())
+    else:
+        ctx.set_result(outcome="failed", error=r.stderr[-2000:])
+```
+
+Model uç noktası başarısız olduğunda veya ulaşılamadığında uygulamalar çoğu zaman başarısız olmak yerine yeniden dener. O zaman çalıştırmayı bitiren şey sizin zaman aşımınızdır. Onu vakanın `[agent] timeout_sec` değerinden kısa tutun.
+
+## Veriyi tohumlayın
+
+Çoğu veri kümesinde tüm vakalar için aynı olan bazı veriler ve bir senaryoyu yeniden üreten bazı veriler vardır. Her türü ait olduğu yere koyun. [Dosya referansı](/tr/agent-evaluations/evals-folder#vaka-klasörleri) her vaka dosyasını açıklar.
+
+| Veri | Nereye gider |
+| --- | --- |
+| Şema, referans tabloları, statik her şey | Servisin `migrations=` değeri; her denemede uygulanır |
+| Ajanın dosya olarak görmemesi gereken veri; örneğin bir senaryonun başladığı satırlar, bir simülatörün çalışma alanı veya bir mock'un yanıtları | Vakanın `tests/fixtures/` klasörü. `seed=case_fixture(...)` ile yükleyin veya `setup()` içinde ve mock handler'larında okuyun. |
+| Uygulamanın diskten okuduğu dosyalar | Vakanın `environment/` klasörü; `/case` içine yüklenir |
+| Çalışan uygulamayı gerektiren temel veri; örneğin API'sinin şifreleme veya doğrulamayla oluşturduğu kayıtlar | `eval.py` yanındaki tek bir paylaşılan betik. `setup()` içinde `ctx.container.run_file` ile çalıştırın. |
+| Referans yanıt | Vakanın `tests/expected.json` dosyası; `verify()` içinde okunur |
+
+Her vakanın verisini aynı biçimde tutun. Böylece tek bir tohumlama yolu tüm vakalar için çalışır ve vaka eklemek bir veri klasörü eklemek anlamına gelir.
+
+Bir kayıt oluşturmak şifreleme veya doğrulama içeriyorsa onu uygulamanın kendi API'si üzerinden tohumlayın. İşi sunucuya bırakın. Toplu fixture'lar için veritabanına doğrudan, `seed=` veya servisin yardımcılarıyla ekleyin.
+
+<Warning>
+Ajan, bir vakanın `environment/` klasöründeki her şeyi okuyabilir. Referans yanıtları `tests/expected.json` içinde, diğer gizli verileri `tests/fixtures/` içinde tutun. `verify()` bunları makinenizde okur. Konteynere asla girmezler.
+</Warning>
+
+<Tip>
+Yetenekli modeller test edildiklerini anlayabilir. Bir testten şüphelenen bir ajan üretimdekinden farklı davranabilir. Bu yüzden tohum verisinin gerçek görünmesini sağlayın:
+
+- Zaman damgalarını, en son olay şimdiye yakın olacak şekilde kaydırın.
+- Kimlikleri uygulamanın yaptığı gibi üretin.
+- `John Doe` yerine makul adlar kullanın.
+- Harness dosyalarını ajanın görebileceği hiçbir yerde tutmayın; örneğin bir `/eval` dizini veya `EVAL_MODE=1`.
+</Tip>
+
+## Harness'in başarısız olabildiğini kontrol edin
+
+Her zaman geçen bir harness bozuktur. Skorlara güvenmeden önce:
+
+- Pozitif ve negatif bir vaka çalıştırın. Aynı prompt'u ve yapılandırmayı paylaşmalı, yalnızca verilerinde farklılaşmalıdır. Örneğin `duplicate-events` ve `legitimate-usage` böyle bir çifttir.
+- Bir referans yanıtı bir kez değiştirin ve skorun `0` değerine düştüğünü doğrulayın.
+- Bir denemenin trace'ini açın ve uygulamanın LLM ve araç çağrılarının orada olduğunu kontrol edin. Bkz. [Trajectory'yi yakalayın](/tr/agent-evaluations/trajectories).
+
+Notlama için ajanın değiştirdiği durum üzerinde sert kontroller kullanın; örneğin veritabanındaki satırlar veya bir simülatöre yaptığı çağrılar. Bir LLM yargıcını yalnızca tam olarak kontrol edilemeyen şeyler için ekleyin; örneğin bir yanıtın kalitesi. Bkz. [Sonucu notlayın](/tr/agent-evaluations/eval-runner#sonucu-notlayın).
+
+## Sonraki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Trajectory'yi yakalayın" href="/tr/agent-evaluations/trajectories" icon="route">
+    Uygulamanın LLM ve araç çağrılarını her denemenin trace'ine alın.
+  </Card>
+  <Card title="Hataları Sinyaller ile izleyin" href="/tr/signals/introduction" icon="radar">
+    Vakaya dönüştürmeye değer üretim trace'lerini bulun.
+  </Card>
+  <Card title="eval.py yazın" href="/tr/agent-evaluations/eval-runner" icon="file-code">
+    Runner'ın öznitelikleri, aşamaları ve `ctx` API'si.
+  </Card>
+  <Card title="Sorun giderme" href="/tr/agent-evaluations/troubleshooting" icon="life-buoy">
+    Eski imajlar, eksik ortam değişkenleri ve boş trace'ler için düzeltmeler.
+  </Card>
+</CardGroup>

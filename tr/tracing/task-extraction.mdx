@@ -1,0 +1,132 @@
+---
+title: Yapay zeka ajanı çalıştırmaları için görev çıkarma
+sidebarTitle: Görev çıkarma
+description: "Laminar her ajan çalıştırmasından görevi çıkarır, traces tablosunda ve transkript görünümünde gösterir ve SQL ile sorgulanabilir hale getirir."
+---
+
+Görev çıkarma, Laminar'ın her trace için "bu ajandan ne yapması istendi?" sorusunu yanıtlama biçimidir. Laminar her ajan çalıştırmasındaki LLM çağrılarını okur, kullanıcının asıl isteğini bulur ve bunu trace üzerinde **input** olarak saklar. Bunu traces tablosunda bir sütun, transkript görünümünün üstünde ve SQL'de `agent_input` olarak görürsünüz; böylece ajan çalıştırmalarını kendilerine verilen göreve göre arayabilir, gruplayabilir ve filtreleyebilirsiniz.
+
+Yapılandırma gerektirmez. Görevi kök span'e geçirmeniz, bir span'i özel bir şekilde adlandırmanız veya bir öznitelik ayarlamanız gerekmez. Ajanınız Laminar'ın izlediği LLM çağrıları yapıyorsa bir görev alır.
+
+## Görevin göründüğü yerler
+
+### Traces tablosu
+
+Her trace'in kök span adının yanında bir **Input** sütunu vardır. Birbirinin aynı `agent.run` satırlarından oluşan bir liste okumak yerine kullanıcılarınızın gönderdiği istekleri okursunuz. Genişletmek için sütun kenarını sürükleyin, ona göre sıralayın veya diğer sütunlar gibi üzerinde filtreleyin.
+
+<Frame caption="Traces tablosundaki Input sütunu, bir destek ajanının her çalıştırmasındaki görevi gösterir. Kırmızı çubuklar başarısız olan çalıştırmaları işaretler ve bunların her biri A-9999 siparişiyle ilgili bir istektir.">
+  <img src="/images/tracing/traces-table-input-column.png" alt="Her ajan çalıştırmasının görevini gösteren Input sütunlu traces tablosu" />
+</Frame>
+
+### Transkript görünümü
+
+Bir trace açın; görev, [transkript görünümündeki](/tr/platform/viewing-traces#transcript-görünümü) ilk bloktur ve **Input** olarak etiketlenir. Her alt ajan kartı kendi girdisini aynı şekilde gösterir; böylece çok ajanlı bir çalıştırmada orkestratörün her alt ajandan ne yapmasını istediğini hiçbir şeyi genişletmeden görebilirsiniz.
+
+<Frame caption="Başarısız bir çalıştırmanın transkript görünümü, çıkarılan görevle açılır. Altındaki küçük başlık üretme çağrısı aynı isteği farklı bir prompt içinde kullanır ve Laminar bunu görev sanmaz.">
+  <img src="/images/tracing/transcript-view-task.png" alt="Üstte çıkarılan Input bloğu olan başarısız bir destek ajanı çalıştırmasının transkript görünümü" />
+</Frame>
+
+Görev ayrıca [oturumlar görünümündeki](/tr/tracing/structure/sessions) ve [debugger](/tr/debugger/introduction) içindeki trace'lerde de görünür ve trace hâlâ çalışırken dolar; böylece canlı bir ajanın ne üzerinde çalıştığını [gerçek zamanlı](/tr/platform/live-tracing) görebilirsiniz.
+
+## Laminar görevi nasıl bulur
+
+Gerçek ajanlar kullanıcının isteğini nadiren temiz bir dize olarak gönderir. İstek, sistem hatırlatmaları, ortam ayrıntıları, kullanıcı profilleri, getirilen bağlam ve konuşmanın önceki turlarıyla sarılmış olarak son kullanıcı mesajında durur. Kök span çoğu zaman tamamen başka bir şey taşır: bir istek kimliği, bir yapılandırma nesnesi veya hiçbir şey.
+
+Laminar görevi, modelin onu gerçekten aldığı yerde arar:
+
+- **Herhangi bir span, herhangi bir derinlik.** Görevi kök span'e veya başka bir yere koyma zorunluluğu yoktur. Laminar, çerçevenizin veya kendi kodunuzun onları oluşturduğu yer neresi olursa olsun trace içindeki LLM çağrılarını okur.
+- **Yardımcı çağrı değil, ana ajanın çağrısı.** Ajanlar küçük yan çağrılar yapar: başlık üretmek, niyeti sınıflandırmak, bir araç sonucunu özetlemek. Laminar isteği ajanı yürüten çağrıdan alır ve geri kalanını yok sayar.
+- **İskele değil, yalnızca istek.** Son kullanıcı turundan Laminar bir kişinin yazdığı kısmı tutar ve çevresindeki şablonu, örneğin `<system_reminder>` bloklarını, ortam ayrıntılarını ve kullanıcı bilgisini bırakır.
+- **Alt ajanlar kendi girdilerini alır.** Her alt ajanın girdisi ayrı çıkarılır; böylece trace düzeyindeki görev kullanıcının özgün isteği olarak kalırken alt ajan kartları orkestratörün ilettiği talimatları gösterir.
+
+Laminar her ajanın prompt şablonunun biçimini trace'lerinden öğrenir ve sonraki çalıştırmalar için yeniden kullanır; bu da aynı ajanın binlerce çalıştırması boyunca çıkarımı tutarlı tutar. Şablonu değiştirirseniz Laminar yeni biçimi kendi başına yakalar.
+
+Bunun arka planda nasıl çalıştığı ve milyonlarca çalıştırma boyunca nasıl dayandığı için Laminar blogundaki [Extracting Tasks from Millions of Agent Runs](https://laminar.sh/blog/extracting-tasks-from-agent-runs) yazısını okuyun.
+
+<Note>
+[Kendi sunucunuzda barındırılan](/tr/self-hosting/overview) bir kurulumda görev çıkarma, sunucunun yapay zeka sağlayıcı yapılandırmasını, yani chat with trace ve SQL with AI özelliklerini çalıştıran aynı `LLM_PROVIDER` ve `LLM_API_KEY` değerlerini kullanır. Bunlar ayarlı değilse görevler boş dönebilir. Bkz. [Kendi sunucunda barındırma yapılandırması](/tr/self-hosting/configuration#yapay-zeka-özellikleri-ve-llm-sağlayıcısı).
+</Note>
+
+## Görevleri SQL ile sorgulama
+
+Görev, [`traces` tablosunun](/tr/platform/sql-editor#traces) `agent_input` sütununda düz metin olarak saklanır. Bunu şuralardan sorgulayabilirsiniz:
+
+- Laminar arayüzündeki **[SQL düzenleyici](/tr/platform/sql-editor)**.
+- **[SQL API](/tr/platform/sql-editor#sql-api)**: not defterleri, zamanlanmış işler ve kendi dashboard'larınız için proje API anahtarınızla `POST /v1/sql/query`.
+- **[Laminar CLI](/tr/platform/cli#sql-ile-veri-sorgulama)**: bir terminalden veya kodlama ajanından `lmnr-cli sql query "..."`.
+
+Bir konuyla ilgili çalıştırmaları bulun:
+
+```sql
+SELECT id, start_time, status, agent_input
+FROM traces
+WHERE start_time > now() - INTERVAL 1 DAY
+  AND agent_input ILIKE '%refund%'
+ORDER BY start_time DESC
+LIMIT 50
+```
+
+Her görevi, [`trace_outputs`](/tr/platform/sql-editor#trace_outputs) tablosunda duran ajanın nihai yanıtıyla eşleştirin:
+
+```sql
+SELECT
+    t.id,
+    substring(t.agent_input, 1, 2000) AS task,
+    o.agent_output[-1] AS final_message
+FROM traces t
+JOIN trace_outputs o ON o.trace_id = t.id
+WHERE t.start_time > now() - INTERVAL 1 DAY
+ORDER BY t.start_time DESC
+LIMIT 20
+```
+
+Uzun görevler büyük olabilir. Çok sayıda satır seçerken `agent_input` değerini `substring(agent_input, 1, 2000)` içine sarın.
+
+## Bununla neler yapabilirsiniz
+
+### Görev başına hata oranı
+
+Proje genelindeki bir hata oranı ajanın başarısız olduğunu söyler. Göreve göre gruplamak neyin üzerinde başarısız olduğunu söyler:
+
+```sql
+SELECT
+    agent_input AS task,
+    count() AS runs,
+    countIf(status = 'error') AS errors,
+    round(errors / runs, 2) AS error_rate
+FROM traces
+WHERE start_time > now() - INTERVAL 7 DAY
+  AND agent_input != ''
+GROUP BY task
+ORDER BY error_rate DESC, runs DESC
+LIMIT 20
+```
+
+Tam gruplama, değerlendirme paketleri, zamanlanmış işler veya birkaç giriş noktası olan bir ürün gibi sabit bir görev kümesi olan ajanlar için iyi çalışır. Serbest biçimli kullanıcı istekleri için `multiIf(agent_input ILIKE '%refund%', 'refund', agent_input ILIKE '%status%', 'order status', 'other')` ile anahtar sözcüklere göre gruplayın veya her çalıştırmayı bir kategoriyle etiketleyip buna göre gruplamak için [Sinyaller](/tr/signals/introduction) kullanın.
+
+Aynı kalıp maliyet ve gecikme için de çalışır: pahalı veya yavaş görevleri bulmak için hata sütunlarını `avg(total_cost)` veya `quantile(0.95)(duration)` ile değiştirin.
+
+### Kullanıcıların ajanınızdan ne istediğini anlama
+
+İsteklerin gerçek dağılımını görmek için Input sütununu okuyun veya sorgulayın. Hangi görevlerin önemli olduğunu, prompt'unuzun hiç öngörmediği görevleri ve kullanıcıların sürekli yeniden denediği görevleri öğrenmenin en hızlı yoludur.
+
+### Gerçek görevlerden veri kümeleri ve değerlendirmeler oluşturma
+
+Saklamaya değer çalıştırmaları bulmak için traces tablosunu Input sütununa göre filtreleyin veya `agent_input` sorgulayın, ardından [span'lerini](/tr/datasets/adding-data) bir [veri kümesine](/tr/datasets/introduction) dışa aktarın. Üretimden gelen gerçek görevler, elle yazdığınız örneklerden daha iyi değerlendirme girdileri oluşturur.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="Trace'leri görüntüleme" icon="eye" href="/tr/platform/viewing-traces">
+    Bir çalıştırmayı görevinden başlayarak transkript olarak okuyun.
+  </Card>
+  <Card title="SQL düzenleyici" icon="database" href="/tr/platform/sql-editor">
+    Daha fazla örnek sorguyla birlikte tam `traces` ve `trace_outputs` şeması.
+  </Card>
+  <Card title="Sinyaller" icon="signal" href="/tr/signals/introduction">
+    Bir sonucu sade dille tanımlayın ve her çalıştırma genelinde izleyin.
+  </Card>
+  <Card title="Veri kümeleri" icon="table" href="/tr/datasets/introduction">
+    Üretimden gelen gerçek görevleri değerlendirme verisine dönüştürün.
+  </Card>
+</CardGroup>

@@ -1,0 +1,381 @@
+---
+title: Span yöntemleri
+---
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    <Heading level={2} id="ts-laminar-set-span-attributes">Laminar.setSpanAttributes(attributes)</Heading>
+
+    Geçerli span üzerinde öznitelikleri ayarlar.
+
+    ```typescript
+    await observe({ name: 'process' }, async () => {
+      Laminar.setSpanAttributes({
+        'document.pages': 10,
+        'document.language': 'en',
+      });
+    });
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `attributes` | `Record<typeof LaminarAttributes[keyof typeof LaminarAttributes], AttributeValue>` | Anahtar-değer çiftleri |
+
+    **Dönüş:** `void`
+
+    ---
+
+    <Heading level={2} id="ts-laminar-set-span-output">Laminar.setSpanOutput(output)</Heading>
+
+    Span çıktısını açıkça ayarlar.
+
+    ```typescript
+    await observe({ name: 'complex_operation' }, async () => {
+      const result = await doWork();
+      Laminar.setSpanOutput(result.summary); // Record only the summary
+      return result;
+    });
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `output` | `any` | - | Çıktı yükü (JSON olarak serileştirilir) |
+
+    **Dönüş:** `void`
+
+    **Not:** `output` `null` veya `undefined` ise etkisizdir.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-set-span-tags">Laminar.setSpanTags(tags)</Heading>
+
+    Geçerli span üzerinde etiketleri ayarlar (yinelenenler kaldırılır).
+
+    ```typescript
+    await observe({ name: 'process' }, async () => {
+      if (input.length > 10000) {
+        Laminar.setSpanTags(['long-input']);
+      }
+    });
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `tags` | `string[]` | - | Ayarlanacak etiketler (yinelenenler kaldırılır) |
+
+    **Dönüş:** `void`
+
+    **Not:** `Laminar.addSpanTags(...)` TypeScript SDK'da yoktur; `setSpanTags(...)` kullanın.
+
+    ---
+
+    <Heading level={2} id="ts-laminar-event">Laminar.event(options)</Heading>
+
+    Geçerli span'e bir olay ekler veya hiç yoksa bir span oluşturur.
+
+    ```typescript
+    await observe({ name: 'workflow' }, async () => {
+      Laminar.event({
+        name: 'checkpoint_reached',
+        attributes: { step: 5 },
+      });
+    });
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `options.name` | `string` | - | Olay adı (zorunlu) |
+    | `options.attributes` | `Record<string, AttributeValue>` | - | Olay öznitelikleri |
+    | `options.timestamp` | `TimeInput` | OTEL now | Özel zaman damgası |
+    | `options.sessionId` | `string` | - | Oturum kimliği |
+    | `options.userId` | `string` | - | Kullanıcı kimliği |
+
+    **Dönüş:** `void`
+
+    ---
+
+    <Heading level={2} id="ts-span-end">span.end(endTime?)</Heading>
+
+    Elle oluşturulmuş bir span'i bitirir.
+
+    ```typescript
+    const span = Laminar.startSpan({ name: 'operation' });
+    try {
+      await doWork();
+    } finally {
+      span.end(); // Always end in finally block
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `endTime` | `TimeInput` | OTEL now | Bitiş zaman damgası |
+
+    **Dönüş:** `void`
+
+    **Not:** Span `startActiveSpan` ile etkinleştirildiyse etkin bağlamı çıkarır.
+
+    ---
+
+    <Heading level={2} id="ts-span-record-exception">span.recordException(exception, time?)</Heading>
+
+    Span üzerinde bir istisna kaydeder.
+
+    ```typescript
+    const span = Laminar.startSpan({ name: 'risky_operation' });
+    try {
+      await riskyWork();
+    } catch (error) {
+      span.recordException(error);
+      throw error;
+    } finally {
+      span.end();
+    }
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `exception` | `Exception` | - | Kaydedilecek hata/istisna |
+    | `time` | `TimeInput` | OTEL now | Zaman damgası |
+
+    **Dönüş:** `void`
+
+    ---
+
+    <Heading level={2} id="ts-span-set-attributes">span.setAttributes(attributes)</Heading>
+
+    Öznitelikleri doğrudan bir span nesnesi üzerinde ayarlar.
+
+    ```typescript
+    const span = Laminar.startSpan({ name: 'operation' });
+    span.setAttributes({ 'operation.status': 'success' });
+    span.end();
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `attributes` | `SpanAttributes` | Anahtar-değer çiftleri |
+
+    **Dönüş:** `this`
+  </Tab>
+  <Tab title="Python">
+    <Heading level={2} id="py-laminar-set-span-attributes">Laminar.set_span_attributes(attributes)</Heading>
+
+    Geçerli span üzerinde öznitelikleri ayarlar.
+
+    ```python
+    @observe()
+    def process_document(doc):
+        Laminar.set_span_attributes({
+            "document.pages": len(doc.pages),
+            "document.language": doc.detected_language,
+        })
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `attributes` | `dict[Attributes or str, Any]` | Anahtar-değer çiftleri. Anahtarlar `Attributes` enum veya dize olabilir. İlkel olmayan değerler JSON olarak serileştirilir. |
+
+    **Dönüş:** `None`
+
+    **Not:** Etkin span yoksa etkisizdir.
+
+    ---
+
+    <Heading level={2} id="py-laminar-set-span-output">Laminar.set_span_output(output)</Heading>
+
+    Span çıktısını açıkça ayarlar.
+
+    ```python
+    @observe()
+    def complex_operation():
+        result = do_many_things()
+        Laminar.set_span_output(result.summary)  # Record only summary
+        return result
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `output` | `Any` | `None` | Çıktı değeri (JSON olarak serileştirilir, >10MB ise kırpılır) |
+
+    **Dönüş:** `None`
+
+    **Not:** Etkin span yoksa etkisizdir.
+
+    ---
+
+    <Heading level={2} id="py-laminar-set-span-tags">Laminar.set_span_tags(tags)</Heading>
+
+    Geçerli span üzerinde etiketleri ayarlar (yinelenenler kaldırılır).
+
+    ```python
+    @observe()
+    def process_input(text: str):
+        if len(text) > 10000:
+            Laminar.set_span_tags(["long-input"])
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `tags` | `list[str]` | Ayarlanacak etiketler (yinelenenler kaldırılır) |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-laminar-add-span-tags">Laminar.add_span_tags(tags)</Heading>
+
+    Geçerli span üzerine etiket ekler (birleşim).
+
+    ```python
+    @observe()
+    def process_input(text: str):
+        if len(text) > 10000:
+            Laminar.add_span_tags(["long-input"])
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `tags` | `list[str]` | Eklenecek etiketler |
+
+    **Dönüş:** `None`
+
+    **Not:** `list[str]` değilse uyarır.
+
+    ---
+
+    <Heading level={2} id="py-laminar-event">Laminar.event(name, attributes=None, timestamp=None, *, user_id=None, session_id=None)</Heading>
+
+    Etkin span'e bir olay ekler (etkin span yoksa bir span oluşturur ve bitirir).
+
+    ```python
+    from lmnr import Laminar, observe
+
+    @observe()
+    def workflow():
+        Laminar.event("checkpoint_reached", attributes={"step": 5})
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `name` | `str` | - | Olay adı |
+    | `attributes` | `dict[str, AttributeValue]` &#124; `None` | `None` | Olay öznitelikleri |
+    | `timestamp` | `datetime` &#124; `int` &#124; `None` | `None` | Zaman damgası (OTEL now değerine varsayılan olur) |
+    | `user_id` | `str` &#124; `None` | `None` | Kullanıcı kimliği |
+    | `session_id` | `str` &#124; `None` | `None` | Oturum kimliği |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-span-end">span.end(end_time=None)</Heading>
+
+    Elle oluşturulmuş bir span'i bitirir.
+
+    ```python
+    span = Laminar.start_span(name="operation")
+    try:
+        do_work()
+    finally:
+        span.end()  # Always end in finally block
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `end_time` | `int` &#124; `None` | `None` | Bitiş zaman damgası (OTEL now değerine varsayılan olur) |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-span-record-exception">span.record_exception(exception, attributes=None, timestamp=None, escaped=False)</Heading>
+
+    Span üzerinde bir istisna kaydeder.
+
+    ```python
+    with Laminar.start_as_current_span(name="risky_operation") as span:
+        try:
+            risky_work()
+        except Exception as e:
+            span.record_exception(e)
+            raise
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Varsayılan | Açıklama |
+    |------|------|---------|-------------|
+    | `exception` | `BaseException` | - | Kaydedilecek istisna |
+    | `attributes` | `dict[str, AttributeValue]` &#124; `None` | `None` | Ek istisna öznitelikleri |
+    | `timestamp` | `int` &#124; `None` | `None` | Zaman damgası (OTEL now değerine varsayılan olur) |
+    | `escaped` | `bool` | `False` | Kaçan istisna olarak işaretler |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-span-set-attributes">span.set_attributes(attributes)</Heading>
+
+    Birçok özniteliği doğrudan bir span nesnesi üzerinde ayarlar.
+
+    ```python
+    span.set_attributes({
+        "operation.status": "success",
+        "operation.items_count": 42,
+    })
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `attributes` | `dict[str, AttributeValue]` | Anahtar-değer çiftleri |
+
+    **Dönüş:** `None`
+
+    ---
+
+    <Heading level={2} id="py-span-set-attribute">span.set_attribute(key, value)</Heading>
+
+    Bir span nesnesi üzerinde tek bir öznitelik ayarlar.
+
+    ```python
+    span.set_attribute("operation.status", "success")
+    ```
+
+    **Parametreler:**
+
+    | Ad | Tür | Açıklama |
+    |------|------|-------------|
+    | `key` | `str` | Öznitelik anahtarı |
+    | `value` | `AttributeValue` | Öznitelik değeri |
+
+    **Dönüş:** `None`
+  </Tab>
+</Tabs>

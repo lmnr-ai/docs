@@ -1,0 +1,415 @@
+---
+title: Laminar ile Next.js'te AI SDK'yı izleme
+sidebarTitle: Next.js'te AI SDK'yı izleme
+---
+
+import GetProjectApiKey from '/tr/snippets/get-project-api-key.mdx';
+
+## Genel bakış
+
+Next.js ile oluşturulmuş basit bir duygusal destek sohbet uygulamasını inceleyeceğiz. Bu uygulama:
+1. Duygusal destek arayan kullanıcılar için bir sohbet arayüzü sağlar
+2. Empatik yanıtlar üretmek için OpenAI'nin `gpt-5.6-luna` modelini kullanır
+3. Tüm süreci Laminar ile izler
+4. Yapay zeka etkileşimleri için Vercel'in AI SDK'sını kullanır
+
+Bu kılavuz **AI SDK v7 ve sonrası**nı hedefler; burada Laminar bir kez kaydolur ve her çağrıyı çağrı başına yapılandırma olmadan izler. Hâlâ AI SDK v5 veya v6 kullanıyorsanız, [Vercel AI SDK entegrasyon sayfasındaki](/tr/integrations/vercel-ai-sdk) v5/v6 sekmesini izleyin.
+
+## Kurulum
+
+GitHub [deposundaki](https://github.com/lmnr-ai/lmnr-ts/tree/main/examples/nextjs-aisdk) örnek uygulamayı kullanabilirsiniz.
+
+Alternatif olarak, temiz bir kurulum için şu adımları izleyin:
+
+<Steps>
+<Step title="Bir Next.js uygulaması başlatın">
+
+```bash
+npx create-next-app@latest
+```
+
+[Next.js belgelerinde](https://nextjs.org/docs/app/getting-started/installation) daha fazla bilgi edinin.
+
+</Step>
+<Step title="Bağımlılıkları yükleyin">
+
+Şimdi gerekli paketleri yükleyelim:
+
+```bash
+npm install ai@latest @ai-sdk/openai@latest @lmnr-ai/lmnr@latest
+```
+
+</Step>
+
+<Step title="Ortam kurulumu">
+
+```bash
+cp .env.local.example .env.local
+```
+
+Ardından `.env.local` dosyasını doldurun:
+
+```bash .env.local
+LMNR_PROJECT_API_KEY=your-laminar-project-api-key
+OPENAI_API_KEY=your-openai-api-key
+```
+
+<GetProjectApiKey />
+
+[OpenAI API anahtarınızı](https://platform.openai.com/api-keys) OpenAI dashboard'undan alın.
+
+</Step>
+<Step title = "next.config.ts dosyasını güncelleyin">
+
+`next.config.ts` dosyanıza aşağıdakileri ekleyin:
+
+```javascript next.config.ts
+const nextConfig = {
+  serverExternalPackages: ['@lmnr-ai/lmnr'],
+};
+
+export default nextConfig;
+```
+
+Bunun nedeni, Laminar'ın Node.js'e özgü bazı işlevleri kullanan OpenTelemetry'ye bağlı olması ve Next.js'i bu konuda bilgilendirmemiz gerekmesidir. [Next.js belgelerinde](https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages) daha fazla bilgi edinin.
+
+</Step>
+<Step title="Proje yapısı">
+
+Proje şu yapıya sahiptir:
+
+```
+nextjs-app/
+├── .env.local
+├── app/
+│   ├── api/
+│   │   └── chat/
+│   │       └── route.ts
+│   ├── page.tsx
+│   └── layout.tsx
+├── components/
+│   └── chat-ui.tsx
+├── instrumentation.ts
+└── ...
+```
+
+</Step>
+</Steps>
+
+## Uygulama
+
+Laminar izlemesiyle Next.js uygulamamızın temel bileşenlerine bakalım:
+
+### 1. instrumentation.ts
+
+Bu dosya, Laminar'ı AI SDK ile kaydettiği için çok önemlidir.
+Next.js bu dosyayı başlatma sırasında otomatik olarak yükler.
+
+```typescript instrumentation.ts
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const { registerTelemetry } = await import('ai')
+    const { LaminarAiSdkTelemetry } = await import('@lmnr-ai/lmnr')
+
+    registerTelemetry(new LaminarAiSdkTelemetry({
+      laminarOptions: {
+        projectApiKey: process.env.LMNR_PROJECT_API_KEY,
+      },
+    }))
+  }
+}
+```
+
+`LaminarAiSdkTelemetry`, AI SDK'yı v7 ve sonrasında izlemenin önerilen yoludur. Bir kez kaydedersiniz ve uygulamanızdaki her `generateText`, `streamText`, `generateObject`, `streamObject` ve `embed` çağrısı izlenir: model turları, araç çağrıları, token kullanımı ve maliyet. Çağrı başına yapılandırma gerekmez.
+
+Laminar henüz başlatılmamışsa oluşturucu sizin yerinize `Laminar.initialize()` çağırır, bu nedenle ayrı bir başlatma çağrısına gerek yoktur. `laminarOptions`, `Laminar.initialize()` öğesinin kabul ettiği her şeyi alır. Tamamen atlarsanız Laminar, `LMNR_PROJECT_API_KEY` değerini ortamdan okur.
+
+Laminar yalnızca Next.js'in 'nodejs' çalışma zamanında çalışır.
+
+`instrumentation.ts` dosyası hakkında [Next.js belgelerinde](https://nextjs.org/docs/app/guides/instrumentation) daha fazla bilgi edinin.
+
+<Note>
+Laminar, ilk AI SDK çağrısından önce uygulamanın giriş noktasında kaydedilmelidir.
+Next.js için `instrumentation.ts` dosyası bu amaç için idealdir çünkü uygulama yaşam döngüsünün erken aşamasında yüklenir.
+
+`@vercel/otel` içinden `registerOTel` ile zaten bir tracer provider kaydediyorsanız, Laminar'ın ikinci bir tane kaydetmesine izin vermeyin: [@vercel/otel ile birlikte kullanım](/tr/integrations/vercel-ai-sdk#@vercel/otel-ile-birlikte-kullanım) bölümüne bakın.
+</Note>
+
+### 2. app/page.tsx
+
+Bu dosya sohbet uygulamamızın ana sayfa düzenini içerir:
+
+```tsx app/page.tsx
+import ChatUI from "@/components/chat-ui";
+
+export default function Home() {
+  return (
+    <div className="grid grid-rows-[auto_1fr_auto] min-h-screen p-4 sm:p-6 font-[family-name:var(--font-geist-sans)]">
+      <header className="py-4 text-center">
+        <h1 className="text-2xl font-bold text-blue-600 mb-1">Therapy Chat</h1>
+        <p className="text-sm text-gray-600 dark:text-gray-400 max-w-lg mx-auto">
+          A safe space to share your thoughts and receive supportive guidance.
+          Your conversation is private and confidential.
+        </p>
+      </header>
+      <main className="w-full max-w-4xl mx-auto my-4">
+        <ChatUI />
+      </main>
+      <footer className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+        <p>AI-powered support | Not a substitute for professional medical advice</p>
+      </footer>
+    </div>
+  );
+}
+```
+
+### 3. app/api/chat/route.ts
+
+Bu dosya, sohbet mesajlarını işleyen ve OpenAI API ile iletişim kuran API rota işleyicisini içerir.
+
+`LaminarAiSdkTelemetry`, `instrumentation.ts` içinde kaydedildiği için aşağıdaki `generateText` çağrısı olduğu gibi izlenir.
+
+```typescript app/api/chat/route.ts
+import { openai } from "@ai-sdk/openai";
+import { generateText } from "ai";
+import { NextRequest, NextResponse } from "next/server";
+
+// Therapeutic instructions for the model
+const instructions = `You are an AI-powered therapist assistant. Respond with
+empathy, understanding, and professionalism. Your goal is to provide supportive
+responses that help the user process their feelings and thoughts. Never give
+medical advice or diagnose conditions.`;
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { messages } = body;
+
+    const response = await generateText({
+      model: openai("gpt-5.6-luna"),
+      instructions,
+      messages,
+    });
+
+    return NextResponse.json({ message: response.text });
+  } catch (error) {
+    console.error("Error in chat API:", error);
+    return NextResponse.json(
+      { error: "Failed to process request" },
+      { status: 500 }
+    );
+  }
+}
+```
+
+<Note>
+AI SDK v7, `messages` içindeki `system` rolü girdilerini `AI_InvalidPromptError` ile reddeder. Sistem prompt'unu yukarıdaki gibi `instructions` seçeneği olarak geçirin. Laminar yine de bunu span girdisine kaydeder, böylece Transcript görünümü konuşmanın tamamını gösterir.
+</Note>
+
+İzlemeyi tek bir çağrı noktası için kapatmak veya bir span'e ad vermek için o çağrıya bir `telemetry` bloğu geçirin:
+
+```typescript
+const response = await generateText({
+  model: openai("gpt-5.6-luna"),
+  instructions,
+  messages,
+  telemetry: { functionId: "therapy-chat" },
+});
+```
+
+### 4. components/chat-ui.tsx
+
+Bu bileşen sohbet arayüzünü yönetir ve sohbet durumunu tutar.
+
+Kullanıcı arayüzünü istediğiniz gibi değiştirmekten çekinmeyin; bu yalnızca bir örnektir.
+
+```tsx components/chat-ui.tsx [expandable]
+"use client";
+
+import { useState } from "react";
+
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export default function ChatUI() {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim()) return;
+
+    // Add user message to chat
+    const userMessage: Message = { role: "user", content: input.trim() };
+    setMessages((prev) => [...prev, userMessage]);
+    setInput("");
+    setIsLoading(true);
+
+    try {
+      // Send message to API
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messages: [...messages, userMessage],
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to get response");
+      }
+
+      const data = await response.json();
+      
+      // Add assistant response to chat
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: data.message },
+      ]);
+    } catch (error) {
+      console.error("Error:", error);
+      // Add error message
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "Sorry, I couldn't process the request. Please try again.",
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className={"flex flex-col h-[70vh] border rounded-lg " +
+      "overflow-hidden bg-white dark:bg-gray-800"}>
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {messages.length === 0 ? (
+          <div className="text-center text-gray-500 dark:text-gray-400 mt-20">
+            <p className="text-lg font-medium mb-2">Welcome to Therapy Chat</p>
+            <p className="max-w-md mx-auto">
+              Share what's on your mind, and I'll do my best to provide
+              supportive guidance. Your privacy is important - this conversation
+              stays between us.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg, index) => (
+            <div
+              key={index}
+              className={`flex ${
+                msg.role === "user" ? "justify-end" : "justify-start"
+              }`}
+            >
+              <div
+                className={`max-w-[80%] rounded-lg px-4 py-2 ${
+                  msg.role === "user"
+                    ? "bg-blue-500 text-white"
+                    : "bg-gray-100 dark:bg-gray-700 text-gray-800 " +
+                      "dark:text-gray-200"
+                }`}
+              >
+                {msg.content}
+              </div>
+            </div>
+          ))
+        )}
+        {isLoading && (
+          <div className="flex justify-start">
+            <div className={"max-w-[80%] rounded-lg px-4 py-2 " +
+              "bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200"}>
+              <div className="flex space-x-2 items-center">
+                <div className="w-2 h-2 rounded-full bg-gray-400 animate-pulse">
+                </div>
+                <div className={"w-2 h-2 rounded-full bg-gray-400 " +
+                "animate-pulse delay-150"}></div>
+                <div className={"w-2 h-2 rounded-full bg-gray-400 " + 
+                "animate-pulse delay-300"}></div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      <form
+        onSubmit={handleSubmit}
+        className="border-t dark:border-gray-700 p-4 flex space-x-2"
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Type your message..."
+          className={"flex-1 border rounded-md px-3 py-2 focus:outline-none " +
+            "focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 " +
+            "dark:border-gray-600 dark:text-white"}
+          disabled={isLoading}
+        />
+        <button
+          type="submit"
+          disabled={isLoading || !input.trim()}
+          className={"bg-blue-500 text-white rounded-md px-4 py-2 " +
+            "hover:bg-blue-600 focus:outline-none focus:ring-2 " +
+            "focus:ring-blue-500 disabled:opacity-50 " + 
+            "disabled:cursor-not-allowed"}
+        >
+          Send
+        </button>
+      </form>
+    </div>
+  );
+}
+```
+
+## Uygulamayı çalıştırma
+
+Next.js geliştirme sunucusunu başlatın:
+
+```bash
+npm run dev
+```
+
+## Uygulamayı test etme
+
+1. Tarayıcınızda `http://localhost:3000` adresine gidin
+2. Mesaj yazarak sohbet arayüzüyle etkileşime geçin
+
+## Trace'leri görüntüleme
+
+Sohbetle etkileşime geçtikten sonra trace'leri https://laminar.sh adresindeki Laminar dashboard'unuzda görüntüleyebilirsiniz. Trace şunları gösterir:
+
+1. AI SDK işlemi için bir `ai.generateText` span'i
+2. Model çağrısı için iç içe bir `ai.llm` span'i; prompt, yanıt ve model kimliği ile
+3. Token kullanımı, gecikme ve maliyet
+
+Laminar bunu bir [Transcript görünümü](/tr/platform/viewing-traces) olarak işler; böylece konuşmayı okursunuz.
+
+## Gösterilen temel özellikler
+
+1. **Next.js Instrumentation**: Laminar'ı kaydetmek için Next.js instrumentation API'sini kullanma
+2. **AI SDK entegrasyonu**: Tek bir kayıt, çağrı başına yapılandırma olmadan her AI SDK çağrısını izler
+3. **OpenAI izlemesi**: OpenAI API çağrılarının otomatik izlenmesi
+4. **Token kullanımı**: Her OpenAI çağrısı için kullanılan token'ların otomatik hesaplanması
+5. **Maliyet tahmini**: Her OpenAI çağrısının maliyetinin otomatik tahmini
+
+## Örnek trace'ler
+
+<Frame caption="Örnek uygulamadan bir trace ekran görüntüsü.">
+<img src="/images/tutorials/nextjs-guide-example-trace.png" alt="Next.js örnek trace'leri" />
+</Frame>
+
+## Sorun giderme
+
+Sorunlarla karşılaşırsanız:
+
+- API anahtarlarınızın `.env.local` dosyasında doğru ayarlandığını kontrol edin
+- `registerTelemetry(new LaminarAiSdkTelemetry())` çağrısının `instrumentation.ts` dosyasında, `NEXT_RUNTIME === 'nodejs'` kontrolüyle korunan şekilde çalıştığını doğrulayın
+- `next.config.ts` dosyasının doğru yapılandırıldığını doğrulayın
+- `ai` v7 veya sonrasında olduğunuzu doğrulayın (`npm ls ai`). v5 ve v6'da `registerTelemetry` yoktur; [`experimental_telemetry` kurulumunu](/tr/integrations/vercel-ai-sdk) kullanın
+- Tüm bağımlılıkların yüklendiğinden emin olun
+- Uygulama hataları için Next.js günlüklerini inceleyin

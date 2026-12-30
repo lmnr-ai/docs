@@ -1,0 +1,386 @@
+---
+title: Span öznitelik başvurusu
+sidebarTitle: Span öznitelik başvurusu
+---
+
+Bu sayfa, SDK dışı bir dışa aktarıcıdan Laminar'ın tanıdığı OpenTelemetry özniteliklerini ayarlamak için başvurudur: yabancı dil SDK'ları, tarayıcı kodu, özel enstrümantasyonlar, dahili trace bağdaştırıcıları. `@lmnr-ai/lmnr` veya `lmnr` (Python) kullanıyorsanız SDK bu öznitelikleri sizin için zaten ayarlar. SDK olmadan OTLP'yi doğrudan Laminar'a gönderdiğinizde ve gerçek tel anahtarlarına ihtiyaç duyduğunuzda bu sayfayı kullanın.
+
+## Öznitelikler Laminar'a nasıl akar
+
+Span'ler Laminar'a standart OTLP olarak gelir. Laminar üç katmanı okur:
+
+- İzleyici sağlayıcısındaki **kaynak öznitelikleri** (`service.name`, `service.version`, `deployment.environment`).
+- Her span üzerindeki **span öznitelikleri**: span biçimi, LLM telemetrisi, GenAI semconv içeriği.
+- Laminar'ın trace içindeki herhangi bir span'den kaldırıp trace kaydına bir kez sakladığı **trace ilişkilendirme öznitelikleri** (oturum, kullanıcı, metadata, etiketler, trace türü).
+
+Trace ilişkilendirme öznitelikleri "herhangi bir span kazanır" birleştirmesini kullanır: Laminar'ın alım sırasında gördüğü ilk boş olmayan değer, trace'in aldığı değerdir. Bunları ayarlamanın en öngörülebilir yeri kök span'dir; bir kez ayarlayın.
+
+## Span biçimi öznitelikleri
+
+Denetlemek istediğiniz span üzerinde ayarlayın. Tüm anahtarlar `lmnr.span.*` altında ad alanındadır.
+
+| Anahtar | Tür | Ne yapar |
+| --- | --- | --- |
+| `lmnr.span.type` | dize | Span türü: `DEFAULT`, `LLM` veya `TOOL`. [Transkript işlemeyi ve maliyet toplamlarını](/tr/tracing/structure/span-types) yönlendirir. `EXECUTOR`, `EVALUATOR`, `HUMAN_EVALUATOR`, `EVALUATION`, `CACHED`, [değerlendirme çerçevesi](/tr/evaluations/introduction) için ayrılmıştır; bunları uygulama span'lerinde ayarlamayın. |
+| `lmnr.span.input` | dize (JSON olarak serileştirilmiş) | Input panelini ve transkript görünümü satır içi önizlemesini doldurur. İlkel olmayan değerleri ayarlamadan önce serileştirin. |
+| `lmnr.span.output` | dize (JSON olarak serileştirilmiş) | Output panelini ve satır içi önizlemeyi doldurur. İlkel olmayan değerleri serileştirin. |
+| `lmnr.span.path` | dize dizisi | Trace kökünden bu span'e (dahil) sıralı span adı yolu. Transkript işlemeyi yönlendirir: alt ajan gruplama, kısmi trace'ler için üst zincir yeniden oluşturma ve konuşma görünümünü güçlendiren yol tabanlı kümeleme. Laminar SDK'ları bunu otomatik doldurur. Özel dışa aktarıcılar bunu ayarsız bırakır (Laminar, daha az zengin bir transkript veren OTel `parent_span_id` zincirine düşer) veya SDK'nın yayacağı şeyi yansıtmak için kendileri doldurur. |
+| `lmnr.span.ids_path` | dize dizisi | Trace kökünden bu span'e (dahil) span kimliği yolu; `lmnr.span.path` ile 1:1 hizalı. `lmnr.span.path` ile aynı taşıyıcı rol: ikisini de ayarlayın veya hiçbirini. |
+| `lmnr.span.parent_path` | dize dizisi | Üst span'in yolu (`lmnr.span.path` eksi son öğe). İsteğe bağlı; yalnızca yolu kendiniz ayarlıyorsanız kullanışlıdır. |
+| `lmnr.span.parent_ids_path` | dize dizisi | `lmnr.span.parent_path` değerinin span kimliği biçimi. İsteğe bağlı; `lmnr.span.parent_path` ile eşleştirin. |
+| `lmnr.span.instrumentation_source` | dize | Yayıcıyı tanımlayan serbest biçimli etiket (örneğin `"javascript"`, `"my-internal-adapter"`). Span metadata'sında görünür. |
+| `lmnr.span.sdk_version` | dize | Yayıcının sürümü. İsteğe bağlı. |
+| `lmnr.span.release` | dize | Span'i yayan kodun release'i; genellikle git commit SHA'sı. Laminar bunu [ajan sürümlerini](/tr/tracing/agent-versions) atamak için kullanır. İsteğe bağlı. |
+| `lmnr.span.language_version` | dize | Yayıcının çalışma zamanı sürümü. İsteğe bağlı. |
+
+LLM'ye özel arayüzün ve maliyet toplamlarının hiç işlenmesi için `lmnr.span.type = "LLM"` ayarlamak gereklidir. `LLM` türünde ama `gen_ai.*` içeriği olmayan bir span, LLM bölümünde görünür ama konuşma paneli boştur. Aşağıdaki [LLM özniteliklerine](#llm-öznitelikleri) bakın.
+
+## Trace ilişkilendirme öznitelikleri
+
+Bunlar tek tek span'i değil, trace'i tanımlar. Bunları kök span üzerinde bir kez ayarlayın: Laminar bunları alım zamanında trace kaydına kaldırır. Her span üzerinde ayarlamak çalışır ama israftır.
+
+| Anahtar | Tür | Ne yapar |
+| --- | --- | --- |
+| `lmnr.association.properties.session_id` | dize | Trace'leri bir [oturuma](/tr/tracing/structure/sessions) gruplar. |
+| `lmnr.association.properties.user_id` | dize | Trace'e bir [kullanıcı kimliği](/tr/tracing/structure/user-id) ekler. |
+| `lmnr.association.properties.metadata.rollout.session_id` | dize | SDK tarafından `LMNR_DEBUG=true` altında ayarlanır. Trace'i o [debugger](/tr/debugger/introduction) oturumuna ekler. |
+| `lmnr.association.properties.trace_type` | dize | Trace sınıflandırması (`"DEFAULT"` / `"EVALUATION"`). Çoğu çağıran buna dokunmaz. |
+| `lmnr.association.properties.tags` | dize dizisi | Span düzeyinde [etiketler](/tr/tracing/structure/tags). Etiketler trace içindeki her span genelinde birleştirilir (yalnızca kök değil) ve birleşim trace etiket kümesi olur. |
+| `lmnr.association.properties.metadata.<key>` | ilkel veya JSON olarak serileştirilmiş | Trace [metadata'sı](/tr/tracing/structure/metadata): anahtar başına bir öznitelik. İlkel değerler (dize, sayı, boolean, bunların dizileri) olduğu gibi geçer; karmaşık değerler ayarlanmadan önce `JSON.stringify` edilmelidir. |
+
+Metadata anahtar biçimi, Laminar SDK'sının yaydığı şeyi yansıtır. Bir trace'e `{environment: "prod", featureFlag: "new-algo", abVariant: {bucket: 3}}` eklemek için kök span üzerinde üç öznitelik ayarlayın:
+
+```text
+lmnr.association.properties.metadata.environment   = "prod"
+lmnr.association.properties.metadata.featureFlag   = "new-algo"
+lmnr.association.properties.metadata.abVariant     = "{\"bucket\":3}"
+```
+
+## LLM öznitelikleri
+
+Bunları `lmnr.span.type = "LLM"` olan bir span üzerinde ayarlayın.
+
+### Sağlayıcı, model, token'lar, maliyet
+
+| Kavram | Tel anahtarı | Örnek |
+| --- | --- | --- |
+| Sağlayıcı | `gen_ai.system` | `"openai"` |
+| İstek modeli | `gen_ai.request.model` | `"gpt-5-mini"` |
+| Yanıt modeli | `gen_ai.response.model` | `"gpt-5-mini-2025-04-01"` |
+| Girdi token'ları | `gen_ai.usage.input_tokens` | `1284` |
+| Çıktı token'ları | `gen_ai.usage.output_tokens` | `162` |
+| Toplam token | `llm.usage.total_tokens` | `1446` |
+| Girdi maliyeti | `gen_ai.usage.input_cost` | `0.0019` |
+| Çıktı maliyeti | `gen_ai.usage.output_cost` | `0.0024` |
+| Toplam maliyet | `gen_ai.usage.cost` | `0.0043` |
+
+Maliyet, bir model adı ve token sayılarından hesaplanır. Laminar ayarlıysa `gen_ai.response.model` kullanır ve `gen_ai.request.model` değerine düşer; bu yüzden ikisinden biri yeterlidir; model adı olmadan maliyet sıfırda kalır. `gen_ai.system` gerekli değildir, ancak fiyat aramasını daraltır ve [özel model maliyetlerinin](/tr/platform/custom-model-costs) eşleştiği şeydir. Açık `gen_ai.usage.*_cost` anahtarlarını ayarlamak hesaplanan değerleri geçersiz kılar ve her fiyat tablosunu atlar. Bkz. [LLM maliyet izleme](/tr/tracing/cost-tracking).
+
+### Önbelleğe alınmış, akıl yürütme ve ses token'ları
+
+Laminar bunları girdi ve çıktıya katmak yerine kendi oranlarından fiyatlandırır. Laminar entegrasyonları, sağlayıcının bildirdiği her yerde önbellek ve akıl yürütme anahtarlarını ayarlar; geri kalanı, sayılara sahip olan ve bunların fiyatlanmasını isteyen dışa aktarıcılar içindir.
+
+| Kavram | Tel anahtarı | Örnek |
+| --- | --- | --- |
+| Önbellek okuma token'ları | `gen_ai.usage.cache_read_input_tokens` | `4096` |
+| Önbellek yazma token'ları | `gen_ai.usage.cache_creation_input_tokens` | `1024` |
+| Önbellek yazma, 5 dakikalık kademe | `gen_ai.usage.cache_creation.input_tokens.ephemeral_5m` | `1024` |
+| Önbellek yazma, 1 saatlik kademe | `gen_ai.usage.cache_creation.input_tokens.ephemeral_1h` | `512` |
+| Akıl yürütme token'ları | `gen_ai.usage.reasoning_tokens` | `830` |
+| Ses girdi token'ları | `gen_ai.usage.audio_input_tokens` | `220` |
+| Ses çıktı token'ları | `gen_ai.usage.audio_output_tokens` | `140` |
+| Hizmet kademesi | `gen_ai.response.service_tier` | `"flex"` |
+| Toplu istek | `gen_ai.request.batch` | `true` |
+
+`gen_ai.usage.input_tokens`, önbelleğe alınmış token'lar dahil **toplam** girdi sayısıdır. Laminar, düzenli girdi oranından faturalanan token'ları elde etmek için önbellek okuma ve yazma sayılarını bundan çıkarır; bu yüzden önbelleğe alınmış token'ları girdi toplamının üzerine eklemeyin.
+
+Hizmet kademesi önce `gen_ai.response.service_tier` değerinden, ardından `gen_ai.request.service_tier` değerinden, ardından `openai.*` ve `anthropic.*` eşdeğerlerinden okunur. Modelin bir oran yayımladığı bir kademe, örneğin `flex` veya `priority`, o orandan fiyatlanır; `gen_ai.request.batch` toplu oranlar için aynısını yapar.
+
+<Note>
+Geçerli OTel belirtim biçimleri (`gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`) ve pydantic-ai'nin `gen_ai.usage.details.cache_read_tokens` / `cache_write_tokens` değerleri alımda yukarıdaki anahtarlara normalize edilir; bu yüzden her iki biçim de çalışır.
+</Note>
+
+### Prompt'lar ve tamamlamalar
+
+OTel GenAI semconv mesaj dizisi biçimini kullanın. Bu, Laminar'ın yeni dışa aktarıcılar için önerdiği kuraldır.
+
+| Anahtar | Açıklama |
+| --- | --- |
+| `gen_ai.input.messages` | JSON olarak serileştirilmiş `[{role, parts: [...]}]` dizisi. |
+| `gen_ai.output.messages` | JSON olarak serileştirilmiş `[{role, parts: [...]}]` dizisi. |
+| `gen_ai.system_instructions` | Sistem prompt'u; girdi mesajlarının başına sentetik bir `system` girdisi olarak eklenir. |
+
+Her `parts` girdisi şunlardan biridir: `{type: "text", content}`, `{type: "thinking", content}`, `{type: "tool_call", id, name, arguments}`, `{type: "tool_call_response", id, response}`, `{type: "uri", uri}`, `{type: "blob", blob, mimeType}`. Laminar mesaj biçimini uçtan uca korur ve frontend her parçayı satır içi işler.
+
+<Note>
+Dizinli `gen_ai.prompt.{i}.*` / `gen_ai.completion.{i}.*` biçimi (eski OpenLLMetry / OpenInference kuralı) geriye dönük uyumluluk için hâlâ alınır ama kullanımdan kaldırılmıştır. Yeni dışa aktarıcılar yukarıdaki semconv biçimini yaymalıdır.
+</Note>
+
+### Araç tanımları
+
+| Anahtar | Açıklama |
+| --- | --- |
+| `gen_ai.tool.definitions` | Bu çağrı için modele verilen araçların JSON olarak serileştirilmiş dizisi. Her girdi `{type, function: {name, description, parameters}}` (OpenAI biçimi) veya `name` / `description` / `input_schema` içeren sağlayıcı eşdeğeri biçimdir. LLM span'inde **tools** açılır menüsü olarak işlenir. |
+
+<Note>
+Eski `llm.request.functions.{i}.{name,description,parameters}` dizinli biçimi geriye dönük uyumluluk için hâlâ alınır ama kullanımdan kaldırılmıştır. Yeni dışa aktarıcılar `gen_ai.tool.definitions` yaymalıdır.
+</Note>
+
+## Her özniteliği nereye koymalı
+
+| Kapsam | OTel yerleşimi | Kullanım |
+| --- | --- | --- |
+| Süreç genelinde | İzleyici sağlayıcısındaki Resource | `service.name`, `service.version`, `deployment.environment`, uygulama genelindeki sabitler |
+| Trace genelinde | Kök span, `lmnr.association.properties.*` üzerinden | oturum, kullanıcı, etiketler, metadata |
+| Span başına, oluşturma zamanında bilinen | `tracer.startSpan(name, { attributes })` | `lmnr.span.type`, `lmnr.span.input`, `gen_ai.system`, `gen_ai.request.model` |
+| Span başına, iş çalıştıktan sonra bilinen | `span.setAttributes({...})` | `lmnr.span.output`, `gen_ai.response.model`, token sayıları |
+
+Kaynak düzeyindeki öznitelikler toplu gönderim başına bir kez gönderilir ve o toplu gönderimdeki her span'e uygulanır; bunun yerine `service.name` değerini her span'e koymak israftır ve filtrelemesi daha zordur. Trace ilişkilendirme öznitelikleri için kök span yerleşimi, her span yerleşiminden daha basittir ve aynı sonucu üretir.
+
+## İşlenmiş örnek: SDK olmadan asgari doğru bir trace
+
+Aşağıdaki örnek yalnızca `@opentelemetry/api` ve `@opentelemetry/sdk-trace-*` kullanır; `@lmnr-ai/lmnr` içe aktarması yoktur. Python parçası aynı düz OTel API'lerini kullanır. Her ikisi de aynı trace biçimini kurar: oturum metadata'sı olan dış bir `agent.run` span'i, tam GenAI öznitelikleri olan bir alt `llm.chat` LLM span'i ve bir alt `tool.execute` TOOL span'i.
+
+<Tabs items={['TypeScript', 'Python']}>
+  <Tab title="TypeScript">
+    ```typescript
+    import { trace, context, SpanStatusCode } from "@opentelemetry/api";
+    import { resourceFromAttributes } from "@opentelemetry/resources";
+    import {
+      NodeTracerProvider,
+      BatchSpanProcessor,
+    } from "@opentelemetry/sdk-trace-node";
+    import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
+    import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
+
+    const provider = new NodeTracerProvider({
+      resource: resourceFromAttributes({
+        [ATTR_SERVICE_NAME]: "my-agent",
+      }),
+      spanProcessors: [
+        new BatchSpanProcessor(
+          new OTLPTraceExporter({
+            url: "https://api.lmnr.ai:443/v1/traces",
+            headers: {
+              Authorization: `Bearer ${process.env.LMNR_PROJECT_API_KEY}`,
+            },
+          }),
+        ),
+      ],
+    });
+    provider.register();
+
+    const tracer = trace.getTracer("my-agent", "0.1.0");
+
+    const root = tracer.startSpan("agent.run", {
+      attributes: {
+        // Laminar-specific
+        "lmnr.span.type": "DEFAULT",
+        "lmnr.span.input": JSON.stringify({ goal: "book a flight to NYC" }),
+
+        // Trace-association: set ONCE on the root span
+        "lmnr.association.properties.session_id": "sess-9f21",
+        "lmnr.association.properties.user_id": "u_42",
+        "lmnr.association.properties.tags": ["beta", "internal"],
+        "lmnr.association.properties.metadata.environment": "production",
+        "lmnr.association.properties.metadata.region": "us-west",
+      },
+    });
+
+    await context.with(trace.setSpan(context.active(), root), async () => {
+      // Child LLM span with the full required GenAI set.
+      const llm = tracer.startSpan("llm.chat", {
+        attributes: {
+          "lmnr.span.type": "LLM",
+          // GenAI semconv (OTel-defined keys)
+          "gen_ai.system": "openai",
+          "gen_ai.request.model": "gpt-5-mini",
+          "gen_ai.input.messages": JSON.stringify([
+            {
+              role: "user",
+              parts: [{ type: "text", content: "Find me a flight to NYC tomorrow." }],
+            },
+          ]),
+        },
+      });
+      // ... call your provider, capture the response ...
+      llm.setAttributes({
+        "gen_ai.response.model": "gpt-5-mini-2025-04-01",
+        "gen_ai.usage.input_tokens": 18,
+        "gen_ai.usage.output_tokens": 42,
+        "gen_ai.output.messages": JSON.stringify([
+          {
+            role: "assistant",
+            parts: [{ type: "text", content: "I found 3 flights..." }],
+          },
+        ]),
+        "lmnr.span.output": JSON.stringify({
+          flights: [{ id: "AA101" }, { id: "DL202" }, { id: "UA303" }],
+        }),
+      });
+      llm.setStatus({ code: SpanStatusCode.OK });
+      llm.end();
+
+      // Child TOOL span: arguments and return value go on input/output.
+      const tool = tracer.startSpan("search_flights", {
+        attributes: {
+          "lmnr.span.type": "TOOL",
+          "lmnr.span.input": JSON.stringify({
+            origin: "SFO",
+            destination: "JFK",
+            date: "2026-05-19",
+          }),
+        },
+      });
+      // ... call your tool ...
+      tool.setAttribute(
+        "lmnr.span.output",
+        JSON.stringify([{ id: "AA101", price: 412.5 }]),
+      );
+      tool.setStatus({ code: SpanStatusCode.OK });
+      tool.end();
+    });
+
+    root.setStatus({ code: SpanStatusCode.OK });
+    root.end();
+    await provider.forceFlush();
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```python
+    import json
+    import os
+
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+        OTLPSpanExporter,
+    )
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.semconv.attributes.service_attributes import SERVICE_NAME
+    from opentelemetry.trace.status import Status, StatusCode
+
+    provider = TracerProvider(
+        resource=Resource.create({SERVICE_NAME: "my-agent"}),
+    )
+    provider.add_span_processor(
+        BatchSpanProcessor(
+            OTLPSpanExporter(
+                endpoint="https://api.lmnr.ai:8443/v1/traces",
+                headers={
+                    "authorization": f"Bearer {os.environ['LMNR_PROJECT_API_KEY']}",
+                },
+            ),
+        ),
+    )
+    trace.set_tracer_provider(provider)
+    tracer = trace.get_tracer("my-agent", "0.1.0")
+
+    with tracer.start_as_current_span(
+        "agent.run",
+        attributes={
+            "lmnr.span.type": "DEFAULT",
+            "lmnr.span.input": json.dumps({"goal": "book a flight to NYC"}),
+            "lmnr.association.properties.session_id": "sess-9f21",
+            "lmnr.association.properties.user_id": "u_42",
+            "lmnr.association.properties.tags": ["beta", "internal"],
+            "lmnr.association.properties.metadata.environment": "production",
+            "lmnr.association.properties.metadata.region": "us-west",
+        },
+    ) as root:
+        with tracer.start_as_current_span(
+            "llm.chat",
+            attributes={
+                "lmnr.span.type": "LLM",
+                "gen_ai.system": "openai",
+                "gen_ai.request.model": "gpt-5-mini",
+                "gen_ai.input.messages": json.dumps([
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"type": "text", "content": "Find me a flight to NYC tomorrow."},
+                        ],
+                    },
+                ]),
+            },
+        ) as llm:
+            # ... call your provider, capture the response ...
+            llm.set_attributes({
+                "gen_ai.response.model": "gpt-5-mini-2025-04-01",
+                "gen_ai.usage.input_tokens": 18,
+                "gen_ai.usage.output_tokens": 42,
+                "gen_ai.output.messages": json.dumps([
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "I found 3 flights..."}],
+                    },
+                ]),
+                "lmnr.span.output": json.dumps(
+                    {"flights": [{"id": "AA101"}, {"id": "DL202"}]},
+                ),
+            })
+            llm.set_status(Status(StatusCode.OK))
+
+        with tracer.start_as_current_span(
+            "search_flights",
+            attributes={
+                "lmnr.span.type": "TOOL",
+                "lmnr.span.input": json.dumps({
+                    "origin": "SFO",
+                    "destination": "JFK",
+                    "date": "2026-05-19",
+                }),
+            },
+        ) as tool:
+            # ... call your tool ...
+            tool.set_attribute(
+                "lmnr.span.output",
+                json.dumps([{"id": "AA101", "price": 412.5}]),
+            )
+            tool.set_status(Status(StatusCode.OK))
+
+        root.set_status(Status(StatusCode.OK))
+
+    provider.force_flush()
+    ```
+  </Tab>
+</Tabs>
+
+GenAI anahtarları (`gen_ai.*`) OpenTelemetry GenAI anlamsal kurallarının parçasıdır; `lmnr.*` altındaki her şey Laminar'a özgüdür.
+
+## Karşı kalıplar
+
+- **`lmnr.association.properties.session_id` değerini her span üzerinde ayarlamak.** Kök üzerinde bir kez ayarlayın; Laminar bunu alımda trace'e kaldırır. Her yerde yinelemek öznitelik baytlarını boşa harcar.
+- **`service.name` veya uygulama sürümünü her span'e koymak.** Bunlar Resource öznitelikleridir. Toplu gönderim başına bir kez yayımlanmaları için bunları izleyici sağlayıcısının `Resource` nesnesinde ayarlayın.
+- **Uygulama kodunda `lmnr.span.type = "EXECUTOR"` ayarlamak.** `EXECUTOR`, otomatik enstrümantasyon ve [değerlendirme](/tr/evaluations/introduction) çerçevesi için ayrılmıştır. `DEFAULT` veya `TOOL` kullanın.
+- **`gen_ai.system` + `gen_ai.request.model` olmadan LLM token sayılarını ayarlamak.** Maliyet sıfırda kalır. Fiyatlandırmayı bakmak için sağlayıcı adı ve istek modeli gereklidir.
+- **`lmnr.span.type = "LLM"` ayarlamak ama prompt ve tamamlama özniteliklerini atlamak.** Span bir LLM çağrısı olarak işlenir ama konuşma paneli boştur. `gen_ai.input.messages` ve `gen_ai.output.messages` yayın.
+- **İlkel olmayan öznitelik değerlerini doğrudan geçirmek.** OTel öznitelik değerleri `string | number | boolean | string[] | number[] | boolean[]` ile sınırlıdır. `lmnr.span.input`, `lmnr.span.output`, mesaj başına içerik veya ilkel olmayan metadata değerleri için önce `JSON.stringify` kullanın.
+
+## `/v1/traces` için taşımalar
+
+Laminar bulutu (`api.lmnr.ai`) ve kendi sunucunuzda barındırılan arka uçlar üç OTLP taşımasını kabul eder:
+
+- `:8443` (bulut) / `:8001` (kendi sunucunuzda barındırma) üzerinde OTLP/gRPC: önerilen yol.
+- `:443` (bulut) / `:8000` (kendi sunucunuzda barındırma) üzerinde OTLP/HTTP+protobuf: `Content-Type: application/x-protobuf`.
+- `:443` (bulut) / `:8000` (kendi sunucunuzda barındırma) üzerinde OTLP/HTTP+JSON: `Content-Type: application/json`. Tarayıcı SDK'ları ve protobuf kodlayıcısı olmayan diğer çalışma zamanları için kullanışlıdır; belirtim tuhaflıkları (onaltılık veya base64 kimlikler, ondalık dize olarak `fixed64`, enum adı dizeleri) kabul edilir.
+
+Çalışma zamanınızın en iyi desteklediğini seçin. Tel üzerindeki öznitelik anlamları taşımalar arasında aynıdır.
+
+## Sırada ne var
+
+<CardGroup cols={2}>
+  <Card title="OpenTelemetry taşıma kurulumu" icon="plug" href="/tr/tracing/otel">
+    Uç noktalar, bağlantı noktaları, üst bilgiler ve gRPC ile HTTP karşılaştırması.
+  </Card>
+  <Card title="Span türleri" icon="tags" href="/tr/tracing/structure/span-types">
+    `DEFAULT`, `LLM` ve `TOOL` değerlerinin transkript görünümünde neye işlendiği.
+  </Card>
+  <Card title="LLM maliyet izleme" icon="dollar-sign" href="/tr/tracing/cost-tracking">
+    Gerekli `gen_ai.*` öznitelikleri ve desteklenen sağlayıcı adları.
+  </Card>
+  <Card title="Metadata" icon="layer-group" href="/tr/tracing/structure/metadata">
+    SDK dışı dışa aktarıcılar için tel anahtarı dahil trace düzeyinde metadata.
+  </Card>
+</CardGroup>
